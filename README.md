@@ -19,15 +19,18 @@ It is a fork of Harbor so Harbor's upstream updates can be merged at any time; t
 
 ## 已测试成功的游戏 / Tested online games
 
-These games have been tested and work online through OpenPak:
-
 | Game | 中文 | Title ID |
 |------|------|----------|
 | Animal Crossing: New Horizons | 动森 | `01006F8002326000` |
 | Mario Kart 8 Deluxe | 马车8 | `0100152000022000` |
 | Super Smash Bros. Ultimate | 大乱斗 | `01006A800016E000` |
-
-More games work; this list is what has been verified so far.
+| Super Mario Maker 2 | 马造2 | `01009B90006DC000` |
+| Super Mario Bros. Wonder | 惊奇 | `010015100B514000` |
+| Clubhouse Games: 51 Worldwide Classics | 游戏大全51 | `0100E14012D9E000` |
+| Diablo III: Eternal Collection | 暗黑3 | `01001B300B9BE000` |
+| Mario Tennis Aces | 马里奥Aces | `0100BDE00862A000` |
+| Super Mario 3D World + Bowser's Fury | 3D世界 | `010028600EBDA000` |
+| Super Mario Odyssey | 奥德赛 | `0100000000010000` |
 
 ## 未能完成适配的游戏 / Not yet adapted
 

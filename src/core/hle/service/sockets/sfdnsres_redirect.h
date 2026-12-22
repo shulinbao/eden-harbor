@@ -233,6 +233,15 @@ inline bool IsIpv4Literal(std::string_view host) {
 inline Decision Decide(std::string_view host_in, const Hooks& hooks) {
     Decision decision;
     decision.host = Normalise(host_in);
+    // Unconditionally expand the '%' environment placeholder before matching. Pia's NAT check
+    // asks for nncs1-%.n.n.srv.nintendo.net through GetAddrInfoRequestWithOptions (cmd 12), which
+    // has no use_nsd_resolve bit, so the nsd-only expansion never runs for it. Without this the
+    // name stays "nncs1-%..." and misses the NAT-check redirects below, then fails closed.
+    for (std::size_t at = decision.host.find('%'); at != std::string::npos;
+         at = decision.host.find('%', at)) {
+        decision.host.replace(at, 1, Environment);
+        at += Environment.size();
+    }
     const std::string& host = decision.host;
 
     if (host.empty()) {
