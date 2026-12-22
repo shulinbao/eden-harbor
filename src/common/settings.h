@@ -983,7 +983,7 @@ struct Values {
                                            true};
 
     // Miscellaneous
-    Setting<std::string> log_filter{linkage, "*:Debug", "log_filter", Category::Miscellaneous};
+    Setting<std::string> log_filter{linkage, "*:Info", "log_filter", Category::Miscellaneous};
     Setting<bool> log_flush_line{linkage, false, "flush_line", Category::Miscellaneous, Specialization::Default, true, true};
     Setting<bool> censor_username{linkage, true, "censor_username", Category::Miscellaneous};
     Setting<bool> first_launch{linkage, true, "first_launch", Category::Miscellaneous};

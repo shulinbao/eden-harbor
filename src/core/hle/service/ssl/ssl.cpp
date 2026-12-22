@@ -333,29 +333,6 @@ private:
         if (tmp > 0) {
             TryCaptureObservedExternalIp(std::span<const u8>{data.data(), tmp});
         }
-        if (tmp > 0 || res.IsFailure()) {
-            static constexpr char kHex[] = "0123456789abcdef";
-            std::string head;
-            const size_t n = std::min<size_t>(tmp, 48);
-            for (size_t i = 0; i < n; ++i) {
-                head += kHex[data.data()[i] >> 4];
-                head += kHex[data.data()[i] & 0xF];
-            }
-            std::string full;
-            const size_t m = std::min<size_t>(tmp, 1024);
-            for (size_t i = 0; i < m; ++i) {
-                full += kHex[data.data()[i] >> 4];
-                full += kHex[data.data()[i] & 0xF];
-            }
-            std::string ascii;
-            const size_t a = std::min<size_t>(tmp, 1024);
-            for (size_t i = 0; i < a; ++i) {
-                const u8 c = data.data()[i];
-                ascii += (c >= 0x20 && c < 0x7f) ? static_cast<char>(c) : '.';
-            }
-            LOG_INFO(Service_SSL, "[OpenPak] Read got={} result={:#x} head={} ascii={}",
-                     tmp, res.raw, head, ascii);
-        }
         return res;
     }
 
@@ -371,35 +348,6 @@ private:
         const std::span<const u8> send_data = did_rewrite ? std::span<const u8>(rewritten) : in_data;
         auto const res = backend->Write(&tmp, send_data);
         *out_size = (did_rewrite && res.IsSuccess()) ? u32(in_data.size()) : u32(tmp);
-        {
-            static constexpr char kHex[] = "0123456789abcdef";
-            std::string head;
-            const size_t n = std::min<size_t>(in_data.size(), 48);
-            for (size_t i = 0; i < n; ++i) {
-                head += kHex[in_data[i] >> 4];
-                head += kHex[in_data[i] & 0xF];
-            }
-            // [OpenPak] Unmask the WebSocket client frame and dump the FULL NEX payload so the
-            // station address format for non-Splatoon titles is visible in eden_log.txt.
-            std::string unmasked;
-            if (in_data.size() >= 2) {
-                const u8* p = in_data.data();
-                const u8 len7 = p[1] & 0x7F;
-                const size_t ext = (len7 == 126) ? 2 : (len7 == 127) ? 8 : 0;
-                const size_t mask_pos = 2 + ext;
-                if (mask_pos + 4 <= in_data.size()) {
-                    const u8* mask = p + mask_pos;
-                    const size_t payload_pos = mask_pos + 4;
-                    for (size_t i = payload_pos; i < in_data.size() && unmasked.size() < 8192; ++i) {
-                        const u8 b = p[i] ^ mask[(i - payload_pos) & 3];
-                        unmasked += kHex[b >> 4];
-                        unmasked += kHex[b & 0xF];
-                    }
-                }
-            }
-            LOG_INFO(Service_SSL, "[OpenPak] Write size={} rewrite={} result={:#x} head={} unmasked={}",
-                     in_data.size(), did_rewrite, res.raw, head, unmasked);
-        }
         return res;
     }
 

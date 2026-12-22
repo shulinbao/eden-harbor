@@ -95,7 +95,7 @@ void FmtLogMessage(Class log_class, Level log_level, const char* filename, unsig
 /// editing via the interface or loading from a configuration file.
 struct Filter {
     /// Initializes the filter with all classes having `default_level` as the minimum level.
-    explicit Filter(Level level = Level::Debug) {
+    explicit Filter(Level level = Level::Info) {
         class_levels.fill(level);
     }
     /// Sets the minimum level of `log_class` (and not of its subclasses) to `level`.

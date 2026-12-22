@@ -1334,8 +1334,6 @@ Errno BSD_USA::BindImpl(s32 fd, std::span<const u8> addr) {
     }
 
     const auto bind_result = Translate(file_descriptors[fd]->socket->Bind(host_bind));
-    LOG_INFO(Service, "[OpenPak][UDP] Bind fd={} port={} -> errno={}", fd, host_bind.portno,
-             static_cast<int>(bind_result));
     if (bind_result == Errno::SUCCESS && !file_descriptors[fd]->is_connection_based &&
         !file_descriptors[fd]->is_eventfd && host_bind.portno != 0) {
         std::scoped_lock keeper_guard{g_udp_keeper_lock};
@@ -1682,14 +1680,6 @@ std::pair<s32, Errno> BSD_USA::RecvImpl(s32 fd, u32 flags, std::vector<u8>& mess
         descriptor.socket->SetNonBlock(false);
     }
 
-    if (ret > 0) {
-        static std::atomic<u32> r_count{0};
-        const u32 n = ++r_count;
-        if (n <= 200 || n % 100 == 0) {
-            LOG_INFO(Service, "[OpenPak][UDP] Recv #{} fd={} len={}", n, fd, ret);
-        }
-    }
-
     return {ret, bsd_errno};
 }
 
@@ -1747,12 +1737,6 @@ std::pair<s32, Errno> BSD_USA::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& 
             // [server ip]. Record this console's external IPv4 (bytes 8-11) so
             // ssl/nextendo_nat_rewrite.cpp can fix up outgoing station URLs.
             if (ret > 0) {
-                static std::atomic<u32> rx_count{0};
-                const u32 n = ++rx_count;
-                if (n <= 400 || n % 200 == 0) {
-                    LOG_INFO(Service, "[OpenPak][UDP] RecvFrom #{} fd={} len={} from {}:{}", n, fd,
-                             ret, Network::IPv4AddressToString(addr_in.ip), addr_in.portno);
-                }
                 if (ret == 16) {
                     auto be32 = [&](size_t i) {
                         return (static_cast<u32>(message[i]) << 24) |
@@ -1760,11 +1744,6 @@ std::pair<s32, Errno> BSD_USA::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& 
                                (static_cast<u32>(message[i + 2]) << 8) |
                                static_cast<u32>(message[i + 3]);
                     };
-                    LOG_INFO(Service,
-                             "[OpenPak][UDP] NAT fields type={} ext_port={} ext_ip={}.{}.{}.{} "
-                             "server_ip={}.{}.{}.{}",
-                             be32(0), be32(4), message[8], message[9], message[10], message[11],
-                             message[12], message[13], message[14], message[15]);
                     const bool plausible_ip =
                         message[8] != 0 && message[8] != 127 && message[8] != 10 &&
                         !(message[8] == 192 && message[9] == 168) &&
@@ -1837,15 +1816,6 @@ std::pair<s32, Errno> BSD_USA::SendToImpl(s32 fd, u32 flags, std::span<const u8>
     }
 
     const auto [ret, bsd_errno] = Translate(descriptor.socket->SendTo(flags, message, p_addr_in));
-    if (ret > 0) {
-        static std::atomic<u32> s_count{0};
-        const u32 n = ++s_count;
-        if (n <= 200 || n % 100 == 0) {
-            LOG_INFO(Service, "[OpenPak][UDP] SendTo #{} fd={} len={} to {}:{}", n, fd, ret,
-                     p_addr_in ? Network::IPv4AddressToString(p_addr_in->ip) : std::string("-"),
-                     p_addr_in ? p_addr_in->portno : 0);
-        }
-    }
     return {ret, bsd_errno};
 }
 
