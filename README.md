@@ -17,6 +17,8 @@ It is a fork of Harbor so Harbor's upstream updates can be merged at any time; t
 3. Tap **Link current user** to link the firmware user to your OpenPak account.
 4. Launch a game and go online.
 
+> **Remember to turn off the emulator's Airplane Mode!** (Settings → Airplane Mode) With Airplane Mode on, the emulated console never gets a network connection and games cannot go online.
+
 ## Tested online games
 
 | Game | Title ID |
