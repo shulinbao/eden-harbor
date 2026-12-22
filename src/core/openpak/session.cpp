@@ -333,6 +333,9 @@ std::filesystem::path DevicePath(const Endpoint& endpoint, const char* suffix) {
 
 std::mutex identity_mutex;
 std::function<bool(std::vector<std::uint8_t>&, std::vector<std::uint8_t>&)> identity_source;
+/// Serializes the device-certificate bootstrap in EnsureClientCertificate: the game list's
+/// per-title version checks can all ask on their first run, and only one may write the file.
+std::mutex device_cert_mutex;
 
 std::mutex device_hooks_mutex;
 DeviceHooks device_hooks;
@@ -414,6 +417,10 @@ bool WriteConsoleIdentity(const std::filesystem::path& cert_path,
 /// The certificate presented on every OpenPak host, kept per server: the console's own (its
 /// calibration) for a server met since that exists, else a self-signed one made here.
 bool EnsureClientCertificate(const Endpoint& endpoint) {
+    // One bootstrap at a time: two concurrent first calls (the game list's per-title checks) must
+    // not write the device certificate/key files over each other.
+    std::scoped_lock cert_lock{device_cert_mutex};
+
     const std::filesystem::path cert_path = DevicePath(endpoint, "pem");
     const std::filesystem::path key_path = DevicePath(endpoint, "key");
 
@@ -992,8 +999,15 @@ bool RunChain(const Endpoint& endpoint, const std::string& uid, const std::strin
 
     const char* path = account_id_token.empty() ? "/1.0.0/login" : "/1.0.0/federation";
 
-    const auto login = Parsed(baas->Post(path, Bearer(application_token), login_params), "login");
+    const auto login_reply = baas->Post(path, Bearer(application_token), login_params);
+    const auto login = Parsed(login_reply, "login");
     if (!login) {
+        if (login_reply) {
+            LOG_WARNING(WebService, "[OpenPak] {} failed: HTTP {} body: {}", path,
+                        login_reply->status, login_reply->body);
+        } else {
+            LOG_WARNING(WebService, "[OpenPak] {} failed: no response", path);
+        }
         error = account_id_token.empty() ? "the device was not signed in"
                                          : "the account was not linked";
         return false;
@@ -1890,6 +1904,80 @@ std::string DauthToken(const std::string& client_id, const std::string& vendor) 
     }
 }
 
+namespace {
+
+/// dauth's device token + aauth's per-title answer for one explicit (application_id,
+/// application_version). The device token is short-lived and never cached, so the dauth round is
+/// made each time; the machinery (MakeClient / EnsureClientCertificate / Parsed / Bearer) is the
+/// same one the sign-in chain (RunChain) uses. Returns a verdict, plus the minted token on Ok.
+enum class ApplicationAuthResult {
+    Ok,
+    UpdateRequired,
+    Error,
+};
+
+ApplicationAuthResult PostApplicationAuth(const Endpoint& endpoint,
+                                          const std::string& application_id,
+                                          const std::string& application_version,
+                                          std::string& out_token) {
+    if (!EnsureClientCertificate(endpoint)) {
+        return ApplicationAuthResult::Error;
+    }
+    auto dauth = MakeClient(endpoint, DauthHost);
+    const auto challenge = Parsed(dauth->Post("/v8/challenge"), "dauth challenge");
+    if (!challenge) {
+        return ApplicationAuthResult::Error;
+    }
+    unsigned char mac[32];
+    RAND_bytes(mac, sizeof(mac));
+    const nlohmann::json request{
+        {"system_version", "22.2.0-0.0"},
+        {"fw_revision", "0"},
+        {"key_generation", 11},
+        {"challenge", Text(*challenge, "challenge")},
+        {"mac", Base64(mac, sizeof(mac))},
+        {"ist", false},
+        {"token_requests", nlohmann::json::array({{{"client_id", BaasClientId}}})},
+    };
+    const auto device_reply =
+        dauth->Post("/v8/device_auth_tokens", request.dump(), "application/json");
+    if (device_reply && NoteDeviceAnswer(device_reply->status, device_reply->body)) {
+        return ApplicationAuthResult::Error;
+    }
+    const auto device_tokens = Parsed(device_reply, "device auth tokens");
+    if (!device_tokens || !device_tokens->contains("results") ||
+        (*device_tokens)["results"].empty()) {
+        return ApplicationAuthResult::Error;
+    }
+    const std::string device_token = Text((*device_tokens)["results"][0], "device_auth_token");
+
+    auto aauth = MakeClient(endpoint, AauthHost);
+    const httplib::Params application{
+        {"application_id", application_id},
+        {"application_version", application_version},
+    };
+    const auto reply =
+        aauth->Post("/v5/application_auth_token", Bearer(device_token), application);
+
+    // A refusal because the version is behind (0111) is the authoritative "update required"
+    // signal, exactly as RunChain records it. Any other mapped refusal (01xx) is also a refusal,
+    // but not a version mismatch; an answer that is not a token is otherwise an error.
+    if (const std::string code = reply ? AauthErrorCode(reply->status, reply->body) : "";
+        AauthRefusalDescription(code)) {
+        LOG_WARNING(WebService, "[OpenPak] aauth refused the title (code {})", code);
+        return code == "0111" ? ApplicationAuthResult::UpdateRequired
+                              : ApplicationAuthResult::Error;
+    }
+    const auto answered = Parsed(reply, "application auth token");
+    if (!answered) {
+        return ApplicationAuthResult::Error;
+    }
+    out_token = Text(*answered, "application_auth_token");
+    return out_token.empty() ? ApplicationAuthResult::Error : ApplicationAuthResult::Ok;
+}
+
+} // namespace
+
 std::string ApplicationAuthToken(const std::string& application_id) {
     if (!Enabled() || application_id.empty()) {
         return {};
@@ -1902,50 +1990,46 @@ std::string ApplicationAuthToken(const std::string& application_id) {
     }
     try {
         const Endpoint endpoint = EndpointSnapshot(Get());
-        if (!EnsureClientCertificate(endpoint)) {
-            return {};
-        }
-        auto dauth = MakeClient(endpoint, DauthHost);
-        const auto challenge = Parsed(dauth->Post("/v8/challenge"), "dauth challenge");
-        if (!challenge) {
-            return {};
-        }
-        unsigned char mac[32];
-        RAND_bytes(mac, sizeof(mac));
-        const nlohmann::json request{
-            {"system_version", "22.2.0-0.0"},
-            {"fw_revision", "0"},
-            {"key_generation", 11},
-            {"challenge", Text(*challenge, "challenge")},
-            {"mac", Base64(mac, sizeof(mac))},
-            {"ist", false},
-            {"token_requests", nlohmann::json::array({{{"client_id", BaasClientId}}})},
-        };
-        const auto device_reply =
-            dauth->Post("/v8/device_auth_tokens", request.dump(), "application/json");
-        if (device_reply && NoteDeviceAnswer(device_reply->status, device_reply->body)) {
-            return {};
-        }
-        const auto device_tokens = Parsed(device_reply, "device auth tokens");
-        if (!device_tokens || !device_tokens->contains("results") ||
-            (*device_tokens)["results"].empty()) {
-            return {};
-        }
-        const std::string device_token = Text((*device_tokens)["results"][0], "device_auth_token");
-
-        auto aauth = MakeClient(endpoint, AauthHost);
-        const httplib::Params application{
-            {"application_id", application_id},
-            {"application_version", version},
-        };
-        const auto reply =
-            aauth->Post("/v5/application_auth_token", Bearer(device_token), application);
-        const auto answered = Parsed(reply, "application auth token");
-        return answered ? Text(*answered, "application_auth_token") : std::string{};
+        std::string token;
+        const auto result = PostApplicationAuth(endpoint, application_id, version, token);
+        return result == ApplicationAuthResult::Ok ? std::move(token) : std::string{};
     } catch (const std::exception& e) {
         LOG_WARNING(WebService, "[OpenPak] application auth token: {}", e.what());
         return {};
     }
+}
+
+ApplicationVersionCheck CheckApplicationVersion(const std::string& application_id,
+                                                const std::string& application_version) {
+    if (!Enabled() || application_id.empty() || application_version.empty()) {
+        return ApplicationVersionCheck::Error;
+    }
+    ApplicationVersionCheck result = ApplicationVersionCheck::Error;
+    try {
+        const Endpoint endpoint = EndpointSnapshot(Get());
+        std::string token;
+        switch (PostApplicationAuth(endpoint, application_id, application_version, token)) {
+        case ApplicationAuthResult::Ok:
+            result = ApplicationVersionCheck::Ok;
+            break;
+        case ApplicationAuthResult::UpdateRequired:
+            result = ApplicationVersionCheck::UpdateRequired;
+            break;
+        case ApplicationAuthResult::Error:
+        default:
+            result = ApplicationVersionCheck::Error;
+            break;
+        }
+    } catch (const std::exception& e) {
+        LOG_WARNING(WebService, "[OpenPak] application version check: {}", e.what());
+        result = ApplicationVersionCheck::Error;
+    }
+    LOG_INFO(WebService, "[OpenPak] version check {}@{} -> {}",
+             application_id, application_version,
+             result == ApplicationVersionCheck::Ok
+                 ? "ok"
+                 : (result == ApplicationVersionCheck::UpdateRequired ? "update_required" : "error"));
+    return result;
 }
 
 void SetInvitationHook(std::function<void(const Invitation&)> on_arrival) {

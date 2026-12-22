@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <format>
+
 #include <common/fs/fs.h>
 #include <common/fs/path_util.h>
 #include <common/settings.h>
@@ -19,7 +21,6 @@
 #include "input_common/drivers/touch_screen.h"
 #include "input_common/drivers/virtual_amiibo.h"
 #include "input_common/drivers/virtual_gamepad.h"
-#include "harbor_setup_android.h"
 #include "native.h"
 
 ::Common::unordered_map<std::string, std::unique_ptr<AndroidConfig>> map_profiles;
@@ -49,7 +50,7 @@ bool IsProfileNameValid(std::string_view profile_name) {
 
 bool ProfileExistsInFilesystem(std::string_view profile_name) {
     return Common::FS::Exists(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "input" /
-                              fmt::format("{}.ini", profile_name));
+                              std::format("{}.ini", profile_name));
 }
 
 bool ProfileExistsInMap(const std::string& profile_name) {
@@ -81,69 +82,6 @@ bool LoadProfile(std::string& profile_name, std::size_t player_index) {
     Settings::values.players.GetValue()[player_index].profile_name = profile_name;
     map_profiles[profile_name]->ReadAndroidControlPlayerValues(player_index);
     return true;
-}
-
-// Harbor: every pad's face buttons by Switch position (right A, bottom B, top X, left Y), the way the
-// Ryujinx Harbor maps them, rather than by the label on the button. Android reports face buttons by
-// the Xbox position (BUTTON_A bottom, BUTTON_B right, BUTTON_X left, BUTTON_Y top) on every pad except
-// Nintendo's own, whose driver already reports X on top and Y on the left. Eden flips only a list of
-// vendors; this flips all of them, ASUS (ROG Kunai, VID 0b05) included.
-// Behaviour follows the Ryujinx Harbor (MIT-licensed Ryujinx base), PhysicalGamepad.cs.
-void MakeFaceButtonsPositional(InputCommon::ButtonMapping& mapping, const Common::ParamPackage& device) {
-    constexpr int KeycodeA = 96, KeycodeB = 97, KeycodeX = 99, KeycodeY = 100;
-    const bool nintendo = device.Get("guid", "").ends_with("057e");
-    std::vector<Common::ParamPackage> face;
-    for (const auto button : {Settings::NativeButton::A, Settings::NativeButton::B,
-                              Settings::NativeButton::X, Settings::NativeButton::Y}) {
-        if (const auto it = mapping.find(button); it != mapping.end()) {
-            face.push_back(it->second);
-            mapping.erase(it);
-        }
-    }
-    for (auto& param : face) {
-        switch (param.Get("button", 0)) {
-        case KeycodeA:
-            mapping.insert_or_assign(Settings::NativeButton::B, param);
-            break;
-        case KeycodeB:
-            mapping.insert_or_assign(Settings::NativeButton::A, param);
-            break;
-        case KeycodeX:
-            mapping.insert_or_assign(nintendo ? Settings::NativeButton::X : Settings::NativeButton::Y,
-                                     param);
-            break;
-        case KeycodeY:
-            mapping.insert_or_assign(nintendo ? Settings::NativeButton::Y : Settings::NativeButton::X,
-                                     param);
-            break;
-        default:
-            break;
-        }
-    }
-}
-
-// Harbor: a pad's Mode (guide) button is the Switch HOME button, whatever the pad. Android gives
-// apps no KEYCODE_HOME, so BUTTON_MODE is the one to read; am times the press (short, long) from
-// the button's state like a console's. On ASUS pads (the ROG Kunai) the extra BUTTON_9 is Capture;
-// EmulationActivity sends BUTTON_10 as BUTTON_9, so both of those keys capture.
-void AddSystemButtons(InputCommon::ButtonMapping& mapping, const Common::ParamPackage& device) {
-    constexpr int KeycodeButtonMode = 110;
-    constexpr int KeycodeButton9 = 196;
-    for (const auto button : {Settings::NativeButton::Plus, Settings::NativeButton::Minus,
-                              Settings::NativeButton::A, Settings::NativeButton::B}) {
-        const auto it = mapping.find(button);
-        if (it != mapping.end() && it->second.Has("button")) {
-            auto home = it->second;
-            home.Set("button", KeycodeButtonMode);
-            mapping.insert_or_assign(Settings::NativeButton::Home, home);
-            if (device.Get("guid", "").ends_with("0b05")) {
-                auto capture = it->second;
-                capture.Set("button", KeycodeButton9);
-                mapping.insert_or_assign(Settings::NativeButton::Screenshot, capture);
-            }
-            return;
-        }
-    }
 }
 
 void ApplyControllerConfig(size_t player_index,
@@ -562,10 +500,6 @@ void Java_org_yuzu_yuzu_1emu_features_input_NativeInput_updateMappingsWithDefaul
     // Apply new mappings
     auto device = Common::ParamPackage(Common::Android::GetJString(env, j_device_params));
     auto button_mappings = input_subsystem.GetButtonMappingForDevice(device);
-    if (Harbor::ConsoleMode()) {
-        MakeFaceButtonsPositional(button_mappings, device);
-        AddSystemButtons(button_mappings, device);
-    }
     auto analog_mappings = input_subsystem.GetAnalogMappingForDevice(device);
     auto display_name = Common::Android::GetJString(env, j_display_name);
     for (const auto& button_mapping : button_mappings) {

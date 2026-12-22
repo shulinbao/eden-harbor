@@ -8,7 +8,7 @@
 
 #include <memory>
 
-#include "core/frontend/emu_window.h"
+#include "common/frontend/emu_window.h"
 #include "yuzu_cmd/emu_window/emu_window_sdl3.h"
 
 namespace Core {
@@ -18,6 +18,9 @@ class System;
 namespace InputCommon {
 class InputSubsystem;
 }
+
+/// Fills WindowSystemInfo (type/display/surface) from an SDL window's native properties.
+bool FillWindowSystemInfoFromSDL(SDL_Window* window, Core::Frontend::EmuWindow::WindowSystemInfo& info);
 
 class EmuWindow_SDL3_VK final : public EmuWindow_SDL3 {
 public:

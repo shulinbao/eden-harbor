@@ -7,7 +7,7 @@
 
 #include <utility>
 
-#include <fmt/ranges.h>
+#include <format>
 #include "core/core.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/service/ipc_helpers.h"
@@ -28,7 +28,7 @@
 #include "core/hle/service/nvdrv/nvmemp.h"
 #include "core/hle/service/nvnflinger/nvnflinger.h"
 #include "core/hle/service/server_manager.h"
-#include "frontend_common/firmware_manager.h"
+#include "core/hle/service/set/system_settings_server.h"
 #include "video_core/gpu.h"
 
 namespace Service::Nvidia {
@@ -104,25 +104,27 @@ public:
 void LoopProcess(Core::System& system) {
     auto server_manager = std::make_unique<ServerManager>(system);
     auto module = std::make_shared<Module>(system);
-    // One NVDRV per client session: each holds the NvCore session of the process that initialized
-    // it, and closing it (process exit) releases that session. A shared instance kept the first
-    // application's session for every later application of a HOME session.
-    for (const char* name : {"nvdrv", "nvdrv:a", "nvdrv:s", "nvdrv:t"}) {
-        server_manager->RegisterNamedService(
-            name, [&system, module, name] { return std::make_shared<NVDRV>(system, module, name); });
-    }
+    server_manager->RegisterNamedService("nvdrv", std::make_shared<NVDRV>(system, module, "nvdrv"));
+
+    const auto NvdrvInterfaceFactoryForApplets = [&, module] {
+        return std::make_shared<NVDRV>(system, module, "nvdrv:a");
+    };
+
+    server_manager->RegisterNamedService("nvdrv:a", NvdrvInterfaceFactoryForApplets);
+    server_manager->RegisterNamedService("nvdrv:s", std::make_shared<NVDRV>(system, module, "nvdrv:s"));
+    server_manager->RegisterNamedService("nvdrv:t", std::make_shared<NVDRV>(system, module, "nvdrv:t"));
     server_manager->RegisterNamedService("nvmemp", std::make_shared<NVMEMP>(system));
     server_manager->RegisterNamedService("nvgem:c", std::make_shared<NVGEM_C>(system));
     server_manager->RegisterNamedService("nvgem:cd", std::make_shared<NVGEM_CD>(system));
     // +10.0.0
-    if (FirmwareManager::GetFirmwareVersion(system).first.major >= 10) {
+    if (Service::Set::GetInstalledFirmwareVersion(system).first.major >= 10) {
         server_manager->RegisterNamedService("nvdbg:d", std::make_shared<NVDBG_D>(system));
     }
     ServerManager::RunServer(std::move(server_manager));
 }
 
 Module::Module(Core::System& system)
-    : container{system.Host1x(), system.Kernel()}, service_context{system, "nvdrv"}, events_interface{*this} {
+    : container{system.Host1x()}, service_context{system, "nvdrv"}, events_interface{*this} {
     builders["/dev/nvhost-as-gpu"] = [this, &system](DeviceFD fd) {
         auto device = std::make_shared<Devices::nvhost_as_gpu>(system, *this, container);
         return open_files.emplace(fd, std::move(device)).first;
@@ -175,11 +177,6 @@ NvResult Module::VerifyFD(DeviceFD fd) const {
     }
 
     return NvResult::Success;
-}
-
-bool Module::IsChannel(DeviceFD fd) const {
-    const auto itr = open_files.find(fd);
-    return itr != open_files.end() && itr->second->IsChannel();
 }
 
 DeviceFD Module::Open(const std::string& device_name, NvCore::SessionId session_id) {

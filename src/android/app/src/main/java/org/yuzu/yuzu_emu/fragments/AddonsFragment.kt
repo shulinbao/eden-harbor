@@ -114,6 +114,7 @@ class AddonsFragment : Fragment() {
         ) { _, _ ->
             installGameUpdate.launch(arrayOf("*/*"))
         }
+        dualScreenAddons.registerResultListeners(viewLifecycleOwner)
 
         binding.buttonInstall.setOnClickListener {
             ContentTypeSelectionDialogFragment().show(
@@ -174,6 +175,7 @@ class AddonsFragment : Fragment() {
                     } catch (_: Exception) {
                         return@newInstance errorMessage
                     }
+                    addonViewModel.persistAddonStates()
                     addonViewModel.refreshAddons(force = true)
                     return@newInstance getString(R.string.addon_installed_successfully)
                 }.show(parentFragmentManager, ProgressDialogFragment.TAG)
@@ -192,6 +194,10 @@ class AddonsFragment : Fragment() {
                 programId = args.game.programId
             )
         }
+
+    // Eden Duo: dual-screen package install and fetch, registered after installGameUpdate.
+    private val dualScreenAddons =
+        org.yuzu.yuzu_emu.duo.DualScreenAddonsSection(this, { args.game }, { addonViewModel })
 
     private fun setInsets() =
         ViewCompat.setOnApplyWindowInsetsListener(

@@ -20,10 +20,12 @@
 #include "video_core/shader_notify.h"
 #include "video_core/texture_cache/texture_cache.h"
 
-#if defined(_MSC_VER) && defined(NDEBUG)
-#define LAMBDA_FORCEINLINE [[msvc::forceinline]]
-#else
+#ifdef NDEBUG
 #define LAMBDA_FORCEINLINE
+#elif defined(_MSC_VER)
+#define LAMBDA_FORCEINLINE [[msvc::forceinline]]
+#elif defined(__GNUC__) || defined(__clang__)
+#define LAMBDA_FORCEINLINE [[gnu::always_inline]]
 #endif
 
 namespace OpenGL {
@@ -308,41 +310,37 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         const auto read_handle{[&](const auto& desc, u32 index) {
             ASSERT(cbufs[desc.cbuf_index].enabled);
             const u32 index_offset{index << desc.size_shift};
-            const u32 offset{desc.cbuf_offset + index_offset};
+            u32 offset{desc.cbuf_offset + index_offset};
+            if constexpr (std::is_same_v<decltype(desc), const TextureDescriptor&>) {
+                if (desc.has_index_cbuf) {
+                    ASSERT(cbufs[desc.index_cbuf_index].enabled);
+                    offset += gpu_memory->Read<u32>(cbufs[desc.index_cbuf_index].address +
+                                                    desc.index_cbuf_offset)
+                              << desc.index_shift;
+                }
+            }
             const GPUVAddr addr{cbufs[desc.cbuf_index].address + offset};
             if constexpr (std::is_same_v<decltype(desc), const TextureDescriptor&> ||
                           std::is_same_v<decltype(desc), const TextureBufferDescriptor&>) {
-                if (desc.storage_stride != 0) {
-                    const GPUVAddr pointer_addr{addr - index_offset};
-                    const GPUVAddr storage_addr{gpu_memory->Read<u64>(pointer_addr)};
-                    const u64 byte_offset = static_cast<u64>(desc.storage_offset) +
-                                            static_cast<u64>(index) * desc.storage_stride;
-                    const u32 raw =
-                        storage_addr != 0 && byte_offset + sizeof(u32) <=
-                                                 gpu_memory->GetMemoryLayoutSize(storage_addr)
-                            ? gpu_memory->Read<u32>(storage_addr + byte_offset)
-                            : 0;
-                    const auto handle = TexturePair(raw, via_header_index);
-                    const u32 sampler_limit =
-                        via_header_index ? regs.tex_header.limit : regs.tex_sampler.limit;
-                    // Unused records can contain arbitrary data; bind the null texture for them.
-                    return handle.first <= regs.tex_header.limit && handle.second <= sampler_limit
-                               ? handle
-                               : TexturePair(0, via_header_index);
-                }
                 if (desc.has_secondary) {
                     ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
-                    const u32 second_offset{desc.secondary_cbuf_offset + index_offset};
+                    const u32 second_offset{desc.secondary_cbuf_offset};
                     const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
                                                  second_offset};
-                    const u32 lhs_raw{gpu_memory->Read<u32>(addr) << desc.shift_left};
-                    const u32 rhs_raw{gpu_memory->Read<u32>(separate_addr)
-                                      << desc.secondary_shift_left};
+                    const u32 lhs_raw{(gpu_memory->Read<u32>(addr) << desc.shift_left) & desc.mask};
+                    const u32 rhs_raw{(gpu_memory->Read<u32>(separate_addr)
+                                       << desc.secondary_shift_left) &
+                                      desc.secondary_mask};
                     const u32 raw{lhs_raw | rhs_raw};
                     return TexturePair(raw, via_header_index);
                 }
             }
-            return TexturePair(gpu_memory->Read<u32>(addr), via_header_index);
+            u32 raw{gpu_memory->Read<u32>(addr)};
+            if constexpr (std::is_same_v<decltype(desc), const TextureDescriptor&> ||
+                          std::is_same_v<decltype(desc), const TextureBufferDescriptor&>) {
+                raw &= desc.mask;
+            }
+            return TexturePair(raw, via_header_index);
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {

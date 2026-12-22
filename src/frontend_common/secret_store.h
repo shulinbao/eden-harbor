@@ -3,10 +3,7 @@
 
 // OpenPak's credentials (core/openpak/secret_store.h) in the operating system's own password store,
 // one backend per platform, chosen in CMake:
-//   Linux/BSD  secret_store_libsecret.cpp  the Secret Service (GNOME Keyring, KWallet) via libsecret
 //   Android    secret_store_android.cpp    the Android Keystore (AES-256-GCM), through HarborSecrets.kt
-//   macOS/iOS  secret_store_apple.cpp      the keychain (Security.framework)
-//   Windows    secret_store_windows.cpp    Credential Manager, DPAPI files for oversized secrets
 // There is no file fallback: without an OS store OpenPak keeps its secrets in this process's memory
 // only, and says so.
 

@@ -12,7 +12,6 @@
 
 #include "common/fs/file.h"
 #include "common/logging.h"
-#include "common/redact.h"
 #include "common/settings.h"
 #include "core/constants.h"
 #include "core/core.h"
@@ -126,9 +125,9 @@ Result WriteRequest(HLERequestContext& ctx, ProcedureState& state, int theme) {
         WriteFixed(ctx, c[0].Address(), RequestUrlSize, c[0].Size(), url);
         WriteFixed(ctx, c[1].Address(), CallbackUriSize, c[1].Size(), oauth::RedirectUri);
     } else {
-        LOG_UNKNOWN_CONTRACT(Service_ACC,
-                             "acc GetRequest: one receive-list entry, URL and callback written "
-                             "back to back");
+        LOG_WARNING(Service_ACC,
+                    "unknown contract: acc GetRequest: one receive-list entry, URL and callback "
+                    "written back to back");
         WriteFixed(ctx, c[0].Address(), RequestUrlSize, RequestUrlSize, url);
         WriteFixed(ctx, c[0].Address() + RequestUrlSize, CallbackUriSize, CallbackUriSize,
                    oauth::RedirectUri);
@@ -153,9 +152,9 @@ Result ResumeFrom(ProcedureState& state, const ProcedureSessionId& id) {
         const auto it = sessions.find({state.kind, id});
         if (it == sessions.end()) {
             // The module's result for an unknown session id (0x0860f080) is not read.
-            LOG_UNKNOWN_CONTRACT(Service_ACC,
-                                 "acc resume of an unknown procedure session, refused with "
-                                 "InvalidArgument");
+            LOG_WARNING(Service_ACC,
+                        "unknown contract: acc resume of an unknown procedure session, refused "
+                        "with InvalidArgument");
             return ResultInvalidArgument;
         }
         suspended = std::move(it->second);

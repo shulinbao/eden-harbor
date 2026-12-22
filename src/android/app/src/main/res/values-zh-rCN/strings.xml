@@ -5,8 +5,8 @@
     <string name="notice_notification_channel_name">错误与注意事项</string>
     <string name="notice_notification_channel_description">当发生错误时显示通知。</string>
     <string name="notification_permission_not_granted">未授予通知权限！</string>
-    <string name="app_notification_channel_description">Harbor模拟器通知</string>
-    <string name="app_notification_running">Harbor正在运行</string>
+    <string name="app_notification_channel_description">Eden模拟器通知</string>
+    <string name="app_notification_running">Eden正在运行</string>
     <string name="seconds">秒</string>
 
     <!-- Spinbox strings -->
@@ -26,6 +26,59 @@
     <string name="overlay_grid_size">网格尺寸</string>
     <string name="overlay_grid_size_description">网格单元像素单位尺寸</string>
     <string name="input_overlay_behavior">行为</string>
+    <string name="overlay_color">更改覆盖层颜色</string>
+    <string name="overlay_color_customize">自定义覆盖层颜色</string>
+    <string name="overlay_color_customize_summary">修改屏显控制的颜色</string>
+    <string name="overlay_color_section_create_use">创建/使用覆盖层</string>
+    <string name="overlay_color_section_manage_files">管理覆盖层文件</string>
+    <string name="overlay_import_color_config">导入颜色设置</string>
+    <string name="overlay_import_color_config_summary">从一个 .edenovl 文件中加载保存的覆盖层颜色设计</string>
+    <string name="overlay_export_color_config">导出颜色设置</string>
+    <string name="overlay_export_color_config_summary">将自定义覆盖层颜色设计保存到一个 .edenovl 文件中</string>
+    <string name="overlay_color_app_theme">应用程序主题</string>
+    <string name="overlay_color_default">原始</string>
+    <string name="overlay_color_hex">十六进制颜色</string>
+    <string name="overlay_color_presets">预设</string>
+    <string name="overlay_color_presets_summary">使用预制的设计或查看您保存的自定义设计</string>
+    <string name="overlay_color_builtin_header">预制的模板</string>
+    <string name="overlay_color_save_preset_hint">保存您的自定义设计</string>
+    <string name="overlay_color_create_template">自定义设计</string>
+    <string name="overlay_color_create_template_summary">为每个按钮设置基础色以及颜色</string>
+    <string name="overlay_color_base">基础色</string>
+    <string name="overlay_color_buttons">按钮</string>
+    <string name="overlay_color_left_stick">左摇杆</string>
+    <string name="overlay_color_right_stick">右摇杆</string>
+    <string name="overlay_color_match_base">使用基础色</string>
+    <string name="overlay_color_using_base">正在使用基础色</string>
+    <string name="overlay_preset_applied">已应用预设 \"%1$s\"</string>
+    <string name="overlay_preset_eden">Eden</string>
+    <string name="overlay_preset_joycon">Joy-Con</string>
+    <string name="overlay_preset_super_famicom">Super Famicom</string>
+    <string name="overlay_preset_snes">Super NES</string>
+    <string name="overlay_preset_gamecube">GameCube</string>
+    <string name="overlay_preset_save">保存预设</string>
+    <string name="overlay_preset_name">预设名称</string>
+    <string name="overlay_preset_saved">已保存 %1$s</string>
+    <string name="overlay_preset_saved_header">已保存</string>
+    <string name="overlay_preset_imported_one">已应用 %1$s</string>
+    <string name="overlay_import_pick_one">选择一个要导入的设计</string>
+    <string name="overlay_export_pick_one">选择一个要导出的设计</string>
+    <string name="overlay_export_current">当前屏显的颜色</string>
+    <string name="overlay_export_none">没有可导出的内容。请先保存一个自定义设计,或者从内置的预设中更改一个颜色。</string>
+    <string name="overlay_preset_same_as_builtin">这些颜色已经与 %1$s 匹配。请使用预设来替代保存一个副本。</string>
+    <string name="overlay_preset_name_taken">名称与内置的预设相同。请选择其它名称。</string>
+    <string name="overlay_preset_overwrite">要替换现有的设计吗\?</string>
+    <string name="overlay_preset_overwrite_message">已经存在一个名为 \"%1$s\" 的设计。要替换它吗\?</string>
+    <string name="overlay_preset_overwrite_confirm">替换</string>
+    <string name="overlay_preset_exported">已导出设计</string>
+    <string name="overlay_preset_import_failed">导入失败,请检查文件的语法错误</string>
+    <string name="overlay_import_edenovl_only">仅能导入 .edenovl 文件</string>
+    <string name="overlay_preset_delete">删除预设</string>
+    <string name="overlay_preset_delete_message">要删除 %1$s 吗\? 屏幕上的颜色将保持原样。</string>
+    <string name="overlay_preset_nes">NES</string>
+    <string name="overlay_preset_famicom">Famicom</string>
+    <string name="overlay_stick_left_press">按下左摇杆</string>
+    <string name="overlay_stick_right_press">按下右摇杆</string>
     <string name="overlay_auto_hide">触控叠加层自动隐藏</string>
     <string name="overlay_auto_hide_description">在指定时间内未进行任何操作后，自动隐藏触控叠加层。</string>
     <string name="enable_input_overlay_auto_hide">启用触控叠加层自动隐藏</string>
@@ -186,11 +239,9 @@
     <string name="multiplayer_lobby_type">游戏大厅类型</string>
     <string name="multiplayer_room_name_error">长度需为3-20个字符</string>
     <string name="multiplayer_required">需要</string>
-    <string name="multiplayer_token_required">需要Web令牌，请前往高级设置 -> 系统 -> 网络</string>
     <string name="multiplayer_ip_error">IP格式无效</string>
     <string name="multiplayer_username_error">必须为4至20个字符，且仅包含字母、数字、点号、连字符、下划线和空格</string>
     <string name="multiplayer_nickname_invalid">用户名无效，请在系统→网络中检查设置</string>
-    <string name="multiplayer_token_error">必须为48个字符，且仅包含小写字母a-z</string>
     <string name="multiplayer_port_error">端口需为1-65535</string>
     <string name="cancel">取消</string>
     <string name="ok">确定</string>
@@ -201,7 +252,7 @@
 
     <!-- Setup strings -->
     <string name="welcome">欢迎！</string>
-    <string name="welcome_description">了解如何设置 &lt;b>Harbor&lt;/b> 并进行模拟。</string>
+    <string name="welcome_description">了解如何设置 &lt;b>Eden&lt;/b> 并进行模拟。</string>
     <string name="get_started">开始</string>
     <string name="keys">密钥文件</string>
     <string name="keys_description">使用下方的按钮来选择你的 &lt;b>prod.keys&lt;/b> 文件。</string>
@@ -239,7 +290,7 @@
     <string name="home_settings">设置</string>
     <string name="empty_gamelist">找不到游戏，或者尚未选择游戏文件夹。</string>
     <string name="manage_game_folders">管理游戏文件夹</string>
-    <string name="select_games_folder_description">允许 Harbor 更新游戏列表</string>
+    <string name="select_games_folder_description">允许 Eden 更新游戏列表</string>
     <string name="add_games_warning">跳过选择游戏文件夹？</string>
     <string name="add_games_warning_description">如果未选择游戏文件夹，游戏将不会显示在游戏列表中。</string>
     <string name="add_games_warning_help">https://yuzu-mirror.github.io/help/quickstart/#dumping-games</string>
@@ -376,11 +427,11 @@
     <string name="settings_description">更改模拟器设置</string>
     <string name="search_recently_played">最近游玩</string>
     <string name="search_recently_added">最近添加</string>
-    <string name="open_user_folder">打开 Harbor 文件夹</string>
-    <string name="open_user_folder_description">管理 Harbor 内部文件</string>
+    <string name="open_user_folder">打开 Eden 文件夹</string>
+    <string name="open_user_folder_description">管理 Eden 内部文件</string>
     <string name="app_settings_description">更改 app 的外观</string>
     <string name="no_file_manager">找不到可用的文件管理器</string>
-    <string name="notification_no_directory_link">无法打开 Harbor 文件夹</string>
+    <string name="notification_no_directory_link">无法打开 Eden 文件夹</string>
     <string name="notification_no_directory_link_description">请使用文件管理器侧边栏中的内部存储手动定位用户文件夹。</string>
     <string name="manage_save_data">管理存档数据</string>
     <string name="manage_save_data_description">已找到存档数据，请选择下方的选项。</string>
@@ -398,10 +449,10 @@
     <string name="firmware_installed_failure_description">请确保固件 nca 文件位于 zip 压缩包的根目录，然后重试。</string>
     <string name="firmware_uninstalled_failure">固件安装失败</string>
     <string name="share_log">分享调试日志</string>
-    <string name="share_log_description">分享 Harbor 日志文件以便调试</string>
+    <string name="share_log_description">分享 Eden 日志文件以便调试</string>
     <string name="share_log_missing">未找到日志文件</string>
     <string name="share_gpu_log">分享 GPU 日志</string>
-    <string name="share_gpu_log_description">分享 Harbor 的 GPU 日志来调试图形问题</string>
+    <string name="share_gpu_log_description">分享 Eden 的 GPU 日志来调试图形问题</string>
     <string name="share_gpu_log_missing">找不到 GPU 日志文件</string>
     <string name="install_game_content">安装游戏附加内容</string>
     <string name="install_game_content_description">安装游戏更新及 DLC</string>
@@ -416,7 +467,7 @@
     <string name="install_game_content_help_link">https://yuzu-mirror.github.io/help/quickstart/#dumping-installed-updates</string>
     <string name="custom_driver_not_supported">不支持自定义驱动</string>
     <string name="custom_driver_not_supported_description">此设备不支持自定义驱动。\n请之后再访问此项，查看是否已为此设备添加支持。</string>
-    <string name="manage_yuzu_data">管理 Harbor 数据</string>
+    <string name="manage_yuzu_data">管理 Eden 数据</string>
     <string name="manage_yuzu_data_description">导入/导出固件、密钥、用户数据以及其他</string>
     <string name="game_folders">游戏文件夹</string>
     <string name="deep_scan">深度扫描</string>
@@ -475,13 +526,13 @@
     <string name="about_app_description">一款开源的 Switch 模拟器</string>
     <string name="contributors">贡献者</string>
     <string name="contributors_description">Eden Android 版的诞生离不开这些人的支持</string>
-    <string name="licenses_description">Android 版 Harbor 离不开这些项目的支持</string>
+    <string name="licenses_description">Android 版 Eden 离不开这些项目的支持</string>
     <string name="build">构建版本</string>
     <string name="user_data">用户数据</string>
     <string name="user_data_description">导入导出所有应用数据。\n\n导入数据时，现有的数据均会被删除！\n\n从Citron导入数据可能会导致问题，建议手动导入所有需要的数据。</string>
     <string name="exporting_user_data">正在导出用户数据...</string>
     <string name="importing_user_data">正在导入用户数据...</string>
-    <string name="invalid_yuzu_backup">无效的 Harbor 备份</string>
+    <string name="invalid_yuzu_backup">无效的 Eden 备份</string>
     <string name="user_data_export_success">导出用户数据成功</string>
     <string name="user_data_import_success">导入用户数据成功</string>
     <string name="user_data_export_cancelled">已取消导出数据</string>
@@ -526,8 +577,6 @@
     <string name="generate">生成</string>
 
     <!-- Network settings strings -->
-    <string name="web_token">网络令牌</string>
-    <string name="web_token_description">用于创建公共游戏大厅的 web token。这是一个仅包含小写字母 a-z 的 48 位字符串。</string>
     <string name="web_username">网络用户名</string>
     <string name="web_username_description">在多人游戏大厅中显示的用户名。用户名必须为4至20个字符，且仅可包含字母、数字、连字符、点号、下划线和空格。</string>
     <string name="network">网络</string>
@@ -578,7 +627,7 @@
     <string name="skip_cpu_inner_invalidation">跳过CPU内部无效化</string>
     <string name="skip_cpu_inner_invalidation_description">在更新内存时跳过某些 CPU 端的缓存失效操作，从而降低 CPU 占用率并提升性能。可能会在某些游戏中引发故障点或崩溃。</string>
     <string name="fix_bloom_effects">修复 Bloom 效果</string>
-    <string name="fix_bloom_effects_description">减少《智慧的再现》和《众神的三角力量2》（Adreno A6XX - A7XX/ Turnip）中的 bloom 模糊，并移除《Burnout》中的 bloom 效果。警告：可能会导致在其他游戏中出现图形异常。</string>
+    <string name="fix_bloom_effects_description">去除《火爆狂飙》中的泛光特效。</string>
     <string name="emulate_bgr565">模拟 BGR565</string>
     <string name="emulate_bgr565_description">修复游戏中的颜色反转或是异常的画面瑕疵或阴影问题</string>
     <string name="rescale_hack">启用旧版缩放处理</string>
@@ -639,7 +688,7 @@
     <string name="extended_logging">开启扩展日志</string>
     <string name="extended_logging_description">将最大日志文件大小从 100 MiB 提升至 1GiB。</string>
     <string name="log_filter">日志筛选器</string>
-    <string name="log_filter_description">控制 Harbor 的日志类别。例如: *:Info Service.LM:Debug</string>
+    <string name="log_filter_description">控制 Eden 的日志类别。例如: *:Info Service.LM:Debug</string>
 
     <!-- GPU Logging strings -->
     <string name="gpu_logging_header">GPU 日志</string>
@@ -815,6 +864,14 @@
     <string name="preferences_graphics">图形</string>
     <string name="preferences_graphics_description">精度等级、分辨率及着色器缓存</string>
     <string name="quick_settings">快速设置</string>
+    <string name="cheats">作弊</string>
+    <string name="enable_all_cheats">开启所有作弊</string>
+    <string name="disable_all_cheats">关闭所有作弊</string>
+    <string name="unnamed_cheat">未命名的作弊</string>
+    <string name="cheat_submenu_expanded">展开</string>
+    <string name="cheat_submenu_collapsed">收缩</string>
+    <string name="enable_cheats_by_default">默认开启作弊</string>
+    <string name="enable_cheats_by_default_description">在游戏启动时启用常规作弊</string>
     <string name="enable_quick_settings">启用快速设置</string>
     <string name="enable_quick_settings_description">允许通过滑动和菜单按钮访问快速设置菜单</string>
     <string name="preferences_audio">声音</string>
@@ -879,7 +936,7 @@
     <string name="clear_shader_cache_warning_description">由于着色器缓存需要重新生成，您将遇到更多卡顿</string>
     <string name="cleared_shaders_successfully">着色器缓存清除成功</string>
     <string name="driver_shader_wipe_dialog_title">已清理着色器</string>
-    <string name="driver_shader_wipe_dialog_message">Harbor 已自动清空所有着色器缓存，以维持 Vulkan 管线验证流程。在切换 GPU 驱动程序时，此操作是必要的，可防止崩溃和画面异常。在着色器重构期间，您可能会感受到些许卡顿。</string>
+    <string name="driver_shader_wipe_dialog_message">Eden 已自动清空所有着色器缓存，以维持 Vulkan 管线验证流程。在切换 GPU 驱动程序时，此操作是必要的，可防止崩溃和画面异常。在着色器重构期间，您可能会感受到些许卡顿。</string>
     <string name="addons_game">附加项: %1$s</string>
     <string name="save_data">保存数据</string>
     <string name="save_data_description">管理此游戏的保存数据</string>
@@ -1177,7 +1234,7 @@
     <string name="app_language_system">跟随系统</string>
     <!-- Static Themes -->
     <string name="static_theme_color">主题颜色</string>
-    <string name="eden_theme">Harbor</string>
+    <string name="eden_theme">Eden</string>
     <string name="violet">紫色</string>
     <string name="blue">蓝色</string>
     <string name="cyan">青色</string>
@@ -1249,5 +1306,9 @@
     <string name="external_content">外部内容</string>
     <string name="add_folders">添加文件夹</string>
     <string name="percent">%1$d%%</string>
+
+    <string name="openpak_badge_version_wrong">版本不对</string>
+    <string name="openpak_badge_online">%1$d 人在线</string>
+    <string name="openpak_badge_unsupported">不支持联机</string>
 
 </resources>

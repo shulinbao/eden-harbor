@@ -24,24 +24,15 @@ If the work is licensed/vendored from other people or projects, you may omit the
 
 For more information on the license header script, run `.ci/license-header.sh -h`.
 
-## Pull Requests
+## Library dependencies
 
-Pull requests are only to be merged by core developers when properly tested and discussions conclude on Discord or other communication channels. Labels are recommended but not required. However, all PRs MUST be namespaced and optionally typed:
+Libraries must only depend downwards, never on a library that links them. In particular:
 
-```txt
-[cmake] refactor: CPM over submodules
-[desktop] feat: implement firmware install from ZIP
-[hle] stub fw20 functions
-[core] test: raise maximum CPU cores to 6
-[cmake, core] Unbreak FreeBSD Building Process
-```
+- `common` depends on nothing else in the tree.
+- `audio_core`, `video_core`, `hid_core`, `network` and `input_common` must not include `core` headers or link against `core`.
+- `core` links them privately.
 
-- The level of namespacing is generally left to the committer's choice.
-- However, we never recommend going more than two levels *except* in `hle`, in which case you may go as many as four levels depending on the specificity of your changes.
-- Ocassionally, up to two additional namespaces may be provided for more clarity.
-  - Changes that affect the entire project (sans CMake changes) should be namespaced as `meta`.
-- Maintainers are permitted to change namespaces at will.
-- Commits within PRs are not required to be namespaced, but it is highly recommended.
+When one of those libraries needs something from the emulated system, add it to its host interface (`AudioCore::Host` in `audio_core/host.h`, `VideoCore::Host` in `video_core/host.h`) and implement it in `Core::System`. Guest memory is reached through `Core::Memory::GuestMemoryAccess` in `common/guest_memory_access.h`. Code that needs the kernel or HLE services belongs in `core`.
 
 ## Adding new settings
 
@@ -51,8 +42,8 @@ When adding new settings, use `tr("Setting:")` if the setting is meant to be a f
 - Debug settings must never be turned on by default.
 - Provide reasonable bounds (for example, a setting controlling the amount of VRAM should never be 0).
 - The description of the setting must be short and concise, if the setting "does a lot of things" consider splitting the setting into multiple if possible.
-- Try to avoid excessive/redundant explainations "recommended for most users and games" can just be "(recommended)".
-- Try to not write "slow/fast" options unless it clearly degrades/increases performance for a given case, as most options may modify behaviour that result in different metrics accross different systems. If for example the option is an "accuracy" option, writing "High" is sufficient to imply "Slow". No need to write "High (Slow)".
+- Try to avoid excessive/redundant explanations "recommended for most users and games" can just be "(recommended)".
+- Try to not write "slow/fast" options unless it clearly degrades/increases performance for a given case, as most options may modify behaviour that results in different metrics across different systems. If for example the option is an "accuracy" option, writing "High" is sufficient to imply "Slow". No need to write "High (Slow)".
 
 Some examples:
 

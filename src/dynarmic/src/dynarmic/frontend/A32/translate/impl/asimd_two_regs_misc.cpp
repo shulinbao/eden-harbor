@@ -248,12 +248,15 @@ bool TranslatorVisitor::v8_SHA1H(bool D, size_t sz, size_t Vd, bool M, size_t Vm
 
     const auto d = ToVector(true, Vd, D);
     const auto m = ToVector(true, Vm, M);
-    const IR::U32 e = ir.VectorGetElement(32, ir.GetVector(m), 0);
-    ir.SetVector(d, ir.VectorSetElement(32, ir.ZeroVector(), 0, ir.RotateRight(e, ir.Imm8(2))));
+
+    // Qd = ZeroExtend(ROL(Qm<31:0>, 30))
+    const IR::U32 word = ir.VectorGetElement(32, ir.GetVector(m), 0);
+    const IR::U32 rotated = ir.RotateRight(word, ir.Imm8(2));
+
+    ir.SetVector(d, ir.ZeroExtendToQuad(rotated));
     return true;
 }
 
-// As SHA1SU1 in the A64 translator (simd_sha.cpp), with Qm in place of Vn
 bool TranslatorVisitor::v8_SHA1SU1(bool D, size_t sz, size_t Vd, bool M, size_t Vm) {
     if (sz != 0b10 || mcl::bit::get_bit<0>(Vd) || mcl::bit::get_bit<0>(Vm)) {
         return UndefinedInstruction();
@@ -261,16 +264,18 @@ bool TranslatorVisitor::v8_SHA1SU1(bool D, size_t sz, size_t Vd, bool M, size_t 
 
     const auto d = ToVector(true, Vd, D);
     const auto m = ToVector(true, Vm, M);
+
     const IR::U128 x = ir.GetVector(d);
     const IR::U128 y = ir.GetVector(m);
 
-    const IR::U128 shuffled_y = ir.VectorSetElement(32, ir.VectorRotateWholeVectorRight(y, 32), 3, ir.Imm32(0));
-    const IR::U128 t = ir.VectorEor(x, shuffled_y);
+    // T = X EOR LSR(Y, 32); every word of T rotated left by one, the top one also EOR ROL(T<31:0>, 2)
+    const IR::U128 y_down = ir.VectorSetElement(32, ir.VectorRotateWholeVectorRight(y, 32), 3, ir.Imm32(0));
+    const IR::U128 t = ir.VectorEor(x, y_down);
     const IR::U128 rotated_t = ir.VectorRotateLeft(32, t, 1);
+    const IR::U32 low_t_rol2 = ir.RotateRight(ir.VectorGetElement(32, rotated_t, 0), ir.Imm8(31));
+    const IR::U32 high = ir.Eor(low_t_rol2, ir.VectorGetElement(32, rotated_t, 3));
 
-    const IR::U32 low_rotated_t = ir.RotateRight(ir.VectorGetElement(32, rotated_t, 0), ir.Imm8(31));
-    const IR::U32 high_t = ir.VectorGetElement(32, rotated_t, 3);
-    ir.SetVector(d, ir.VectorSetElement(32, rotated_t, 3, ir.Eor(low_rotated_t, high_t)));
+    ir.SetVector(d, ir.VectorSetElement(32, rotated_t, 3, high));
     return true;
 }
 

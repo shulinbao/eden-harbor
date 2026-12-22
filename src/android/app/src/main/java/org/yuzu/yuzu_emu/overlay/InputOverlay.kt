@@ -9,7 +9,6 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.Rect
@@ -45,10 +44,6 @@ import org.yuzu.yuzu_emu.features.settings.model.IntSetting
 import org.yuzu.yuzu_emu.overlay.model.OverlayControl
 import org.yuzu.yuzu_emu.overlay.model.OverlayControlData
 import org.yuzu.yuzu_emu.overlay.model.OverlayLayout
-import org.yuzu.yuzu_emu.harbor.HarborConsole
-import org.yuzu.yuzu_emu.harbor.HarborNative
-import org.yuzu.yuzu_emu.harbor.HarborPower
-import org.yuzu.yuzu_emu.utils.Log
 import org.yuzu.yuzu_emu.utils.NativeConfig
 
 /**
@@ -65,6 +60,13 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
 
     private var inEditMode = false
     private var gamelessMode = false
+    private var staticPreviewMode = false
+    private var previewBody = OverlayColors.ORIGINAL_COLOR
+    private var previewOverrides: Map<String, Int> = emptyMap()
+    private var previewControlData: List<OverlayControlData>? = null
+    private var previewLayoutWidth = 0
+    private var previewLayoutHeight = 0
+    private var previewControlsDirty = true
     private var buttonBeingConfigured: InputOverlayDrawableButton? = null
     private var dpadBeingConfigured: InputOverlayDrawableDpad? = null
     private var joystickBeingConfigured: InputOverlayDrawableJoystick? = null
@@ -87,6 +89,15 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
 
     // External listener for EmulationFragment joypad overlay auto-hide
     var touchEventListener: ((MotionEvent) -> Unit)? = null
+
+    // Eden Duo: companion toggle gesture (CompanionToggle.GameTouch); false keeps the event
+    // away from the emulated touchscreen.
+    var touchscreenFilter: ((MotionEvent) -> Boolean)? = null
+
+    // Eden Duo Stage 2: Simulated's companion pane -- a pointer that lands on it never reaches
+    // the buttons/touchscreen below (isTouchInputConsumed), and is routed to the companion
+    // instead (onTouch). Null outside Simulated.
+    var companionPaneTouch: org.yuzu.yuzu_emu.duo.CompanionPaneTouch? = null
 
     override fun onCheckIsTextEditor(): Boolean = true
 
@@ -148,6 +159,22 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
 
+        if (staticPreviewMode) {
+            previewControlData = previewControlData
+                ?: OverlayPresetThumbnailCache.snapshotControlData()
+            val w = right - left
+            val h = bottom - top
+            if (previewControlsDirty || w != previewLayoutWidth || h != previewLayoutHeight) {
+                previewLayoutWidth = w
+                previewLayoutHeight = h
+                previewControlsDirty = false
+                refreshControls(gameless = true)
+            }
+            setWillNotDraw(false)
+            isClickable = false
+            return
+        }
+
         windowInsets = rootWindowInsets
 
         val overlayControlData = NativeConfig.getOverlayControlData()
@@ -170,6 +197,34 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         requestFocus()
     }
 
+
+    fun applyStaticPreview(body: Int, face: String, overrides: Map<String, Int>) {
+        staticPreviewMode = true
+        gamelessMode = true
+        val (resolvedBody, resolvedOverrides) = OverlayColors.resolveForPreview(context, body, overrides)
+        previewBody = resolvedBody
+        previewOverrides = resolvedOverrides
+        previewControlData = null
+        previewControlsDirty = true
+        previewLayoutWidth = 0
+        previewLayoutHeight = 0
+        BitmapTintState.tintFor = { id -> previewOverrides[id] ?: previewBody }
+        BitmapTintState.minScreenDimension = { min(measuredWidth, measuredHeight).coerceAtLeast(1) }
+        BitmapTintState.controlData = OverlayPresetThumbnailCache.snapshotControlData()
+        BitmapTintState.staticPreview = true
+        layout = OverlayLayout.Landscape
+        isClickable = false
+        isFocusable = false
+        isFocusableInTouchMode = false
+        setOnTouchListener(null)
+        if (measuredWidth > 0 && measuredHeight > 0) {
+            refreshControls(gameless = true)
+        } else {
+            requestLayout()
+        }
+        invalidate()
+    }
+
     override fun draw(canvas: Canvas) {
         super.draw(canvas)
 
@@ -178,12 +233,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             drawGrid(canvas)
         }
 
-        // Harbor: the controls follow the console's Basic Black theme (the art inverted; the
-        // art itself is Basic White's), with no change in size or position.
-        val inverted = HarborConsole.active && harborDarkTheme
-        if (inverted) {
-            canvas.saveLayer(null, harborInvertPaint)
-        }
         for (button in overlayButtons) {
             button.draw(canvas)
         }
@@ -192,9 +241,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         }
         for (joystick in overlayJoysticks) {
             joystick.draw(canvas)
-        }
-        if (inverted) {
-            canvas.restore()
         }
     }
 
@@ -237,7 +283,18 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         }
     }
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (staticPreviewMode) {
+            return false
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun onTouch(v: View, event: MotionEvent): Boolean {
+        if (staticPreviewMode) {
+            return false
+        }
+
         try {
             touchEventListener?.invoke(event)
         } catch (e: Exception) {}
@@ -245,9 +302,10 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         if (inEditMode) {
             return onTouchWhileEditing(event)
         }
-        if (HarborConsole.active) {
-            return harborTouch(event)
-        }
+        // Eden Duo Stage 2: claims/updates/releases companion-owned pointers; isTouchInputConsumed
+        // below keeps them away from the buttons and the emulated touchscreen.
+        companionPaneTouch?.onEvent(event)
+        val toTouchscreen = touchscreenFilter?.invoke(event) ?: true // Eden Duo
 
         var shouldUpdateView = false
         val playerIndex = when (NativeInput.getStyleIndex(0)) {
@@ -256,7 +314,7 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         }
 
         for (button in overlayButtons) {
-            if (button.isPower || !button.updateStatus(event)) {
+            if (!button.updateStatus(event)) {
                 continue
             }
             NativeInput.onOverlayButtonEvent(
@@ -319,7 +377,7 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             invalidate()
         }
 
-        if (!BooleanSetting.TOUCHSCREEN.getBoolean()) {
+        if (!BooleanSetting.TOUCHSCREEN.getBoolean() || !toTouchscreen) {
             return true
         }
 
@@ -356,8 +414,7 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
     }
 
     private fun playHaptics(event: MotionEvent) {
-        // Harbor console mode: the system's touch-feedback setting decides, as for Android's keys.
-        if (HarborConsole.active || BooleanSetting.HAPTIC_FEEDBACK.getBoolean()) {
+        if (BooleanSetting.HAPTIC_FEEDBACK.getBoolean()) {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN,
                 MotionEvent.ACTION_POINTER_DOWN ->
@@ -371,7 +428,8 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
     }
 
     private fun isTouchInputConsumed(track_id: Int): Boolean {
-        if (harborFingers.containsKey(track_id) || track_id == harborPowerFinger) {
+        // Eden Duo Stage 2: a pointer the companion pane claimed never reaches the touchscreen.
+        if (companionPaneTouch?.isOwned(track_id) == true) {
             return true
         }
         for (button in overlayButtons) {
@@ -390,339 +448,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             }
         }
         return false
-    }
-
-    // Harbor console mode: the touch controls as the Ryujinx Harbor's pad (PadOverlay.cs). Behaviour
-    // follows the Ryujinx Harbor (MIT-licensed Ryujinx base): a finger slides from one button onto
-    // another, two fingers on one button keep it held until both lift, one finger at a time is the
-    // touch screen and only on the console's picture, and the controls fade to 15 % after three
-    // seconds without a new touch.
-
-    /** Each finger that went down on a button, and the button under it now (null: on none). */
-    private val harborFingers = HashMap<Int, InputOverlayDrawableButton?>()
-
-    /** How many fingers hold each button. */
-    private val harborHeld = HashMap<NativeButton, Int>()
-
-    private var harborTouchFinger = -1
-    private var harborTouching = false
-    private var harborPicture: Rect? = null
-    private var harborDarkTheme = false
-    private val harborInvertPaint = Paint().apply {
-        colorFilter = ColorMatrixColorFilter(
-            floatArrayOf(
-                -1f, 0f, 0f, 0f, 255f,
-                0f, -1f, 0f, 0f, 255f,
-                0f, 0f, -1f, 0f, 255f,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
-    }
-    private val harborFade = Runnable {
-        if (!inEditMode) {
-            animate().alpha(HARBOR_FADED_ALPHA).setDuration(HARBOR_FADE_MS).start()
-        }
-    }
-    private val harborThemePoll = object : Runnable {
-        override fun run() {
-            val theme = HarborNative.consoleTheme()
-            if (theme >= 0 && (theme == 1) != harborDarkTheme) {
-                harborDarkTheme = theme == 1
-                Log.info("[Harbor] touch controls: theme ${if (harborDarkTheme) "Basic Black" else "Basic White"}")
-                invalidate()
-            }
-            postDelayed(this, HARBOR_THEME_POLL_MS)
-        }
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        if (HarborConsole.active) {
-            post(harborThemePoll)
-            harborWake()
-        }
-    }
-
-    override fun onDetachedFromWindow() {
-        removeCallbacks(harborThemePoll)
-        removeCallbacks(harborFade)
-        harborReleaseAll()
-        super.onDetachedFromWindow()
-    }
-
-    /** A new touch: the controls at full opacity, fading again three seconds later. */
-    private fun harborWake() {
-        removeCallbacks(harborFade)
-        animate().cancel()
-        alpha = 1f
-        postDelayed(harborFade, HARBOR_FADE_DELAY_MS)
-    }
-
-    private fun harborPort(): Int = if (NativeInput.getStyleIndex(0) == NpadStyleIndex.Handheld) 8 else 0
-
-    private fun harborTouch(event: MotionEvent): Boolean {
-        val action = event.actionMasked
-        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            harborWake()
-        }
-        if (action == MotionEvent.ACTION_CANCEL) {
-            harborReleaseAll()
-            invalidate()
-            return true
-        }
-        val port = harborPort()
-        var redraw = false
-        // D-pads and sticks first: a finger they take is theirs. The d-pad slides between its
-        // eight directions.
-        for (dpad in overlayDpads) {
-            if (!dpad.updateStatus(event, true)) {
-                continue
-            }
-            NativeInput.onOverlayButtonEvent(port, dpad.up, dpad.upStatus)
-            NativeInput.onOverlayButtonEvent(port, dpad.down, dpad.downStatus)
-            NativeInput.onOverlayButtonEvent(port, dpad.left, dpad.leftStatus)
-            NativeInput.onOverlayButtonEvent(port, dpad.right, dpad.rightStatus)
-            playHaptics(event)
-            redraw = true
-        }
-        for (joystick in overlayJoysticks) {
-            if (!joystick.updateStatus(event)) {
-                continue
-            }
-            NativeInput.onOverlayJoystickEvent(port, joystick.joystick, joystick.xAxis, joystick.realYAxis)
-            NativeInput.onOverlayButtonEvent(port, joystick.button, joystick.buttonStatus)
-            playHaptics(event)
-            redraw = true
-        }
-        redraw = harborButtons(event, port) || redraw
-        if (redraw) {
-            invalidate()
-        }
-        if (BooleanSetting.TOUCHSCREEN.getBoolean()) {
-            harborTouchScreen(event)
-        }
-        return true
-    }
-
-    private fun harborButtons(event: MotionEvent, port: Int): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                val index = event.actionIndex
-                val id = event.getPointerId(index)
-                if (harborOwnedByDpadOrStick(id)) {
-                    return false
-                }
-                val button = harborButtonAt(event.getX(index), event.getY(index), 1f) ?: return false
-                if (button.isPower) {
-                    harborPowerDown(id, button)
-                    return true
-                }
-                harborFingers[id] = button
-                harborPress(button, port)
-                return true
-            }
-            MotionEvent.ACTION_MOVE -> {
-                var changed = false
-                for (i in 0 until event.pointerCount) {
-                    val id = event.getPointerId(i)
-                    if (!harborFingers.containsKey(id)) {
-                        continue
-                    }
-                    val current = harborFingers[id]
-                    val x = event.getX(i)
-                    val y = event.getY(i)
-                    if (current != null && harborContains(current, x, y, HARBOR_HIT_SLOP)) {
-                        continue
-                    }
-                    // Off the button it was on: let it go, and press the one the finger slid onto
-                    // (never the power button).
-                    val next = harborButtonAt(x, y, 1f, power = false)
-                    if (next === current) {
-                        continue
-                    }
-                    current?.let { harborRelease(it, port) }
-                    harborFingers[id] = next
-                    next?.let { harborPress(it, port) }
-                    changed = true
-                }
-                return changed
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                val index = event.actionIndex
-                val id = event.getPointerId(index)
-                if (id == harborPowerFinger) {
-                    harborPowerUp(event.getX(index), event.getY(index))
-                    return true
-                }
-                if (!harborFingers.containsKey(id)) {
-                    return false
-                }
-                val button = harborFingers.remove(id) ?: return false
-                harborRelease(button, port)
-                return true
-            }
-        }
-        return false
-    }
-
-    private fun harborOwnedByDpadOrStick(id: Int): Boolean =
-        overlayDpads.any { it.trackId == id } || overlayJoysticks.any { it.trackId == id }
-
-    /** The button under the point, the nearest centre when slop makes two overlap. */
-    private fun harborButtonAt(x: Float, y: Float, slop: Float, power: Boolean = true): InputOverlayDrawableButton? =
-        overlayButtons.filter { (power || !it.isPower) && harborContains(it, x, y, slop) }.minByOrNull {
-            val dx = x - it.bounds.exactCenterX()
-            val dy = y - it.bounds.exactCenterY()
-            dx * dx + dy * dy
-        }
-
-    private fun harborContains(button: InputOverlayDrawableButton, x: Float, y: Float, slop: Float): Boolean {
-        val bounds = button.bounds
-        return kotlin.math.abs(x - bounds.exactCenterX()) <= bounds.width() / 2f * slop &&
-            kotlin.math.abs(y - bounds.exactCenterY()) <= bounds.height() / 2f * slop
-    }
-
-    private fun harborPress(button: InputOverlayDrawableButton, port: Int) {
-        val count = (harborHeld[button.button] ?: 0) + 1
-        harborHeld[button.button] = count
-        button.setPressed(true)
-        if (count == 1) {
-            NativeInput.onOverlayButtonEvent(port, button.button, NativeInput.ButtonState.PRESSED)
-            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        }
-    }
-
-    private fun harborRelease(button: InputOverlayDrawableButton, port: Int) {
-        val count = ((harborHeld[button.button] ?: 0) - 1).coerceAtLeast(0)
-        if (count > 0) {
-            harborHeld[button.button] = count
-            return
-        }
-        harborHeld.remove(button.button)
-        button.setPressed(false)
-        NativeInput.onOverlayButtonEvent(port, button.button, NativeInput.ButtonState.RELEASED)
-        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY_RELEASE)
-    }
-
-    // The power button: a tap is a short press (sleep), a press held for a second the power
-    // button's hold (the power menu), sent once while still held. Sliding off cancels it.
-    private var harborPowerFinger = -1
-    private var harborPowerButton: InputOverlayDrawableButton? = null
-    private var harborPowerHeld = false
-    private val harborPowerHold = Runnable {
-        harborPowerHeld = true
-        HarborPower.hold("touch controls")
-    }
-
-    private fun harborPowerDown(id: Int, button: InputOverlayDrawableButton) {
-        harborPowerCancel()
-        harborPowerFinger = id
-        harborPowerButton = button
-        harborPowerHeld = false
-        button.setPressed(true)
-        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        postDelayed(harborPowerHold, HarborPower.HOLD_MS)
-    }
-
-    private fun harborPowerUp(x: Float, y: Float) {
-        val button = harborPowerButton
-        val tap = !harborPowerHeld && button != null && harborContains(button, x, y, HARBOR_HIT_SLOP)
-        harborPowerCancel()
-        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY_RELEASE)
-        if (tap) {
-            HarborPower.shortPress("touch controls")
-        }
-    }
-
-    private fun harborPowerCancel() {
-        removeCallbacks(harborPowerHold)
-        harborPowerButton?.setPressed(false)
-        harborPowerButton = null
-        harborPowerFinger = -1
-        harborPowerHeld = false
-        invalidate()
-    }
-
-    /** Lets go of every button and the touch screen (the view goes, the controls are rebuilt). */
-    private fun harborReleaseAll() {
-        harborPowerCancel()
-        if (harborHeld.isNotEmpty()) {
-            val port = harborPort()
-            for (button in harborHeld.keys) {
-                NativeInput.onOverlayButtonEvent(port, button, NativeInput.ButtonState.RELEASED)
-            }
-        }
-        for (button in harborFingers.values) {
-            button?.setPressed(false)
-        }
-        harborHeld.clear()
-        harborFingers.clear()
-        if (harborTouching) {
-            NativeInput.onTouchReleased(harborTouchFinger)
-        }
-        harborTouching = false
-        harborTouchFinger = -1
-    }
-
-    /** One finger at a time is the console's touch screen, and only on its picture. */
-    private fun harborTouchScreen(event: MotionEvent) {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                val index = event.actionIndex
-                val id = event.getPointerId(index)
-                if (harborTouchFinger != -1 || isTouchInputConsumed(id)) {
-                    return
-                }
-                harborTouchFinger = id
-                harborPicture = harborPictureRect()
-                harborTouchAt(event.getX(index), event.getY(index))
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (harborTouchFinger == -1) {
-                    return
-                }
-                val index = event.findPointerIndex(harborTouchFinger)
-                if (index >= 0) {
-                    harborTouchAt(event.getX(index), event.getY(index))
-                }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                if (event.getPointerId(event.actionIndex) != harborTouchFinger) {
-                    return
-                }
-                if (harborTouching) {
-                    NativeInput.onTouchReleased(harborTouchFinger)
-                }
-                harborTouching = false
-                harborTouchFinger = -1
-            }
-        }
-    }
-
-    // A finger on the letterbox bars is not a screen touch (Eden would clamp it to the edge).
-    private fun harborTouchAt(x: Float, y: Float) {
-        val picture = harborPicture
-        val inside = picture == null || picture.contains(x.toInt(), y.toInt())
-        when {
-            inside && !harborTouching -> {
-                NativeInput.onTouchPressed(harborTouchFinger, x, y)
-                harborTouching = true
-            }
-            inside -> NativeInput.onTouchMoved(harborTouchFinger, x, y)
-            harborTouching -> {
-                NativeInput.onTouchReleased(harborTouchFinger)
-                harborTouching = false
-            }
-        }
-    }
-
-    /** The console's picture in this view's coordinates, or null to take the whole view. */
-    private fun harborPictureRect(): Rect? {
-        val rect = HarborNative.pictureRect()
-        if (rect.size < 4 || rect[2] <= rect[0] || rect[3] <= rect[1]) {
-            return null
-        }
-        return Rect(rect[0], rect[1], rect[2], rect[3])
     }
 
     private fun onTouchWhileEditing(event: MotionEvent): Boolean {
@@ -895,10 +620,13 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
 
     private fun addOverlayControls(layout: OverlayLayout) {
         val windowSize = getSafeScreenSize(context, Pair(measuredWidth, measuredHeight))
-        val overlayControlData = NativeConfig.getOverlayControlData()
+        val overlayControlData: List<OverlayControlData> = if (staticPreviewMode) {
+            previewControlData ?: emptyList()
+        } else {
+            NativeConfig.getOverlayControlData().toList()
+        }
         for (data in overlayControlData) {
-            // Harbor: HOME and Capture are always on the console's touch controls.
-            if (!data.enabled && !(HarborConsole.active && data.id in HARBOR_SYSTEM_BUTTONS)) {
+            if (!data.enabled) {
                 continue
             }
 
@@ -1000,23 +728,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
                             position
                         )
                     )
-                }
-
-                OverlayControl.BUTTON_POWER.id -> {
-                    // Harbor console mode only: the console's power button.
-                    if (HarborConsole.active) {
-                        overlayButtons.add(
-                            initializeOverlayButton(
-                                context,
-                                windowSize,
-                                R.drawable.facebutton_power,
-                                R.drawable.facebutton_power_depressed,
-                                NativeButton.Home,
-                                data,
-                                position
-                            )
-                        )
-                    }
                 }
 
                 OverlayControl.BUTTON_CAPTURE.id -> {
@@ -1170,12 +881,8 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         if (gameless) {
             gamelessMode = true
         }
-        if (HarborConsole.active) {
-            // The drawables are about to be replaced: nothing they hold stays held.
-            harborReleaseAll()
-            if (BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean()) {
-                harborWake()
-            }
+        if (!staticPreviewMode) {
+            BitmapTintState.reset()
         }
 
         // Remove all the overlay buttons from the HashSet.
@@ -1218,17 +925,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
 
     fun setIsInEditMode(editMode: Boolean) {
         inEditMode = editMode
-        if (HarborConsole.active) {
-            // Editing stays fully visible; the fade resumes when it ends.
-            removeCallbacks(harborFade)
-            animate().cancel()
-            alpha = 1f
-            if (!editMode) {
-                harborWake()
-            } else {
-                harborReleaseAll()
-            }
-        }
         if (!editMode) {
             scaleDialog?.dismiss()
             scaleDialog = null
@@ -1392,14 +1088,18 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
     }
 
     companion object {
-        // Harbor console mode (PadOverlay.cs): fade timing, hit slop that keeps a held button.
-        private const val HARBOR_FADE_DELAY_MS = 3000L
-        private const val HARBOR_FADE_MS = 400L
-        private const val HARBOR_FADED_ALPHA = 0.15f
-        private const val HARBOR_HIT_SLOP = 1.2f
-        private const val HARBOR_THEME_POLL_MS = 500L
-        private val HARBOR_SYSTEM_BUTTONS =
-            setOf(OverlayControl.BUTTON_HOME.id, OverlayControl.BUTTON_CAPTURE.id)
+        private object BitmapTintState {
+            var staticPreview = false
+            var tintFor: (String) -> Int = { OverlayColors.colorFor(it) }
+            var minScreenDimension: () -> Int = { 1 }
+            var controlData: List<OverlayControlData> = emptyList()
+            fun reset() {
+                staticPreview = false
+                tintFor = { OverlayColors.colorFor(it) }
+                minScreenDimension = { 1 }
+                controlData = emptyList()
+            }
+        }
 
 
         // Increase this number every time there is a breaking change to every overlay layout
@@ -1423,7 +1123,12 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
          * @param scale         The scale factor for the bitmap.
          * @return The scaled [Bitmap]
          */
-        private fun getBitmap(context: Context, drawableId: Int, scale: Float): Bitmap {
+        private fun getBitmap(
+            context: Context,
+            drawableId: Int,
+            scale: Float,
+            controlId: String
+        ): Bitmap {
             val vectorDrawable = ContextCompat.getDrawable(context, drawableId) as VectorDrawable
 
             val bitmap = Bitmap.createBitmap(
@@ -1433,7 +1138,11 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             )
 
             val dm = context.resources.displayMetrics
-            val minScreenDimension = min(dm.widthPixels, dm.heightPixels)
+            val minScreenDimension = if (BitmapTintState.staticPreview) {
+                BitmapTintState.minScreenDimension()
+            } else {
+                min(dm.widthPixels, dm.heightPixels)
+            }
 
             val maxBitmapDimension = max(bitmap.width, bitmap.height)
             val bitmapScale = scale * minScreenDimension / maxBitmapDimension
@@ -1444,11 +1153,19 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
                 (bitmap.height * bitmapScale).toInt(),
                 true
             )
+            if (bitmap !== scaledBitmap) {
+                bitmap.recycle()
+            }
 
             val canvas = Canvas(scaledBitmap)
             vectorDrawable.setBounds(0, 0, canvas.width, canvas.height)
             vectorDrawable.draw(canvas)
-            return scaledBitmap
+            val tint = if (BitmapTintState.staticPreview) {
+                BitmapTintState.tintFor(controlId)
+            } else {
+                OverlayColors.colorFor(controlId)
+            }
+            return OverlayBitmapTint.apply(scaledBitmap, tint)
         }
 
         /**
@@ -1462,6 +1179,9 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             context: Context,
             screenSize: Pair<Int, Int>
         ): Pair<Point, Point> {
+            if (BitmapTintState.staticPreview) {
+                return Pair(Point(0, 0), Point(screenSize.first, screenSize.second))
+            }
             // Get screen size
             val windowMetrics = WindowMetricsCalculator.getOrCreate()
                 .computeCurrentWindowMetrics(context as Activity)
@@ -1560,8 +1280,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
                 OverlayControl.BUTTON_PLUS.id,
                 OverlayControl.BUTTON_MINUS.id -> 0.07f
 
-                OverlayControl.BUTTON_POWER.id -> 0.06f
-
                 OverlayControl.BUTTON_L.id,
                 OverlayControl.BUTTON_R.id,
                 OverlayControl.BUTTON_ZL.id,
@@ -1579,8 +1297,8 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             scale *= overlayControlData.individualScale.let { if (it > 0f) it else 1f }
 
             // Initialize the InputOverlayDrawableButton.
-            val defaultStateBitmap = getBitmap(context, defaultResId, scale)
-            val pressedStateBitmap = getBitmap(context, pressedResId, scale)
+            val defaultStateBitmap = getBitmap(context, defaultResId, scale, overlayControlData.id)
+            val pressedStateBitmap = getBitmap(context, pressedResId, scale, overlayControlData.id)
             val overlayDrawable = InputOverlayDrawableButton(
                 res,
                 defaultStateBitmap,
@@ -1640,9 +1358,12 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             // Resources handle for fetching the initial Drawable resource.
             val res = context.resources
 
-            // Get the dpad control data for individual scale
-            val overlayControlData = NativeConfig.getOverlayControlData()
-            val dpadData = overlayControlData.firstOrNull { it.id == OverlayControl.COMBINED_DPAD.id }
+            val controlList = if (BitmapTintState.staticPreview) {
+                BitmapTintState.controlData
+            } else {
+                NativeConfig.getOverlayControlData().toList()
+            }
+            val dpadData = controlList.firstOrNull { it.id == OverlayControl.COMBINED_DPAD.id }
 
             // Decide scale based on button ID and user preference
             var scale = 0.25f
@@ -1655,11 +1376,13 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             }
 
             // Initialize the InputOverlayDrawableDpad.
+            val dpadId = OverlayControl.COMBINED_DPAD.id
             val defaultStateBitmap =
-                getBitmap(context, defaultResId, scale)
-            val pressedOneDirectionStateBitmap = getBitmap(context, pressedOneDirectionResId, scale)
+                getBitmap(context, defaultResId, scale, dpadId)
+            val pressedOneDirectionStateBitmap =
+                getBitmap(context, pressedOneDirectionResId, scale, dpadId)
             val pressedTwoDirectionsStateBitmap =
-                getBitmap(context, pressedTwoDirectionsResId, scale)
+                getBitmap(context, pressedTwoDirectionsResId, scale, dpadId)
 
             val overlayDrawable = InputOverlayDrawableDpad(
                 res,
@@ -1731,9 +1454,9 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             scale *= overlayControlData.individualScale.let { if (it > 0f) it else 1f }
 
             // Initialize the InputOverlayDrawableJoystick.
-            val bitmapOuter = getBitmap(context, resOuter, scale)
-            val bitmapInnerDefault = getBitmap(context, defaultResInner, 1.0f)
-            val bitmapInnerPressed = getBitmap(context, pressedResInner, 1.0f)
+            val bitmapOuter = getBitmap(context, resOuter, scale, overlayControlData.id)
+            val bitmapInnerDefault = getBitmap(context, defaultResInner, 1.0f, overlayControlData.id)
+            val bitmapInnerPressed = getBitmap(context, pressedResInner, 1.0f, overlayControlData.id)
 
             // Get the minimum and maximum coordinates of the screen where the button can be placed.
             val min = windowSize.first

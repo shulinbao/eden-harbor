@@ -4,21 +4,15 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <algorithm>
 #include <cmath>
-#include <filesystem>
-#include <fstream>
 #include <memory>
 
-#include "common/fs/fs_paths.h"
-#include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/lbl/lbl.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/sm/sm.h"
-#include "video_core/host_screen.h"
 
 namespace Service::LBL {
 
@@ -31,8 +25,8 @@ public:
             {1, &LBL::LoadCurrentSetting, "LoadCurrentSetting"},
             {2, &LBL::SetCurrentBrightnessSetting, "SetCurrentBrightnessSetting"},
             {3, &LBL::GetCurrentBrightnessSetting, "GetCurrentBrightnessSetting"},
-            {4, &LBL::ApplyCurrentBrightnessSettingToBacklight, "ApplyCurrentBrightnessSettingToBacklight"},
-            {5, &LBL::GetBrightnessSettingAppliedToBacklight, "GetBrightnessSettingAppliedToBacklight"},
+            {4, nullptr, "ApplyCurrentBrightnessSettingToBacklight"},
+            {5, nullptr, "GetBrightnessSettingAppliedToBacklight"},
             {6, &LBL::SwitchBacklightOn, "SwitchBacklightOn"},
             {7, &LBL::SwitchBacklightOff, "SwitchBacklightOff"},
             {8, &LBL::GetBacklightSwitchStatus, "GetBacklightSwitchStatus"},
@@ -61,7 +55,6 @@ public:
         // clang-format on
 
         RegisterHandlers(functions);
-        LoadFromFile();
     }
 
 private:
@@ -70,40 +63,15 @@ private:
         On = 1,
     };
 
-    // The brightness setting lives in a small file in the console's NAND directory, so each
-    // console keeps its own. The slider dims the host screen (HostScreen::SetBrightnessDim);
-    // the darkest setting stays readable.
-    static std::filesystem::path SettingPath() {
-        return Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) / "lbl_brightness";
-    }
-
-    void ApplyToHost() {
-        VideoCore::HostScreen::SetBrightnessDim((1.0f - std::clamp(applied_brightness, 0.0f, 1.0f)) *
-                                                0.8f);
-    }
-
-    void LoadFromFile() {
-        std::ifstream in(SettingPath());
-        float value{};
-        if (in >> value && std::isfinite(value)) {
-            current_brightness = std::clamp(value, 0.0f, 1.0f);
-            applied_brightness = current_brightness;
-        }
-        ApplyToHost();
-    }
-
     void SaveCurrentSetting(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_LBL, "called brightness={}", current_brightness);
-        std::ofstream out(SettingPath(), std::ios::trunc);
-        out << current_brightness << '\n';
+        LOG_WARNING(Service_LBL, "(STUBBED) called");
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
     }
 
     void LoadCurrentSetting(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_LBL, "called");
-        LoadFromFile();
+        LOG_WARNING(Service_LBL, "(STUBBED) called");
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -131,30 +99,6 @@ private:
         auto brightness = current_brightness;
         if (!std::isfinite(brightness)) {
             LOG_ERROR(Service_LBL, "Brightness is infinite!");
-            brightness = 0.0f;
-        }
-
-        LOG_DEBUG(Service_LBL, "called brightness={}", brightness);
-
-        IPC::ResponseBuilder rb{ctx, 3};
-        rb.Push(ResultSuccess);
-        rb.Push(brightness);
-    }
-
-    // Behaviour follows the Ryujinx Harbor (MIT-licensed Ryujinx base).
-    void ApplyCurrentBrightnessSettingToBacklight(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_LBL, "called");
-
-        applied_brightness = current_brightness;
-        ApplyToHost();
-
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultSuccess);
-    }
-
-    void GetBrightnessSettingAppliedToBacklight(HLERequestContext& ctx) {
-        auto brightness = applied_brightness;
-        if (!std::isfinite(brightness)) {
             brightness = 0.0f;
         }
 
@@ -393,7 +337,6 @@ private:
 
     bool vr_mode_enabled = false;
     float current_brightness = 1.0f;
-    float applied_brightness = 1.0f;
     float ambient_light_value = 0.0f;
     float current_vr_brightness = 1.0f;
     bool dimming = true;

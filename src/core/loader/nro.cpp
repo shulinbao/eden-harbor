@@ -249,7 +249,7 @@ static bool LoadNroImpl(Core::System& system, Kernel::KProcess& process,
 
     if (Settings::IsNceEnabled()) {
         // Patch SVCs and MRS calls in the guest code
-        patch.PatchText(program_image, 0, code);
+        patch.PatchText(program_image, code);
 
         // We only support PostData patching for NROs.
         ASSERT(patch.GetPatchMode() == Core::NCE::PatchMode::PostData);
@@ -289,7 +289,7 @@ static bool LoadNroImpl(Core::System& system, Kernel::KProcess& process,
     // This needs to be after LoadFromMetadata so we can use the process entry point.
 #ifdef HAS_NCE
     if (Settings::IsNceEnabled()) {
-        patch.RelocateAndCopy(process.GetEntryPoint(), code, program_image, 0,
+        patch.RelocateAndCopy(process.GetEntryPoint(), code, program_image,
                               &process.GetPostHandlers());
     }
 #endif
@@ -297,6 +297,11 @@ static bool LoadNroImpl(Core::System& system, Kernel::KProcess& process,
     // Load codeset for current process
     codeset.memory = std::move(program_image);
     process.LoadModule(system.Kernel(), std::move(codeset), process.GetEntryPoint());
+
+    // DSMod: homebrew can carry a dual-screen package too; "main+..." is relative to the NRO base.
+    // NROs have no build id, so such a package uses the generic "data.json" data file.
+    system.RegisterDualScreenMod(std::array<u8, 0x20>{},
+                                 GetInteger(process.GetEntryPoint()), image_size);
     if (!argv_string.empty()) {
         constexpr u32 kEntryEndOfList = 0;
         constexpr u32 kEntryMainThreadHandle = 1;

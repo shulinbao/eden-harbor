@@ -4,29 +4,28 @@
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <algorithm>
-#include <cstring>
-
-#include "common/logging.h"
 #include "core/hle/service/bcat/news/news_data_service.h"
-#include "core/hle/service/bcat/news/news_shared.h"
+#include "core/hle/service/bcat/news/builtin_news.h"
+#include "core/hle/service/bcat/news/news_storage.h"
 #include "core/hle/service/cmif_serialization.h"
 
-// Behaviour follows the Ryujinx Harbor (MIT-licensed Ryujinx base).
+#include "common/logging.h"
+
+#include <cstring>
 
 namespace Service::News {
 namespace {
 
-// The console opens news:/data/<name>; a missing file is fs's PathNotFound (unverified that news
-// passes it on).
-constexpr Result ResultNotFound{ErrorModule::FS, 1};
-// 2125-0004, the SDK's own answer when the object it needs is not there: nothing has been opened.
-constexpr Result ResultNotOpened{ErrorModule::News, 4};
+std::string_view ToStringView(std::span<const char> buf) {
+    const std::string_view sv{buf.data(), buf.size()};
+    const auto nul = sv.find('\0');
+    return nul == std::string_view::npos ? sv : sv.substr(0, nul);
+}
 
 } // namespace
 
-INewsDataService::INewsDataService(Core::System& system_, std::shared_ptr<NewsShared> shared_)
-    : ServiceFramework{system_, "INewsDataService"}, shared{std::move(shared_)} {
+INewsDataService::INewsDataService(Core::System& system_)
+    : ServiceFramework{system_, "INewsDataService"} {
     static const FunctionInfo functions[] = {
         {0, D<&INewsDataService::Open>, "Open"},
         {1, D<&INewsDataService::OpenWithNewsRecordV1>, "OpenWithNewsRecordV1"},
@@ -39,50 +38,87 @@ INewsDataService::INewsDataService(Core::System& system_, std::shared_ptr<NewsSh
 
 INewsDataService::~INewsDataService() = default;
 
-Result INewsDataService::OpenFile(const std::string& file_name) {
-    // A miss is a miss: no other article stands in for the one asked for.
-    opened_payload = shared->store.Payload(file_name);
+bool INewsDataService::TryOpen(std::string_view key, std::string_view user) {
+    opened_payload.clear();
 
-    LOG_DEBUG(Service_BCAT, "News data open: {}",
-              opened_payload ? std::to_string(opened_payload->size()) + " bytes" : "not stored");
+    if (auto found = NewsStorage::Instance().FindByNewsId(key, user)) {
+        opened_payload = std::move(found->payload);
+        return true;
+    }
 
-    R_UNLESS(opened_payload.has_value(), ResultNotFound);
-    R_SUCCEED();
+    if (!user.empty()) {
+        if (auto found = NewsStorage::Instance().FindByNewsId(key)) {
+            opened_payload = std::move(found->payload);
+            return true;
+        }
+    }
+
+    const auto list = NewsStorage::Instance().ListAll();
+    if (!list.empty()) {
+        if (auto found = NewsStorage::Instance().FindByNewsId(ToStringView(list.front().news_id))) {
+            opened_payload = std::move(found->payload);
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result INewsDataService::Open(InBuffer<BufferAttr_HipcMapAlias> name) {
-    const auto* text = reinterpret_cast<const char*>(name.data());
-    R_RETURN(OpenFile(std::string(text, strnlen(text, name.size()))));
+    EnsureBuiltinNewsLoaded();
+
+    const auto key = ToStringView({reinterpret_cast<const char*>(name.data()), name.size()});
+
+    if (TryOpen(key, {})) {
+        R_SUCCEED();
+    }
+
+    R_RETURN(ResultUnknown);
 }
 
 Result INewsDataService::OpenWithNewsRecordV1(NewsRecordV1 record) {
-    R_RETURN(OpenFile(NewsRow::FileNameOf(RecordString(record.news_id), RecordString(record.user_id))));
+    EnsureBuiltinNewsLoaded();
+
+    const auto key = ToStringView(record.news_id);
+    const auto user = ToStringView(record.user_id);
+
+    if (TryOpen(key, user)) {
+        R_SUCCEED();
+    }
+
+    R_RETURN(ResultUnknown);
 }
 
 Result INewsDataService::OpenWithNewsRecord(NewsRecord record) {
-    R_RETURN(OpenFile(NewsRow::FileNameOf(RecordString(record.news_id), RecordString(record.user_id))));
+    EnsureBuiltinNewsLoaded();
+
+    const auto key = ToStringView(record.news_id);
+    const auto user = ToStringView(record.user_id);
+
+    if (TryOpen(key, user)) {
+        R_SUCCEED();
+    }
+
+    R_RETURN(ResultUnknown);
 }
 
 Result INewsDataService::Read(Out<u64> out_size, s64 offset,
                               OutBuffer<BufferAttr_HipcMapAlias> out_buffer) {
-    R_UNLESS(opened_payload.has_value(), ResultNotOpened);
+    const auto off = static_cast<size_t>(std::max<s64>(0, offset));
 
-    const auto& payload = *opened_payload;
-    const size_t start = static_cast<size_t>(std::clamp<s64>(offset, 0, payload.size()));
-    const size_t length = (std::min)(payload.size() - start, out_buffer.size());
-
-    if (length > 0) {
-        std::memcpy(out_buffer.data(), payload.data() + start, length);
+    if (off >= opened_payload.size()) {
+        *out_size = 0;
+        R_SUCCEED();
     }
 
-    *out_size = length;
+    const size_t len = (std::min)(out_buffer.size(), opened_payload.size() - off);
+    std::memcpy(out_buffer.data(), opened_payload.data() + off, len);
+    *out_size = len;
     R_SUCCEED();
 }
 
 Result INewsDataService::GetSize(Out<s64> out_size) {
-    R_UNLESS(opened_payload.has_value(), ResultNotOpened);
-
-    *out_size = static_cast<s64>(opened_payload->size());
+    *out_size = static_cast<s64>(opened_payload.size());
     R_SUCCEED();
 }
 

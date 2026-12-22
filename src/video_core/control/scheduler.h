@@ -26,7 +26,6 @@ public:
 
     void DeclareChannel(std::shared_ptr<ChannelState> new_channel);
 
-    /// Forgets a closed channel: command lists still queued for it are dropped.
     void RemoveChannel(s32 channel);
 
 private:

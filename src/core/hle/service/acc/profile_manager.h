@@ -8,13 +8,12 @@
 
 #include <array>
 #include <optional>
-#include <span>
 
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/swap.h"
 #include "common/uuid.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 
 namespace Service::Account {
 
@@ -50,9 +49,6 @@ struct ProfileInfo {
     u64 creation_time{};
     UserData data{}; // TODO(ognik): Work out what this is
     bool is_open{};
-    /// Live application handles on the user (acc IManagerForApplication); the user is open while
-    /// any is held.
-    u32 application_open_count{};
 };
 
 struct ProfileBase {
@@ -77,23 +73,9 @@ public:
     ProfileManager();
     ~ProfileManager();
 
-    /// Re-reads profiles.dat when an emulation session starts. Outside a HOME session a console
-    /// with no user gets the default one, as before.
-    void ReloadForSession(bool home_session);
-
-    /// Creates, saves and links the user of the OpenPak account the Harbor wizard signed in to.
-    bool CreateOpenPakUser();
-
-    /// IProfile 30 GetImageId: 16 bytes qlaunch compares to notice a new profile picture (it
-    /// reloads the HOME icon when they change). Derived from the image bytes, so it changes with
-    /// the picture and survives restarts.
-    static std::array<u8, 0x10> ImageId(std::span<const u8> image);
-
     Result AddUser(const ProfileInfo& user);
     Result CreateNewUser(Common::UUID uuid, const ProfileUsername& username);
     Result CreateNewUser(Common::UUID uuid, const std::string& username);
-    Result BeginUserRegistration(Common::UUID uuid);
-    bool CompleteUserRegistration(Common::UUID uuid);
     std::optional<Common::UUID> GetUser(std::size_t index) const;
     std::optional<std::size_t> GetUserIndex(const Common::UUID& uuid) const;
     std::optional<std::size_t> GetUserIndex(const ProfileInfo& user) const;
@@ -111,10 +93,6 @@ public:
     bool UserExistsIndex(std::size_t index) const;
     void OpenUser(Common::UUID uuid);
     void CloseUser(Common::UUID uuid);
-    /// An application opened or closed the user (nn::account::OpenUser holds an
-    /// IManagerForApplication for it).
-    void OpenUserForApplication(Common::UUID uuid);
-    void CloseUserForApplication(Common::UUID uuid);
     UserIDArray GetOpenUsers() const;
     UserIDArray GetAllUsers() const;
     Common::UUID GetLastOpenedUser() const;
@@ -142,15 +120,10 @@ public:
 
 private:
     void ParseUserSaveFile();
-    void OpenCurrentUser(bool open = true);
     std::optional<std::size_t> AddToProfiles(const ProfileInfo& profile);
     void RemoveAllProfiles();
 
     bool is_save_needed{};
-    /// A HOME session: only applications open users (see IsUserOpen).
-    bool home_session{};
-
-    bool IsUserOpen(const ProfileInfo& profile) const;
     std::array<ProfileInfo, MAX_USERS> profiles{};
     std::array<ProfileInfo, MAX_USERS> stored_opened_profiles{};
     std::size_t user_count{};

@@ -20,6 +20,7 @@ import org.yuzu.yuzu_emu.model.GameDir
 import org.yuzu.yuzu_emu.model.MinimalDocumentFile
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import org.yuzu.yuzu_emu.duo.GameLibraryContent
 
 object GameHelper {
     private const val KEY_OLD_GAME_PATH = "game_path"
@@ -29,7 +30,73 @@ object GameHelper {
 
     private lateinit var preferences: SharedPreferences
 
-    fun getGames(): List<Game> {
+    // Eden Duo: update/DLC registration at boot and the data-import lock (GameLibraryContent).
+    // The startup game-list scan runs on a background thread and can overlap a game launch
+    // (the cached list is tappable at once, and front-ends launch straight into a cold app).
+    // The lock keeps "clear the filesystem provider + re-add update/DLC folders" atomic
+    // against a game boot, and once a game is booting the scan no longer clears the provider,
+    // so the booting game can't lose its update.
+    private val filesystemProviderLock = Any()
+
+    @Volatile
+    private var emulationActive = false
+
+    // Whether the external content dirs are mounted, and whether every games folder has been
+    // walked since the provider was last cleared; until then a booting game mounts those itself.
+    @Volatile
+    private var externalContentMounted = false
+
+    @Volatile
+    private var libraryScanCompleted = false
+
+    fun <T> withDataImport(action: () -> T): T = GameLibraryContent.withDataImportWrite(action)
+
+    fun isEmulationActive(): Boolean = emulationActive
+
+    /**
+     * Called on the emulation thread right before the native boot reads the filesystem provider.
+     */
+    fun onEmulationStarting(gamePath: String, programId: String) =
+        GameLibraryContent.withDataImportRead {
+            // Keys may have been added since the app started (the intent path used to reload them).
+            NativeLibrary.reloadKeys()
+            synchronized(filesystemProviderLock) {
+                emulationActive = true
+                try {
+                    GameLibraryContent.registerContentForBoot(
+                        gamePath,
+                        programId,
+                        externalContentMounted,
+                        libraryScanCompleted,
+                        externalContentExtensions,
+                        ::mountExternalContentDirectories,
+                        ::mountGameFolderContent
+                    )
+                } catch (e: Exception) {
+                    Log.warning("[GameHelper] Failed to register content for boot: ${e.message}")
+                }
+            }
+        }
+
+    fun onEmulationStopped() {
+        emulationActive = false
+    }
+
+    fun invalidateAfterDataImport() = GameLibraryContent.withDataImportWrite {
+        synchronized(filesystemProviderLock) {
+            cachedGameList.clear()
+            externalContentMounted = false
+            libraryScanCompleted = false
+            GameMetadata.resetMetadata()
+            PreferenceManager.getDefaultSharedPreferences(YuzuApplication.appContext).edit {
+                remove(KEY_GAMES)
+                GameLibraryContent.forget(this)
+                remove(KEY_OLD_GAME_PATH)
+            }
+        }
+    }
+
+    fun getGames(): List<Game> = GameLibraryContent.withDataImportRead {
         val games = mutableListOf<Game>()
         val gamesByProgramId = mutableMapOf<String, Game>()
         val context = YuzuApplication.appContext
@@ -49,11 +116,20 @@ object GameHelper {
         // Reset metadata so we don't use stale information
         GameMetadata.resetMetadata()
 
-        // Remove previous filesystem provider information so we can get up to date version info
-        NativeLibrary.clearFilesystemProvider()
-
         val mountedContainerUris = mutableSetOf<String>()
-        mountExternalContentDirectories(mountedContainerUris)
+        val contentIndex = GameLibraryContent.ScanIndex()
+        synchronized(filesystemProviderLock) {
+            // Remove previous filesystem provider information so we can get up to date version
+            // info, unless a game is booting or running off these entries.
+            if (!emulationActive) {
+                NativeLibrary.clearFilesystemProvider()
+                libraryScanCompleted = false
+            }
+            mountExternalContentDirectories(mountedContainerUris)
+            externalContentMounted = true
+        }
+        // Outside the lock: reading the title ids opens every container again.
+        mountedContainerUris.forEach { contentIndex.record(it, 0L, false) }
 
         val badDirs = mutableListOf<Int>()
         gameDirs.forEachIndexed { index: Int, gameDir: GameDir ->
@@ -67,7 +143,8 @@ object GameHelper {
                     gamesByProgramId,
                     FileUtil.listFiles(gameDirUri),
                     scanDepth,
-                    mountedContainerUris
+                    mountedContainerUris,
+                    contentIndex
                 )
             } else {
                 badDirs.add(index)
@@ -81,8 +158,8 @@ object GameHelper {
                 gameDirs.removeAt(it - offset)
                 offset++
             }
+            NativeConfig.setGameDirs(gameDirs.toTypedArray())
         }
-        NativeConfig.setGameDirs(gameDirs.toTypedArray())
 
         // Cache list of games found on disk
         val serializedGames = mutableSetOf<String>()
@@ -92,7 +169,10 @@ object GameHelper {
         preferences.edit() {
             remove(KEY_GAMES)
                 .putStringSet(KEY_GAMES, serializedGames)
+            GameLibraryContent.store(this, contentIndex)
         }
+        GameLibraryContent.remember(contentIndex)
+        libraryScanCompleted = true
 
         cachedGameList = games.toMutableList()
         return games.toList()
@@ -101,15 +181,17 @@ object GameHelper {
     fun restoreContentForGame(game: Game) {
         NativeLibrary.reloadKeys()
 
-        val mountedContainerUris = mutableSetOf<String>()
-        mountExternalContentDirectories(mountedContainerUris)
-        mountGameFolderContent(Uri.parse(game.path), mountedContainerUris)
-        NativeLibrary.addFileToFilesystemProvider(game.path)
+        synchronized(filesystemProviderLock) {
+            val mountedContainerUris = mutableSetOf<String>()
+            mountExternalContentDirectories(mountedContainerUris)
+            mountGameFolderContent(Uri.parse(game.path), mountedContainerUris)
+            NativeLibrary.addFileToFilesystemProvider(game.path)
+        }
     }
 
     // File extensions considered as external content, buuut should
     // be done better imo.
-    private val externalContentExtensions = setOf("nsp", "xci")
+    private val externalContentExtensions = setOf("nsp", "xci", "nsz", "xcz")
 
     private fun scanContentContainersRecursive(
         files: Array<MinimalDocumentFile>,
@@ -128,7 +210,7 @@ object GameHelper {
                     onContainerFound
                 )
             } else {
-                val extension = FileUtil.getExtension(it.uri).lowercase()
+                val extension = ContainerNameRules.extension(it.filename)
                 if (externalContentExtensions.contains(extension)) {
                     onContainerFound(it)
                 }
@@ -141,7 +223,8 @@ object GameHelper {
         gamesByProgramId: MutableMap<String, Game>,
         files: Array<MinimalDocumentFile>,
         depth: Int,
-        mountedContainerUris: MutableSet<String>
+        mountedContainerUris: MutableSet<String>,
+        contentIndex: GameLibraryContent.ScanIndex
     ) {
         if (depth <= 0) {
             return
@@ -154,10 +237,11 @@ object GameHelper {
                     gamesByProgramId,
                     FileUtil.listFiles(it.uri),
                     depth - 1,
-                    mountedContainerUris
+                    mountedContainerUris,
+                    contentIndex
                 )
             } else {
-                val extension = FileUtil.getExtension(it.uri).lowercase()
+                val extension = ContainerNameRules.extension(it.filename)
                 val filePath = it.uri.toString()
 
                 val mountedContainer = externalContentExtensions.contains(extension) &&
@@ -174,8 +258,10 @@ object GameHelper {
                             gamesByProgramId[game.programId] = game
                         }
                     } else if (mountedContainer) {
-                        GameMetadata.getProgramId(filePath).toLongOrNull()?.let { programId ->
-                            gamesByProgramId[(programId and 0x800L.inv()).toString()]
+                        val programId = GameMetadata.getProgramId(filePath).toLongOrNull()
+                        contentIndex.record(filePath, programId ?: 0L, true)
+                        programId?.let {
+                            gamesByProgramId[(it and 0x800L.inv()).toString()]
                         }?.let { existingGame ->
                             NativeLibrary.getPatchesForFile(existingGame.path, existingGame.programId)
                             existingGame.version = GameMetadata.getVersion(
@@ -232,7 +318,9 @@ object GameHelper {
 
             val extension = sibling.extension.lowercase()
             if (externalContentExtensions.contains(extension)) {
-                val containerUri = Uri.fromFile(sibling).toString()
+                // The native VFS opens plain paths only (see getGame): a file:// URI here was
+                // silently never mounted, so an update next to a file:// launched game was lost.
+                val containerUri = sibling.absolutePath
                 if (mountedContainerUris.add(containerUri)) {
                     NativeLibrary.addGameFolderFileToFilesystemProvider(containerUri)
                 }
@@ -260,7 +348,10 @@ object GameHelper {
         addedToLibrary: Boolean,
         registerFilesystemProvider: Boolean = true
     ): Game? {
-        val filePath = uri.toString()
+        // A file:// URI (adb `am start -d file://...`, some front-ends) must reach the native VFS
+        // as a plain path: it only special-cases content:// and would otherwise try to open the
+        // literal "file:///..." string.
+        val filePath = if (uri.scheme == "file") (uri.path ?: uri.toString()) else uri.toString()
         if (!GameMetadata.getIsValid(filePath)) {
             return null
         }

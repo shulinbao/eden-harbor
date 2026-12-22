@@ -17,7 +17,7 @@ namespace Service::BCAT {
 
 // The digest is only used to determine if a file is unique compared to others of the same name.
 // Since the algorithm isn't ever checked in game, MD5 is safe.
-BcatDigest DigestFile(const FileSys::VirtualFile& file) {
+static BcatDigest DigestFile(const FileSys::VirtualFile& file) {
     BcatDigest out{};
     const auto bytes = file->ReadAllBytes();
 
@@ -54,9 +54,6 @@ Result IDeliveryCacheDirectoryService::Open(const DirectoryName& dir_name_raw) {
 
     const auto dir = root->GetSubdirectory(dir_name);
     R_UNLESS(dir != nullptr, ResultFailedOpenEntity);
-
-    // [OpenPak] Kept, or Read and GetCount answer "no open entry" for a directory that did open.
-    current_dir = dir;
 
     R_SUCCEED();
 }

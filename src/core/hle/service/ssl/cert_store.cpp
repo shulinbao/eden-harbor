@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -77,9 +80,7 @@ CertStore::CertStore(Core::System& system) {
 CertStore::~CertStore() = default;
 
 // System certificate 1033 (DST Root CA X3) is answered with the pinned OpenPak CA when there is
-// one: Stardew Valley asks for that root itself, and handing it the CA keeps the title's own
-// verification intact without touching its code. Read per request, so a CA written after boot
-// is picked up. Behaviour follows the Ryujinx Harbor (MIT-licensed Ryujinx base).
+// one. Read per request, so a CA written after boot is picked up.
 void CertStore::ApplyPinnedCa() {
     std::vector<u8> der = LoadPinnedCaDer();
     if (der.empty()) {

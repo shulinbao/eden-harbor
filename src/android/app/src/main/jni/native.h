@@ -7,7 +7,7 @@
 #include <optional>
 
 #include <android/native_window_jni.h>
-#include "common/android/applets/software_keyboard.h"
+#include "jni/applets/software_keyboard.h"
 #include "core/core.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/hle/service/acc/profile_manager.h"
@@ -39,15 +39,6 @@ public:
                              const std::string& custom_driver_name,
                              const std::string& file_redirect_dir);
 
-    /// Harbor: loads the Vulkan driver the console will render with and checks it is the selected
-    /// custom one. Empty when it is (or none was selected), else why not. A failed custom driver on
-    /// an Adreno 6xx is a refusal (the phone's own driver crashes the HOME menu there); elsewhere it
-    /// is only logged and the result is empty. Cached until the driver changes.
-    std::string CheckGpuDriver();
-
-    /// The Vulkan loader of the installed custom driver, or null when the system driver is used.
-    std::shared_ptr<Common::DynamicLibrary> CustomDriverLibrary();
-
     bool IsRunning() const;
     bool IsPaused() const;
     void PauseEmulation();
@@ -55,6 +46,13 @@ public:
     void HaltEmulation();
     void RunEmulation();
     void ShutdownEmulation();
+    // Eden Duo: a run cycle spans InitializeEmulation..ShutdownEmulation. The next cycle must
+    // wait for the previous one to unwind: HaltEmulation clears m_is_running at once, so the
+    // Kotlin gate can start a new game while the old thread is still loading or shutting down;
+    // the new RunEmulation then set m_is_running back to true, the old loop never broke and the
+    // old session (renderer, GPU resources, process memory) was never torn down.
+    bool BeginEmulationCycle();
+    void EndEmulationCycle();
     void RequestDiskShaderCacheReload(u64 program_id);
 
     const Core::PerfStatsResults& PerfStats();
@@ -92,6 +90,8 @@ private:
     std::shared_ptr<FileSys::VfsFilesystem> m_vfs;
     Core::SystemResultStatus m_load_result{Core::SystemResultStatus::ErrorNotInitialized};
     std::atomic<bool> m_is_running = false;
+    bool m_cycle_active = false;           // Eden Duo: guarded by m_mutex
+    std::condition_variable m_cycle_cv;    // Eden Duo
     std::atomic<bool> m_is_paused = false;
     Common::Android::SoftwareKeyboard::AndroidKeyboard* m_software_keyboard{};
     std::unique_ptr<FileSys::ManualContentProvider> m_manual_provider;
@@ -100,9 +100,6 @@ private:
 
     // GPU driver parameters
     std::shared_ptr<Common::DynamicLibrary> m_vulkan_library;
-    std::string m_custom_driver_path; ///< Selected custom driver (dir + library), empty for none
-    std::optional<std::string> m_driver_check;
-    std::mutex m_driver_mutex;
 
     // Synchronization
     std::condition_variable_any m_cv;

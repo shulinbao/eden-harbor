@@ -4,16 +4,14 @@
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "common/redact.h"
 #include "common/logging.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 #include "core/hle/service/am/am_results.h"
 #include "core/hle/service/am/frontend/applets.h"
 #include "core/hle/service/am/service/self_controller.h"
 #include "core/hle/service/caps/caps_su.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/nvnflinger/nvnflinger.h"
-#include "core/hle/service/omm/idle_policy.h"
 #include "core/hle/service/sm/sm.h"
 #include "core/hle/service/vi/vi_results.h"
 
@@ -41,7 +39,7 @@ ISelfController::ISelfController(Core::System& system_, std::shared_ptr<Applet> 
         {17, nullptr, "SetControllerFirmwareUpdateSection"},
         {18, nullptr, "SetRequiresCaptureButtonShortPressedMessage"},
         {19, D<&ISelfController::SetAlbumImageOrientation>, "SetAlbumImageOrientation"},
-        {20, D<&ISelfController::SetDesirableKeyboardLayout>, "SetDesirableKeyboardLayout"},
+        {20, nullptr, "SetDesirableKeyboardLayout"},
         {21, nullptr, "GetScreenShotProgramId"},
         {40, D<&ISelfController::CreateManagedDisplayLayer>, "CreateManagedDisplayLayer"},
         {41, D<&ISelfController::IsSystemBufferSharingEnabled>, "IsSystemBufferSharingEnabled"},
@@ -152,19 +150,11 @@ Result ISelfController::LeaveFatalSection() {
 
 Result ISelfController::GetLibraryAppletLaunchableEvent(
     OutCopyHandle<Kernel::KReadableEvent> out_event) {
-    // A library applet can always be launched here: the event is signalled at once.
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
 
     m_applet->library_applet_launchable_event.Signal(system.Kernel());
     *out_event = m_applet->library_applet_launchable_event.GetHandle();
 
-    R_SUCCEED();
-}
-
-Result ISelfController::SetDesirableKeyboardLayout(u32 layout) {
-    LOG_INFO(Service_AM, "called, layout={}", layout);
-    std::scoped_lock lk{m_applet->lock};
-    m_applet->desirable_keyboard_layout = layout;
     R_SUCCEED();
 }
 
@@ -217,8 +207,7 @@ Result ISelfController::SetRestartMessageEnabled(bool enabled) {
 
 Result ISelfController::SetScreenShotAppletIdentityInfo(
     AppletIdentityInfo screen_shot_applet_identity_info) {
-    // Kept per applet: captures and the overlay name this identity.
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
 
     std::scoped_lock lk{m_applet->lock};
     m_applet->screen_shot_identity = screen_shot_applet_identity_info;
@@ -238,7 +227,7 @@ Result ISelfController::SetOutOfFocusSuspendingEnabled(bool enabled) {
 
 Result ISelfController::SetAlbumImageOrientation(
     Capture::AlbumImageOrientation album_image_orientation) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ISelfController 19 SetAlbumImageOrientation: kept per applet; captures are not rotated (orientation={})", album_image_orientation);
+    LOG_WARNING(Service_AM, "(STUBBED) called, orientation={}", album_image_orientation);
 
     std::scoped_lock lk{m_applet->lock};
     m_applet->album_image_orientation = album_image_orientation;
@@ -279,7 +268,7 @@ Result ISelfController::CreateManagedDisplayLayer(Out<u64> out_layer_id) {
 
 Result ISelfController::CreateManagedDisplaySeparableLayer(Out<u64> out_layer_id,
                                                            Out<u64> out_recording_layer_id) {
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
 
     std::scoped_lock lk{m_applet->lock};
     R_RETURN(m_applet->display_layer_manager.CreateManagedDisplaySeparableLayer(
@@ -287,42 +276,28 @@ Result ISelfController::CreateManagedDisplaySeparableLayer(Out<u64> out_layer_id
 }
 
 Result ISelfController::SetHandlesRequestToDisplay(bool enable) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ISelfController 50 SetHandlesRequestToDisplay: accepted, enable={}: the request-to-display flow is not emulated", enable);
+    LOG_WARNING(Service_AM, "(STUBBED) called, enable={}", enable);
     R_SUCCEED();
 }
 
 Result ISelfController::ApproveToDisplay() {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ISelfController 51 ApproveToDisplay: accepted: the request-to-display flow is not emulated");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     R_SUCCEED();
 }
 
 Result ISelfController::SetMediaPlaybackState(bool state) {
-    LOG_DEBUG(Service_AM, "called, state={}", state);
-    // idle's media timings (Sleep Mode's "while playing media") follow it.
-    std::scoped_lock lk{m_applet->lock};
-    m_applet->media_playback_state = state;
+    LOG_WARNING(Service_AM, "(STUBBED) called, state={}", state);
     R_SUCCEED();
 }
 
-// Idle detection, auto-dimming and auto-sleep: idle:sys (omm, IdlePolicy) dims the screen and then
-// asks HOME to sleep after the times in System Settings, which these commands override or extend
-// while the applet is in front; am reads them back from the applet in front for the timer.
-Result ISelfController::OverrideAutoSleepTimeAndDimmingTime(s32 auto_sleep_handheld,
-                                                            s32 auto_sleep_console,
-                                                            s32 dimming_handheld,
-                                                            s32 dimming_console) {
-    LOG_DEBUG(Service_AM, "called, sleep {}/{} s, dimming {}/{} s (handheld/console)",
-              auto_sleep_handheld, auto_sleep_console, dimming_handheld, dimming_console);
-
-    std::scoped_lock lk{m_applet->lock};
-    m_applet->auto_sleep_time_override = {auto_sleep_handheld, auto_sleep_console,
-                                          dimming_handheld, dimming_console};
+Result ISelfController::OverrideAutoSleepTimeAndDimmingTime(s32 a, s32 b, s32 c, s32 d) {
+    LOG_WARNING(Service_AM, "(STUBBED) called, a={}, b={}, c={}, d={}", a, b, c, d);
     R_SUCCEED();
 }
 
 Result ISelfController::SetIdleTimeDetectionExtension(
     IdleTimeDetectionExtension idle_time_detection_extension) {
-    LOG_DEBUG(Service_AM, "called extension={}", idle_time_detection_extension);
+    LOG_DEBUG(Service_AM, "(STUBBED) called extension={}", idle_time_detection_extension);
 
     std::scoped_lock lk{m_applet->lock};
     m_applet->idle_time_detection_extension = idle_time_detection_extension;
@@ -332,7 +307,7 @@ Result ISelfController::SetIdleTimeDetectionExtension(
 
 Result ISelfController::GetIdleTimeDetectionExtension(
     Out<IdleTimeDetectionExtension> out_idle_time_detection_extension) {
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
 
     std::scoped_lock lk{m_applet->lock};
     *out_idle_time_detection_extension = m_applet->idle_time_detection_extension;
@@ -341,16 +316,7 @@ Result ISelfController::GetIdleTimeDetectionExtension(
 }
 
 Result ISelfController::ReportUserIsActive() {
-    // Restarts the idle timer (idle:sys 5 on a console).
-    LOG_DEBUG(Service_AM, "called");
-
-    {
-        std::scoped_lock lk{m_applet->lock};
-        m_applet->last_user_activity = std::chrono::steady_clock::now();
-    }
-    if (auto* const idle = OMM::GetIdlePolicy()) {
-        idle->ReportUserIsActive();
-    }
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     R_SUCCEED();
 }
 
@@ -383,14 +349,13 @@ Result ISelfController::IsAutoSleepDisabled(Out<bool> out_is_auto_sleep_disabled
 }
 
 Result ISelfController::IsIlluminanceAvailable(Out<bool> out_is_illuminance_available) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ISelfController 67 IsIlluminanceAvailable: answered false: no ambient light sensor here");
+    LOG_WARNING(Service_AM, "(stubbed)");
     *out_is_illuminance_available = false;
     R_SUCCEED();
 }
 
 Result ISelfController::SetInputDetectionPolicy(InputDetectionPolicy input_detection_policy) {
-    // Accepted: every input counts as activity here.
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     R_SUCCEED();
 }
 
@@ -416,8 +381,7 @@ Result ISelfController::GetAccumulatedSuspendedTickChangedEvent(
 }
 
 Result ISelfController::SetAlbumImageTakenNotificationEnabled(bool enabled) {
-    // Kept per applet.
-    LOG_DEBUG(Service_AM, "called, enabled={}", enabled);
+    LOG_WARNING(Service_AM, "(STUBBED) called. enabled={}", enabled);
 
     // This service call sets an internal flag whether a notification is shown when an image is
     // captured. Currently we do not support capturing images via the capture button, so this can be
@@ -443,8 +407,7 @@ Result ISelfController::SaveCurrentScreenshot(Capture::AlbumReportOption album_r
 }
 
 Result ISelfController::SetRecordVolumeMuted(bool muted) {
-    // Kept per applet; nothing is recorded here.
-    LOG_DEBUG(Service_AM, "called, muted={}", muted);
+    LOG_WARNING(Service_AM, "(STUBBED) called. muted={}", muted);
 
     std::scoped_lock lk{m_applet->lock};
     m_applet->record_volume_muted = muted;
@@ -452,18 +415,17 @@ Result ISelfController::SetRecordVolumeMuted(bool muted) {
     R_SUCCEED();
 }
 
-Result ISelfController::Unknown230(u32 a, u32 b) {
-    // qlaunch 22.5.0 sends (2, 2) when it opens a bottom-row destination; the firmware answers
-    // with no output (Ryujinx Harbor's reading).
-    LOG_WARNING(Service_AM, "unknown contract: ISelfController 230 ({}, {}); returning success", a,
-                b);
+Result ISelfController::Unknown230(u32 in_val, Out<u16> out_val) {
+    LOG_WARNING(Service_AM, "(STUBBED) called, in_val={}", in_val);
+
+    *out_val = 0;
+
     R_SUCCEED();
 }
 
-Result ISelfController::Unknown240(s32 value) {
-    // am 23.0.1 checks the signed input's upper bound (3) and only logs it; NetConnect sends 0.
-    LOG_INFO(Service_AM, "ISelfController 240 diagnostic value {}", value);
-    R_UNLESS(value <= 3, ResultInvalidParameters);
+Result ISelfController::Unknown240(u32 in_val) {
+    LOG_WARNING(Service_AM, "(STUBBED) called, in_val={}", in_val);
+
     R_SUCCEED();
 }
 

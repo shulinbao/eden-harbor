@@ -20,8 +20,8 @@
 
 #include "common/common_types.h"
 #include "common/uuid.h"
+#include "common/result.h"
 #include "core/hle/service/acc/nintendo_account_oauth.h"
-#include "core/hle/result.h"
 
 namespace Core {
 class System;

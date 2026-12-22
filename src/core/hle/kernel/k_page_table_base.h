@@ -20,7 +20,7 @@
 #include "core/hle/kernel/k_memory_manager.h"
 #include "core/hle/kernel/k_typed_address.h"
 #include "core/hle/kernel/kernel.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 #include "core/memory.h"
 
 namespace Kernel {
@@ -46,16 +46,13 @@ struct KPageProperties {
     bool uncached;
     DisableMergeAttribute disable_merge_attributes;
 };
-static_assert(std::is_trivial_v<KPageProperties>);
+static_assert(std::is_trivially_default_constructible_v<KPageProperties> && std::is_trivially_copyable_v<KPageProperties>);
 static_assert(sizeof(KPageProperties) == sizeof(u32));
 
 class KResourceLimit;
 class KSystemResource;
 
-class KPageTableBase {
-    YUZU_NON_COPYABLE(KPageTableBase);
-    YUZU_NON_MOVEABLE(KPageTableBase);
-
+class KPageTableBase : Common::NonCopyable, Common::NonMoveable {
 public:
     using TraversalEntry = Common::PageTable::TraversalEntry;
     using TraversalContext = Common::PageTable::TraversalContext;
@@ -121,7 +118,7 @@ protected:
             Node* m_next;
             std::array<u8, PageSize - sizeof(Node*)> m_buffer;
         };
-        static_assert(std::is_trivial_v<Node>);
+        static_assert(std::is_trivially_default_constructible_v<Node> && std::is_trivially_copyable_v<Node>);
 
     private:
         Node* m_root{};
@@ -505,7 +502,7 @@ public:
 
     Result SetMemoryPermission(KProcessAddress addr, size_t size, Svc::MemoryPermission perm);
     Result SetProcessMemoryPermission(KProcessAddress addr, size_t size,
-                                      Svc::MemoryPermission perm);
+                                      Svc::MemoryPermission perm, bool generated_code = false);
     Result SetMemoryAttribute(KProcessAddress addr, size_t size, KMemoryAttribute mask,
                               KMemoryAttribute attr);
     Result SetHeapSize(KProcessAddress* out, size_t size);

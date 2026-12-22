@@ -18,7 +18,7 @@
 
 #include "common/thread.h"
 #include "core/file_sys/registered_cache.h"
-#include "frontend_common/play_time_manager.h"
+#include "core/play_time_manager.h"
 #include "qt_common/config/uisettings.h"
 
 namespace Core {
@@ -46,7 +46,7 @@ public:
                             FileSys::ManualContentProvider* provider_,
                             QVector<UISettings::GameDir>& game_dirs_,
                             const PlayTime::PlayTimeManager& play_time_manager_,
-                            Core::System& system_, bool content_only_ = false);
+                            Core::System& system_);
     ~GameListWorker() override;
 
     /// Starts the processing of directory tree information.
@@ -94,5 +94,4 @@ private:
     Common::Event processing_completed;
 
     Core::System& system;
-    const bool content_only;
 };

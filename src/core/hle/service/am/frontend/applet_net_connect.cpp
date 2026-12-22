@@ -6,7 +6,7 @@
 #include "common/logging.h"
 #include "core/core.h"
 #include "core/frontend/applets/net_connect.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/am/applet_data_broker.h"
 #include "core/hle/service/am/frontend/applet_net_connect.h"
@@ -36,13 +36,6 @@ void NetConnect::ExecuteInteractive() {
 void NetConnect::Execute() {
     if (complete)
         return;
-
-    // [OpenPak] Nothing to show: answer and exit as a stubbed applet does, or the title waits on
-    // this applet forever.
-    PushOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1000)));
-    PushInteractiveOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1000)));
-    complete = true;
-    Exit();
 }
 
 Result NetConnect::RequestExit() {

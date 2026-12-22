@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fmt/format.h>
+#include <format>
 #include "common/fs/fs.h"
 #include "common/fs/fs_types.h"
 #include "common/logging.h"
@@ -18,11 +18,12 @@ std::vector<std::filesystem::path> GetModFolder(const std::string& root) {
 
     auto callback = [&paths](const std::filesystem::directory_entry& entry) -> bool {
         const auto name = entry.path().filename().string();
-        static const std::array<std::string, 5> valid_names = {"exefs",
+        static const std::array<std::string, 6> valid_names = {"exefs",
                                                                "romfs",
                                                                "romfs_ext",
                                                                "cheats",
-                                                               "romfslite"};
+                                                               "romfslite",
+                                                              "dualscreen"};
 
         if (std::ranges::find(valid_names, name) != valid_names.end()) {
             const auto parent = entry.path().parent_path();
@@ -40,7 +41,7 @@ std::vector<std::filesystem::path> GetModFolder(const std::string& root) {
 }
 
 ModInstallResult InstallMod(const std::filesystem::path& path, const u64 program_id, const bool copy) {
-    const auto program_id_string = fmt::format("{:016X}", program_id);
+    const auto program_id_string = std::format("{:016X}", program_id);
     const auto mod_name = path.filename();
     const auto mod_dir =
         DataManager::GetDataDir(DataManager::DataDir::Mods) / program_id_string / mod_name;

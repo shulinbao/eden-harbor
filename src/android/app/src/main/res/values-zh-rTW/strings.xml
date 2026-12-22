@@ -5,8 +5,8 @@
     <string name="notice_notification_channel_name">通知和錯誤</string>
     <string name="notice_notification_channel_description">發生錯誤時顯示通知</string>
     <string name="notification_permission_not_granted">未授予通知權限！</string>
-    <string name="app_notification_channel_description">Harbor模擬器通知</string>
-    <string name="app_notification_running">Harbor正在執行</string>
+    <string name="app_notification_channel_description">Eden 模擬器通知</string>
+    <string name="app_notification_running">Eden 正在執行</string>
     <string name="seconds">秒</string>
 
     <!-- Spinbox strings -->
@@ -32,11 +32,11 @@
     <string name="hide_overlay_on_controller_input">使用控制器時自動隱藏虛擬按鍵</string>
     <string name="hide_overlay_on_controller_input_description">在使用控制器時自動隱藏畫面上的虛擬按鍵，會在控制器斷開連接後重新出現</string>
     <string name="invert_confirm_back_controller_buttons">反轉手把的 確認/返回 按鈕</string>
-    <string name="invert_confirm_back_controller_buttons_description">使用Harbor時將手把的確認及返回鍵反轉以符合Switch與Xbox的操作方式</string>
+    <string name="invert_confirm_back_controller_buttons_description">使用 Eden 時將手把的確認及返回鍵反轉以符合 Switch 與 Xbox 的操作方式</string>
 
     <string name="input_overlay_options">虛擬按鍵設定</string>
     <string name="input_overlay_options_description">調整虛擬按鍵的位置與顯示設定</string>
-    <string name="edit_overlay_layout">編輯虛擬按鍵</string>
+    <string name="edit_overlay_layout">調整虛擬按鍵</string>
     <string name="edit_overlay_layout_description">調整虛擬按鍵的位置和大小</string>
 
 
@@ -63,7 +63,7 @@
     <string name="show_bat_temperature">顯示電池溫度</string>
     <string name="bat_temperature_unit">電池溫度單位</string>
     <string name="show_power_info">顯示電池資訊</string>
-    <string name="show_power_info_description">顯示當前功耗和電池可續航時間</string>
+    <string name="show_power_info_description">顯示目前功耗和電池可續航時間</string>
     <string name="show_shaders_building">當著色器在編譯時顯示</string>
     <string name="show_shaders_building_description">顯示正在編譯的著色器數量</string>
     <string name="pipeline_worker_cores">管線工作執行緒</string>
@@ -85,7 +85,7 @@
     <string name="soc_overlay_options">裝置疊加層</string>
     <string name="soc_overlay_options_description">設定裝置疊加層中顯示的資訊</string>
 
-    <string name="show_build_id">顯示Harbor的組建版本</string>
+    <string name="show_build_id">顯示 Eden 的組建版本</string>
     <string name="show_driver_version">顯示圖形驅動程式的版本</string>
     <string name="show_device_model">顯示裝置型號</string>
     <string name="show_gpu_model">顯示 GPU 型號</string>
@@ -186,11 +186,9 @@
     <string name="multiplayer_lobby_type">大廳類型</string>
     <string name="multiplayer_room_name_error">長度需為 3-20 個字元</string>
     <string name="multiplayer_required">請填寫這個欄位</string>
-    <string name="multiplayer_token_required">需要 Web 令牌，請前往進階設定 -&gt; 系統 -&gt; 網路</string>
     <string name="multiplayer_ip_error">IP 格式無效</string>
     <string name="multiplayer_username_error">必須介於 4-20 個字元之間，並且僅能使用英文字母、數字、句點、破折號、底線和空格（標點符號須為英文格式）</string>
     <string name="multiplayer_nickname_invalid">使用者名稱無效，請在系統 -&gt; 網路中檢查設定</string>
-    <string name="multiplayer_token_error">必須為 48 個字元，且僅包含小寫字母 a-z</string>
     <string name="multiplayer_port_error">埠號需為 1-65535</string>
     <string name="cancel">取消</string>
     <string name="ok">確定</string>
@@ -201,7 +199,7 @@
 
     <!-- Setup strings -->
     <string name="welcome">歡迎！</string>
-    <string name="welcome_description">瞭解如何設定 <b>Harbor</b> 並開始模擬</string>
+    <string name="welcome_description">瞭解如何設定 <b>Eden</b> 並開始模擬</string>
     <string name="get_started">開始使用</string>
     <string name="keys">金鑰</string>
     <string name="keys_description">使用下方的按鈕安裝您的 <b>prod.keys</b> 檔案</string>
@@ -228,7 +226,7 @@
     <string name="dont_show_again">不再顯示</string>
     <string name="add_directory_success">遊戲目錄新增成功</string>
     <string name="enable_update_checks">檢查更新</string>
-    <string name="enable_update_checks_description">在Harbor啟動時檢查有無新版本並選擇是否要下載與安裝更新</string>
+    <string name="enable_update_checks_description">在 Eden 啟動時檢查有無新版本並選擇是否要下載與安裝更新</string>
     <string name="update_available">發現新版本</string>
     <string name="update_available_description">有更新可供安裝：%1$s\n\n您要進行更新嗎？</string>
     <string name="downloading_update">下載更新中</string>
@@ -239,7 +237,7 @@
     <string name="home_settings">設定</string>
     <string name="empty_gamelist">找不到遊戲檔案，或者尚未選取遊戲目錄</string>
     <string name="manage_game_folders">管理遊戲資料夾</string>
-    <string name="select_games_folder_description">允許 Harbor 尋找您的遊戲檔案</string>
+    <string name="select_games_folder_description">允許 Eden 尋找您的遊戲檔案</string>
     <string name="add_games_warning">跳過選擇遊戲資料夾？</string>
     <string name="add_games_warning_description">如果未選擇遊戲資料夾，遊戲將不會顯示在遊戲清單</string>
     <string name="add_games_warning_help">https://yuzu-mirror.github.io/help/quickstart/#dumping-games</string>
@@ -253,8 +251,8 @@
     <string name="install_firmware_warning">跳過安裝韌體？</string>
     <string name="emulator_data">設定模擬器資料</string>
     <string name="emulator_data_description">模擬器需要金鑰才能正常執行，同時建議安裝韌體以啟動 QLaunch 小程式</string>
-    <string name="permissions">授予權限</string>
-    <string name="permissions_description">授予權限以使用模擬器的特定功能</string>
+    <string name="permissions">授予通知權限</string>
+    <string name="permissions_description">授予 Eden 傳送通知的權限以使用模擬器的特定功能</string>
     <string name="install_firmware_warning_description">許多遊戲需要韌體才能正常運作</string>
     <string name="install_firmware_warning_help">https://yuzu-mirror.github.io/help/quickstart/#guide-introduction</string>
     <string name="notifications">通知</string>
@@ -268,8 +266,8 @@
     <string name="device_manufacturer">製造商</string>
     <string name="device_model">型號</string>
     <string name="product">型號代碼</string>
-    <string name="android_version">安卓版本</string>
-    <string name="android_security_patch">安卓安全性修補程式等級</string>
+    <string name="android_version">Android 版本</string>
+    <string name="android_security_patch">Android 安全性修補程式等級</string>
     <string name="build_id">版本號碼</string>
     <string name="general_information">基本資訊</string>
     <string name="hardware">硬體</string>
@@ -287,7 +285,7 @@
     <string name="warning_skip">跳過</string>
     <string name="warning_cancel">取消</string>
     <string name="install_amiibo_keys">安裝 Amiibo 金鑰</string>
-    <string name="install_amiibo_keys_description">需要先安裝才能在遊戲中使用 Amiibo</string>
+    <string name="install_amiibo_keys_description">安裝 Amiibo 以在日後遊玩時使用</string>
     <string name="gpu_driver_fetcher">GPU 驅動程式下載器</string>
     <string name="gpu_driver_manager">GPU 驅動程式管理員</string>
     <string name="install_gpu_driver_description">安裝替代驅動程式以取得潛在的更佳效能或準確度</string>
@@ -355,8 +353,8 @@
     <string name="lossless_scaling_not_installed">未安裝</string>
     <string name="lossless_scaling_replace">更換</string>
     <string name="lossless_scaling_remove">刪除</string>
-    <string name="lossless_scaling_remove_description">刪除已安裝的Lossless.dll及預先編譯的著色器</string>
-    <string name="lossless_scaling_remove_confirmation">影格生成功能會停止運作直到您重新安裝Lossless.dll，您的Lossless.dll原始檔不會被 Harbor 修改</string>
+    <string name="lossless_scaling_remove_description">刪除已安裝的 Lossless.dll 及預先編譯的著色器</string>
+    <string name="lossless_scaling_remove_confirmation">影格生成功能會停止運作直到您重新安裝Lossless.dll，您的 Lossless.dll原始檔不會被 Eden 修改</string>
     <string name="lossless_scaling_missing">Lossless.dll 未安裝</string>
     <string name="lossless_scaling_missing_description">前往 設定 -&gt; Lossless Scaling 安裝以使用影格生成功能</string>
     <string name="lossless_scaling_locked">請先關閉遊戲</string>
@@ -376,11 +374,11 @@
     <string name="settings_description">調整模擬器設定</string>
     <string name="search_recently_played">最近遊玩</string>
     <string name="search_recently_added">最近新增</string>
-    <string name="open_user_folder">開啟Harbor資料夾</string>
-    <string name="open_user_folder_description">管理Harbor的內部檔案</string>
-    <string name="app_settings_description">自訂Harbor的主題與介面</string>
+    <string name="open_user_folder">開啟 Eden 資料夾</string>
+    <string name="open_user_folder_description">管理 Eden 的內部檔案</string>
+    <string name="app_settings_description">自訂 Eden 的主題與介面</string>
     <string name="no_file_manager">找不到檔案管理員</string>
-    <string name="notification_no_directory_link">無法開啟Harbor目錄</string>
+    <string name="notification_no_directory_link">無法開啟 Eden 目錄</string>
     <string name="notification_no_directory_link_description">請使用檔案管理員的側邊面板手動定位到使用者資料夾</string>
     <string name="manage_save_data">管理儲存資料</string>
     <string name="manage_save_data_description">匯入/匯出遊戲的儲存資料\n壓縮檔必須為.zip格式\n壓縮檔中首個子資料夾名稱必須為遊戲ID</string>
@@ -398,11 +396,11 @@
     <string name="firmware_installed_failure_description">請確保韌體 nca 檔案位於 zip 壓縮檔的根目錄後再試一次</string>
     <string name="firmware_uninstalled_failure">韌體解除安裝失敗</string>
     <string name="share_log">分享偵錯記錄</string>
-    <string name="share_log_description">分享Harbor的記錄檔以便對相關問題進行偵錯</string>
+    <string name="share_log_description">分享 Eden 的記錄檔以便對相關問題進行偵錯</string>
     <string name="share_log_missing">找不到日誌檔案</string>
-    <string name="share_gpu_log">分享GPU日誌</string>
-    <string name="share_gpu_log_description">分享Harbor的GPU日誌以對圖形問題進行偵錯</string>
-    <string name="share_gpu_log_missing">找不到GPU日誌檔案</string>
+    <string name="share_gpu_log">分享 GPU 日誌</string>
+    <string name="share_gpu_log_description">分享 Eden 的 GPU 日誌以對圖形問題進行偵錯</string>
+    <string name="share_gpu_log_missing">找不到 GPU 日誌檔案</string>
     <string name="install_game_content">安裝遊戲內容</string>
     <string name="install_game_content_description">安裝遊戲更新或 DLC</string>
     <string name="installing_game_content">正在安裝內容…</string>
@@ -416,18 +414,18 @@
     <string name="install_game_content_help_link">https://yuzu-mirror.github.io/help/quickstart/#dumping-installed-updates</string>
     <string name="custom_driver_not_supported">您的裝置不支援自訂驅動程式</string>
     <string name="custom_driver_not_supported_description">此裝置不支援注入自訂驅動程式\n請以後再來查看是否已新增支援！</string>
-    <string name="manage_yuzu_data">管理Harbor資料</string>
-    <string name="manage_yuzu_data_description">安裝韌體、金鑰，導入/導出使用者資料及安裝其它項目！</string>
+    <string name="manage_yuzu_data">管理 Eden 資料</string>
+    <string name="manage_yuzu_data_description">安裝韌體、金鑰，匯入/匯出使用者資料及安裝其它項目！</string>
     <string name="game_folders">遊戲資料夾</string>
     <string name="deep_scan">深度掃描</string>
     <string name="add_game_folder">新增遊戲資料夾</string>
     <string name="folder_already_added">這個資料夾已經新增過了！</string>
     <string name="game_folder_properties">遊戲資料夾設定</string>
     <plurals name="saves_import_failed">
-        <item quantity="other">%d 個存檔導入失敗</item>
+        <item quantity="other">%d 個存檔匯入失敗</item>
     </plurals>
     <plurals name="saves_import_success">
-        <item quantity="other">成功導入 %d 個存檔</item>
+        <item quantity="other">成功匯入 %d 個存檔</item>
     </plurals>
     <string name="no_save_data_found">找不到儲存資料</string>
     <string name="verify_installed_content">驗證已安裝內容的完整性</string>
@@ -451,7 +449,7 @@
 
     <!-- Applet launcher strings -->
     <string name="qlaunch_applet">Qlaunch</string>
-    <string name="qlaunch_description">從 Switch 系統主畫面啟動應用程式（目前僅支援英文）</string>
+    <string name="qlaunch_description">從 Switch 系統主畫面啟動應用程式（目前模擬區域尚不支援臺灣、澳洲、中國、南韓啟動 Qlaunch）</string>
     <string name="applets">小程式啟動器</string>
     <string name="applets_description">使用已安裝的韌體啟動系統小程式</string>
     <string name="applets_error_firmware">未安裝韌體</string>
@@ -474,18 +472,18 @@
     <string name="copied_to_clipboard">已複製到剪貼簿</string>
     <string name="about_app_description">一個開放原始碼的 Switch 模擬器</string>
     <string name="contributors">參與者</string>
-    <string name="contributors_description">這些人讓Eden Android版成為可能</string>
-    <string name="licenses_description">這些專案使Harbor Android版成為可能</string>
+    <string name="contributors_description">這些人讓 Eden Android 版成為可能</string>
+    <string name="licenses_description">這些專案使 Eden Android 版成為可能</string>
     <string name="build">組建版本</string>
     <string name="user_data">使用者資料</string>
-    <string name="user_data_description">導入/導出所有應用程式資料\n\n導入使用者資料時，現有的使用者資料將被取代！\n\n直接從 Citron 導入使用者資料可能會出現問題，建議手動導入所有所需資料</string>
-    <string name="exporting_user_data">正在導出使用者資料…</string>
-    <string name="importing_user_data">正在導入使用者資料…</string>
-    <string name="invalid_yuzu_backup">無效的Harbor備份</string>
-    <string name="user_data_export_success">使用者資料導出成功</string>
-    <string name="user_data_import_success">使用者資料導入成功</string>
-    <string name="user_data_export_cancelled">導出已取消</string>
-    <string name="user_data_import_failed_description">請確保使用者資料夾位於zip壓縮檔的根目錄，並在 config/config.ini 路徑中包含組態檔案後重試</string>
+    <string name="user_data_description">匯入/匯出所有應用程式資料\n\n匯入使用者資料時，現有的使用者資料將被取代！\n\n直接從 Citron 匯入使用者資料可能會出現問題，建議手動匯入所有所需資料</string>
+    <string name="exporting_user_data">正在匯出使用者資料…</string>
+    <string name="importing_user_data">正在匯入使用者資料…</string>
+    <string name="invalid_yuzu_backup">無效的 Eden 備份</string>
+    <string name="user_data_export_success">使用者資料匯出成功</string>
+    <string name="user_data_import_success">使用者資料匯入成功</string>
+    <string name="user_data_export_cancelled">匯出已取消</string>
+    <string name="user_data_import_failed_description">請確保使用者資料夾位於 zip 壓縮檔的根目錄，並在 config/config.ini 路徑中包含組態檔案後重試</string>
     <!-- General settings strings -->
     <string name="frame_limit_enable">限制模擬速度</string>
     <string name="frame_limit_enable_description">將模擬速度限制在標準速度的指定百分比</string>
@@ -526,8 +524,6 @@
     <string name="generate">生成</string>
 
     <!-- Network settings strings -->
-    <string name="web_token">網路令牌</string>
-    <string name="web_token_description">用於建立公開大廳的網路令牌，由 48 個小寫字母 a-z 組成</string>
     <string name="web_username">網路使用者名稱</string>
     <string name="web_username_description">多人遊戲房間中顯示的使用者名稱。必須為 4-20 個字元，僅能使用英文字母、數字、句點、破折號、底線和空格（標點符號須為英文格式）</string>
     <string name="network">網路</string>
@@ -577,10 +573,8 @@
     <string name="fast_gpu_time_description">讓遊戲誤以為 GPU 工作能更快完成，避免遊戲為了配合 Switch 的時脈而降低解析度與渲染距離</string>
     <string name="skip_cpu_inner_invalidation">跳過 CPU 內部失效處理</string>
     <string name="skip_cpu_inner_invalidation_description">在記憶體更新期間跳過某些 CPU 端快取的失效處理，減少 CPU 使用率並提高其性能。可能會導致某些遊戲出現故障或當機</string>
-    <string name="nce_invalidation_gpu_readback">在 NCE 無效化前進行 GPU 回讀</string>
-    <string name="nce_invalidation_gpu_readback_description">（暫時性功能）修復 \"終結者瑪格諾莉亞：霧中綻放\" 及其它使用虛幻引擎之遊戲中的當機問題，可能會降低效能。此功能正在改善中</string>
     <string name="fix_bloom_effects">修正光暈特效</string>
-    <string name="fix_bloom_effects_description">在 \"薩爾達傳說：織夢島\" 和 \"薩爾達傳說：智慧的再現\" 中減少光暈模糊的問題並移除 \"橫衝直撞：狂飆樂園重製版\" 中的光暈效果（適用於 Adreno A6XX - A7XX/ Turnip）。警告：可能會在其它遊戲中導致圖形異常</string>
+    <string name="fix_bloom_effects_description">移除《橫衝直撞：狂飆樂園重製版》中的光暈效果</string>
     <string name="emulate_bgr565">模擬 BGR565</string>
     <string name="emulate_bgr565_description">修正遊戲中出現的色彩反轉、圖形異常或陰影異常</string>
     <string name="rescale_hack">啟用舊版重新縮放處理</string>
@@ -603,7 +597,7 @@
     <string name="extensions">擴充功能</string>
 
     <string name="dyna_state">擴展動態狀態</string>
-    <string name="dyna_state_description">控制擴展動態狀態中可使用的功能數量，較高的數值可根據驅動程式支援的動態狀態減少管線編譯的次數</string>
+    <string name="dyna_state_description">控制 Vulkan 擴展動態狀態中可使用的功能數量，較高的數值可根據驅動程式支援的動態狀態減少管線編譯的次數</string>
     <string name="disabled">停用</string>
     <string name="vertex_input_dynamic_state">頂點輸入動態狀態</string>
     <string name="vertex_input_dynamic_state_description">啟用此功能可提供更彈性的頂點輸入處理方式，並可能減少頂點/緩衝區的管線編譯時間</string>
@@ -641,22 +635,22 @@
     <string name="extended_logging">啟用更詳細的日誌記錄</string>
     <string name="extended_logging_description">將日誌檔的最大檔案限制從 100MB 提高到 1GB</string>
     <string name="log_filter">日誌過濾器</string>
-    <string name="log_filter_description">控制 Harbor 日誌的紀錄類別。例如： *:Info Service.LM:Debug</string>
+    <string name="log_filter_description">控制 Eden 日誌的紀錄類別。例如： *:Info Service.LM:Debug</string>
 
     <!-- GPU Logging strings -->
     <string name="gpu_logging_header">GPU 日誌</string>
     <string name="gpu_log_level">記錄層級</string>
-    <string name="gpu_log_level_description">GPU日誌的詳細層級（越高日誌越詳細，不過會更容易過熱）</string>
-    <string name="gpu_log_vulkan_calls">記錄Vulkan API呼叫</string>
-    <string name="gpu_log_vulkan_calls_description">在環形緩衝區中記錄所有Vulkan API呼叫</string>
-    <string name="gpu_log_shader_dumps">傾印SPIR-V著色器</string>
-    <string name="gpu_log_shader_dumps_description">將重新編譯後的SPIR-V二進位檔案（.spv）儲存至Harbor資料夾裡的dump資料夾中。可使用 spirv-dis/spirv-cross/spirv-val 進行檢查</string>
+    <string name="gpu_log_level_description">GPU 日誌的詳細層級（越高日誌越詳細，不過會更容易過熱）</string>
+    <string name="gpu_log_vulkan_calls">記錄 Vulkan API 呼叫</string>
+    <string name="gpu_log_vulkan_calls_description">在環形緩衝區中記錄所有 Vulkan API 呼叫</string>
+    <string name="gpu_log_shader_dumps">傾印 SPIR-V 著色器</string>
+    <string name="gpu_log_shader_dumps_description">將重新編譯後的 SPIR-V 二進位檔案（.spv）儲存至 Eden 資料夾裡的 dump 資料夾中。可使用 spirv-dis/spirv-cross/spirv-val 進行檢查</string>
     <string name="dump_guest_shaders">傾印客體（Maxwell）著色器</string>
-    <string name="dump_guest_shaders_description">將Maxwell客體著色器位元組碼檔案（.ash）儲存至Harbor資料夾裡的dump資料夾中。可使用 nvdisasm 進行檢查</string>
-    <string name="dump_macros">傾印Maxwell巨集</string>
-    <string name="dump_macros_description">將Maxwell巨集程式檔案（.macro）儲存至Harbor資料夾裡的dump資料夾中。可使用 envydis 進行檢查</string>
-    <string name="gpu_log_memory_tracking">追蹤GPU記憶體</string>
-    <string name="gpu_log_memory_tracking_description">監控GPU記憶體的分配和釋放</string>
+    <string name="dump_guest_shaders_description">將 Maxwell 客體著色器位元組碼檔案（.ash）儲存至 Eden 資料夾裡的 dump 資料夾中。可使用 nvdisasm 進行檢查</string>
+    <string name="dump_macros">傾印 Maxwell 巨集</string>
+    <string name="dump_macros_description">將 Maxwell 巨集程式檔案（.macro）儲存至 Eden 資料夾裡的 dump 資料夾中。可使用 envydis 進行檢查</string>
+    <string name="gpu_log_memory_tracking">追蹤 GPU 記憶體</string>
+    <string name="gpu_log_memory_tracking_description">監控 GPU 記憶體的分配和釋放</string>
     <string name="gpu_log_driver_debug">驅動程式偵錯資料</string>
     <string name="gpu_log_driver_debug_description">擷取驅動程式的特定偵錯資料（例如 Turnip breadcrumbs）</string>
     <string name="gpu_log_ring_buffer_size">環形緩衝區大小</string>
@@ -808,7 +802,7 @@
     <string name="recommended_driver">推薦驅動程式：</string>
     <string name="gpu_model">GPU 型號</string>
     <string name="unsupported_gpu">不支援的 GPU</string>
-    <string name="unsupported_gpu_warning">您的 GPU 不支援驅動程式注入，不建議嘗試設定自訂驅動程式</string>
+    <string name="unsupported_gpu_warning">您的 GPU 不支援驅動程式注入，不建議嘗試安裝自訂驅動程式</string>
 
     <!-- Preferences Screen -->
     <string name="preferences_settings">設定</string>
@@ -817,6 +811,12 @@
     <string name="preferences_graphics">圖形</string>
     <string name="preferences_graphics_description">準確度層級、解析度及著色器快取</string>
     <string name="quick_settings">快捷設定</string>
+    <string name="cheats">金手指</string>
+    <string name="enable_all_cheats">啟用所有金手指</string>
+    <string name="disable_all_cheats">停用所有金手指</string>
+    <string name="unnamed_cheat">未命名的金手指</string>
+    <string name="enable_cheats_by_default">預設啟用金手指</string>
+    <string name="enable_cheats_by_default_description">在遊戲啟動時啟用一般金手指</string>
     <string name="enable_quick_settings">啟用快捷設定</string>
     <string name="enable_quick_settings_description">允許透過滑動和選單按鈕存取快捷設定選單</string>
     <string name="preferences_audio">音訊</string>
@@ -833,9 +833,9 @@
     <string name="custom_save_directory">遊戲儲存資料路徑</string>
     <string name="custom_save_directory_description">設定遊戲儲存資料的自訂路徑</string>
     <string name="reset_to_nand">重設為預設值</string>
-    <string name="migrate_save_data">遷移儲存資料</string>
+    <string name="migrate_save_data">移動儲存資料</string>
     <string name="migrate_save_data_question">您要將現有的儲存資料移至新位置嗎？</string>
-    <string name="save_migration_complete">成功遷移儲存資料</string>
+    <string name="save_migration_complete">儲存資料遷移成功</string>
     <string name="save_migration_failed">儲存資料遷移失敗</string>
     <string name="save_directory_set">存檔目錄設定完成</string>
     <string name="destination_has_saves">所選取的位置已有儲存資料，是否要取代該檔案？</string>
@@ -881,7 +881,7 @@
     <string name="clear_shader_cache_warning_description">重新編譯著色器快取的過程中可能會導致遊戲有些微卡頓</string>
     <string name="cleared_shaders_successfully">著色器快取已成功清除</string>
     <string name="driver_shader_wipe_dialog_title">已刪除著色器快取</string>
-    <string name="driver_shader_wipe_dialog_message">為了維持Vulkan管線驗證，Harbor已自動清除所有著色器快取。為了預防閃退和圖形錯誤，這是必須的動作。因為著色器需要重新編譯，您在遊戲過程中可能會遇到些微卡頓的情況</string>
+    <string name="driver_shader_wipe_dialog_message">為了維持Vulkan管線驗證，Eden 已自動清除所有著色器快取，若要預防閃退和圖形錯誤，這是必須的動作。因為著色器需要重新編譯，您在遊戲過程中可能會遇到些微卡頓的情況</string>
     <string name="addons_game">附加元件：%1$s</string>
     <string name="save_data">儲存資料</string>
     <string name="save_data_description">管理此遊戲的儲存資料</string>
@@ -891,10 +891,10 @@
     <string name="save_data_deleted_successfully">儲存資料已成功刪除</string>
     <string name="select_content_type">內容類型</string>
     <string name="updates_and_dlc">更新及 DLC</string>
-    <string name="mods_and_cheats">模組及金手指</string>
-    <string name="addon_notice">重要的˙附加元件通知</string>
+    <string name="mods_and_cheats">Mod 和金手指</string>
+    <string name="addon_notice">注意！</string>
     <!-- \"cheats/" "romfs/" and \"exefs/ should not be translated -->
-    <string name="addon_notice_description">若要安裝模組及金手指，您必須選擇一個包含 cheats/、romfs/ 或 exefs/ 的目錄。我們無法驗證這些內容是否與您的遊戲相容，所以請謹慎安裝！</string>
+    <string name="addon_notice_description">若要安裝 Mod 和金手指，您必須選擇一個包含 cheats/、romfs/ 或 exefs/ 的目錄。我們無法驗證這些內容是否與您的遊戲相容，所以請謹慎安裝！</string>
     <string name="invalid_directory">無效的目錄</string>
     <!-- \"cheats/" "romfs/" and \"exefs/ should not be translated -->
     <string name="invalid_directory_description">請確保您選取的目錄包含 cheats/、romfs/ 或 exefs/ 資料夾，然後再試一次</string>
@@ -981,7 +981,7 @@
     <string name="emulation_pause">暫停模擬</string>
     <string name="emulation_unpause">繼續模擬</string>
     <string name="emulation_input_overlay">疊加層/虛擬按鍵設定</string>
-    <string name="load_amiibo">導入 Amiibo</string>
+    <string name="load_amiibo">匯入 Amiibo</string>
     <string name="touchscreen">觸控螢幕</string>
     <string name="lock_drawer">鎖定側邊選單</string>
     <string name="unlock_drawer">解鎖側邊選單</string>
@@ -1128,6 +1128,16 @@
     <string name="freedreno_clear_all">全部清除</string>
     <string name="freedreno_saved">Freedreno 設定已儲存</string>
     <string name="freedreno_cleared_all">已清除所有 Freedreno 變數</string>
+    <string name="freedreno_variable_added">變數 %1$s 已新增</string>
+    <string name="freedreno_preset_applied">設定檔 \"%1$s\" 已套用</string>
+    <string name="freedreno_error_empty_name">變數名稱不可空白</string>
+    <string name="freedreno_error_setting_variable">變數設定失敗</string>
+    <string name="freedreno_info_title">關於 Freedreno 設定</string>
+    <string name="freedreno_info_description">透過調整 Freedreno/Turnip GPU 驅動程式的設定來偵錯、分析和最佳化效能，會自動儲存變更。詳情請參閱 https://docs.mesa3d.org/drivers/freedreno.html</string>
+    <string name="freedreno_per_game_title">Freedreno 設定</string>
+    <string name="freedreno_per_game_description">調整此遊戲的 GPU 驅動程式設定</string>
+    <string name="freedreno_per_game_saved">Freedreno 設定已儲存</string>
+
     <!-- Gamepad Buttons -->
     <string name="gamepad_d_pad">方向鍵</string>
     <string name="gamepad_left_stick">左搖桿</string>
@@ -1136,14 +1146,17 @@
     <string name="gamepad_screenshot">螢幕截圖</string>
 
     <!-- Disk shader cache -->
-    <string name="building_shaders">正在建置著色器</string>
+    <string name="building_shaders">正在編譯著色器</string>
 
     <!-- App options -->
     <string name="change_app_theme">變更應用程式主題</string>
     <string name="theme_default">預設</string>
-    <string name="theme_material_you">質感設計3</string>
-    <string name="app_settings">Harbor介面設定</string>
+    <string name="theme_material_you">Material You</string>
+    <string name="app_settings">Eden 介面設定</string>
     <string name="theme_and_color">主題和顏色</string>
+    <string name="fullscreen_mode">全螢幕模式</string>
+    <string name="fullscreen_mode_description">在使用 Eden 時隱藏 Android 系統的導覽列及狀態列，在直向時從螢幕底部或頂部往內滑以暫時顯示它們；橫向時則從螢幕側邊往內滑動</string>
+
     <!-- Theme Modes -->
     <string name="change_theme_mode">變更主題模式</string>
     <string name="theme_mode_follow_system">跟隨系統</string>
@@ -1152,18 +1165,26 @@
 
     <!-- Black backgrounds theme -->
     <string name="use_black_backgrounds">黑色背景</string>
-    <string name="use_black_backgrounds_description">使用深色主題時，套用黑色背景。</string>
+    <string name="use_black_backgrounds_description">使用深色主題時套用黑色背景</string>
+
+    <!-- Buttons -->
+    <string name="enable_folder_button">遊戲資料夾</string>
+    <string name="enable_folder_button_description">在 Eden 首頁顯示新增遊戲資料夾的按鈕</string>
+    <string name="enable_qlaunch_button">QLaunch</string>
+    <string name="enable_qlaunch_button_description">在 Eden 首頁顯示 QLaunch 按鈕</string>
 
     <!-- App Language -->
     <string name="app_language">語言</string>
-    <string name="app_language_description">選擇Harbor顯示的語言</string>
+    <string name="app_language_description">選擇 Eden 顯示的語言</string>
     <string name="app_language_system">跟隨系統</string>
     <!-- Static Themes -->
     <string name="static_theme_color">主題色彩</string>
+    <string name="eden_theme">Eden</string>
     <string name="violet">紫色</string>
     <string name="blue">藍色</string>
     <string name="cyan">青色</string>
     <string name="red">紅色</string>
+    <string name="green">綠色</string>
     <string name="yellow">黃色</string>
     <string name="orange">橘色</string>
     <string name="pink">粉紅色</string>
@@ -1185,14 +1206,32 @@
     <string name="applets_menu_description">更改小程式前端和設定</string>
 
     <string name="applet_hle">自訂前端</string>
-    <string name="applet_lle">Switch小程式</string>
+    <string name="applet_lle">Switch 小程式</string>
 
     <string name="swkbd_applet">軟體鍵盤</string>
 
     <string name="airplane_mode">飛航模式</string>
-    <string name="airplane_mode_description">將飛航模式傳遞給Switch作業系統</string>
+    <string name="airplane_mode_description">將飛航模式傳遞給 Switch 作業系統</string>
 
+    <string name="enable_overlay">啟用小程式虛擬按鍵</string>
+    <string name="enable_overlay_description">啟用 Horizon OS 內建的小程式虛擬按鍵，長按 Home 鍵 1 秒以顯示虛擬按鍵</string>
+
+    <!-- Profile Management -->
+    <string name="profile_manager">使用者管理</string>
+    <string name="profile_manager_description">更改使用者名稱、圖片及新增或刪除使用者</string>
+    <string name="profile_add_user">新增使用者</string>
+    <string name="profile_new_user">新增使用者</string>
+    <string name="profile_edit_user">編輯使用者資料</string>
+    <string name="profile_edit">編輯</string>
+    <string name="profile_delete">刪除</string>
+    <string name="profile_username">使用者名稱</string>
+    <string name="profile_uuid">使用者 ID （通用唯一辨識碼）</string>
+    <string name="profile_uuid_description">這是此使用者設定檔的唯一識別碼，建立後就無法進行更改</string>
     <!-- Licenses screen strings -->
     <string name="licenses">授權</string>
     <string name="license_fidelityfx_fsr_description">來自 AMD 的升級圖像品質</string>
+
+    <string name="openpak_badge_version_wrong">版本不符</string>
+    <string name="openpak_badge_online">%1$d 人在線</string>
+    <string name="openpak_badge_unsupported">不支援連線</string>
     </resources>

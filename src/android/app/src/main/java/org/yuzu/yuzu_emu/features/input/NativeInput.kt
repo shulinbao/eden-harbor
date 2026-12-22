@@ -121,6 +121,17 @@ object NativeInput {
     external fun onTouchReleased(fingerId: Int)
 
     /**
+     * DSMod: touch on the second screen, in aux-surface pixels. phase: 0 down, 1 move, 2 up.
+     */
+    external fun onAuxTouchEvent(
+        fingerIds: IntArray,
+        xs: FloatArray,
+        ys: FloatArray,
+        count: Int,
+        startMask: Int
+    )
+
+    /**
      * Sends a button input to the global virtual controllers.
      * @param port Port determined by controller connection order.
      * @param button The [NativeButton] corresponding to this event.

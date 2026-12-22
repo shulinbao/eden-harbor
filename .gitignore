@@ -7,6 +7,7 @@
 # Build directory
 /[Bb]uild*/
 doc-build/
+out/
 AppDir/
 uruntime
 
@@ -66,4 +67,3 @@ vulkansdk*.exe
 
 # Build-time generated external sources
 externals/generated
-next-session.md

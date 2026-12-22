@@ -4,15 +4,11 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <string>
 #include <vector>
 
-#include <nlohmann/json.hpp>
-
-#include "common/redact.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/service/cmif_serialization.h"
@@ -21,14 +17,8 @@
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/nim/nim.h"
 #include "core/hle/service/os/event.h"
-#include "core/hle/service/psc/time/service_manager.h"
-#include "core/hle/service/psc/time/static.h"
-#include "core/hle/service/psc/time/system_clock.h"
 #include "core/hle/service/server_manager.h"
-#include "core/hle/service/sm/sm.h"
 #include "core/hle/service/service.h"
-#include "core/openpak/async_worker.h"
-#include "core/openpak/session.h"
 
 namespace Service::NIM {
 class IShopServiceAsync final : public ServiceFramework<IShopServiceAsync> {
@@ -114,16 +104,26 @@ private:
         LOG_DEBUG(Service_NIM, "(STUBBED) called");
         CancelImpl();
 
-        // [Harbor] Answered inline: there is no network call behind it, a caller already waiting
-        // must not find the event clear, and a host thread must not signal a guest event itself.
-        // `{}` is the smallest well-formed body; nn::ec hands what it reads to a JSON parser.
+        error_code.store(0);
+        completion_event->Clear(system.Kernel());
+
         {
             std::scoped_lock lock{data_mutex};
-            const std::string dummy_response = "{}";
-            download_data.assign(dummy_response.begin(), dummy_response.end());
+            download_data.clear();
         }
-        error_code.store(0);
-        completion_event->Signal(system.Kernel());
+
+        worker = std::jthread([this](const std::stop_token& stop_token) {
+            if (stop_token.stop_requested()) {
+                error_code.store(1);
+            } else {
+                std::scoped_lock lock{data_mutex};
+                // Dummy JSON response, else it fails...
+                const std::string dummy_response = "{}";
+                download_data.assign(dummy_response.begin(), dummy_response.end());
+                error_code.store(0);
+            }
+            completion_event->Signal(system.Kernel());
+        });
 
         R_SUCCEED();
     }
@@ -132,9 +132,8 @@ private:
         LOG_DEBUG(Service_NIM, "called");
         if (!in_path.empty()) {
             std::string url(in_path.data(), in_path.size());
-            LOG_INFO(Service_NIM, "Preparing request for URL: {}", Common::RedactUrl(url));
+            LOG_INFO(Service_NIM, "Preparing request for URL: {}", url);
         }
-        completion_event->Clear(system.Kernel());
         R_SUCCEED();
     }
 };
@@ -466,105 +465,15 @@ private:
     }
 };
 
-// [Harbor] nn::nim::detail::IAsyncValue: 0 GetSize, 1 Get, 2 Cancel, 3 GetErrorContext. systemWeb
-// waits on the event, then Get, GetErrorContext only when Get failed, and Cancel after either.
-// Behaviour follows the Ryujinx Harbor (MIT-licensed Ryujinx base).
-class IAsyncValue final : public ServiceFramework<IAsyncValue> {
-public:
-    explicit IAsyncValue(Core::System& system_, std::shared_ptr<OpenPak::AsyncWorker> worker_,
-                         OpenPak::AsyncWorker::Work work)
-        : ServiceFramework{system_, "IAsyncValue"}, service_context{system_, "nim:IAsyncValue"},
-          worker{std::move(worker_)} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IAsyncValue::GetSize, "GetSize"},
-            {1, &IAsyncValue::Get, "Get"},
-            {2, &IAsyncValue::Cancel, "Cancel"},
-            {3, &IAsyncValue::GetErrorContext, "GetErrorContext"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
-
-        completion_event = service_context.CreateEvent("nim:IAsyncValue:Completion");
-        // The event is signalled however the work ends, so a Cancel followed by a wait
-        // (systemWeb 0x08669a90) always returns.
-        task = worker->Run(completion_event, ResultTokenRequestFailed, std::move(work));
-    }
-
-    ~IAsyncValue() override {
-        task->Detach();
-        service_context.CloseEvent(completion_event);
-    }
-
-    Kernel::KReadableEvent& GetEvent() const {
-        return completion_event->GetReadableEvent();
-    }
-
-    // The one result nim 22.5.0 itself puts on a failed dauth:0 token request
-    // (0x11a858..0x11a870); systemWeb maps it to its own error before the page sees it.
-    static constexpr Result ResultTokenRequestFailed{ErrorModule::NIM, 70};
-
-private:
-    void GetSize(HLERequestContext& ctx) {
-        IPC::ResponseBuilder rb{ctx, 4};
-        rb.Push(ResultSuccess);
-        rb.Push<u64>(task->IsDone() ? task->Value().size() : 0);
-    }
-
-    void Get(HLERequestContext& ctx) {
-        IPC::ResponseBuilder rb{ctx, 2};
-        if (!task->IsDone()) {
-            // systemWeb asks only after the event; an IPC handler never waits on the network.
-            LOG_UNKNOWN_CONTRACT(Service_NIM, "nim IAsyncValue Get before the value is ready, "
-                                              "answered as a failed token request");
-            rb.Push(ResultTokenRequestFailed);
-            return;
-        }
-        const Result result = task->GetResult();
-        const std::vector<u8> value = task->Value();
-        if (result.IsError() || value.empty() || !ctx.CanWriteBuffer() ||
-            value.size() > ctx.GetWriteBufferSize()) {
-            rb.Push(result.IsError() ? result : ResultTokenRequestFailed);
-            return;
-        }
-        ctx.WriteBuffer(value);
-        rb.Push(ResultSuccess);
-    }
-
-    void Cancel(HLERequestContext& ctx) {
-        task->Cancel();
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultSuccess);
-    }
-
-    void GetErrorContext(HLERequestContext& ctx) {
-        // No context: the failure is the result code alone. systemWeb asserts if this command
-        // fails (0x08669b70).
-        if (ctx.CanWriteBuffer()) {
-            std::vector<u8> zeros(ctx.GetWriteBufferSize());
-            ctx.WriteBuffer(zeros);
-        }
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultSuccess);
-    }
-
-    KernelHelpers::ServiceContext service_context;
-    Kernel::KEvent* completion_event;
-    std::shared_ptr<OpenPak::AsyncWorker> worker;
-    std::shared_ptr<OpenPak::AsyncTask> task;
-};
-
 class NIM_SHP final : public ServiceFramework<NIM_SHP> {
 public:
-    explicit NIM_SHP(Core::System& system_)
-        : ServiceFramework{system_, "nim:shp"},
-          worker{std::make_shared<OpenPak::AsyncWorker>(system_, "nim:OpenPak")} {
+    explicit NIM_SHP(Core::System& system_) : ServiceFramework{system_, "nim:shp"} {
         // clang-format off
         static const FunctionInfo functions[] = {
             {0, nullptr, "RequestDeviceAuthenticationToken"},
-            {1, &NIM_SHP::RequestCachedDeviceAuthenticationToken, "RequestCachedDeviceAuthenticationToken"},
+            {1, nullptr, "RequestCachedDeviceAuthenticationToken"},
             {2, nullptr, "RequestEdgeToken"},
-            {3, &NIM_SHP::RequestCachedEdgeToken, "RequestCachedEdgeToken"},
+            {3, nullptr, "RequestCachedEdgeToken"},
             {100, nullptr, "RequestRegisterDeviceAccount"},
             {101, nullptr, "RequestUnregisterDeviceAccount"},
             {102, nullptr, "RequestDeviceAccountStatus"},
@@ -594,164 +503,7 @@ public:
 
         RegisterHandlers(functions);
     }
-
-private:
-    // The dauth client NIM asks dauth:0 for both tokens with, compiled into nim 22.5.0
-    // (0x11a82c, 0x11a8ec).
-    static constexpr const char* ShopClientId = "93af0acb26258de9";
-
-    // 1 and 3 take an s64, how long the token must still be valid (systemWeb sends 3 hours).
-    // 23.0.1 NIM keeps the last token of each kind and hands it out again while its expiry minus
-    // now is at least that long, else it asks dauth:0 for a new one (task 0x08621CC0; nim:shp
-    // method infos 0x086DBA9E, 0x086DBAE2: 8 raw bytes in, an object and a copy handle out). The
-    // unit is taken to be nn::TimeSpan's nanoseconds. The longest token accepted is NIM's own
-    // dauth:0 buffer less its NUL (0x801 and 0x401 bytes).
-    void RequestCachedDeviceAuthenticationToken(HLERequestContext& ctx) {
-        IPC::RequestParser rp{ctx};
-        RequestToken(ctx, device_token, "", 0x800, rp.Pop<s64>());
-    }
-
-    void RequestCachedEdgeToken(HLERequestContext& ctx) {
-        // NIM passes vendor index 0 to dauth:0; that index 0 is the module's "akamai" (beside
-        // "fastly") is inferred from the string order, not traced.
-        IPC::RequestParser rp{ctx};
-        RequestToken(ctx, edge_token, "akamai", 0x400, rp.Pop<s64>());
-    }
-
-    struct CachedToken {
-        std::mutex mutex;
-        std::string token;
-        s64 expires_at{}; // Unix seconds, from the token's own exp.
-    };
-
-    // When a token expires, in Unix seconds; 0 when it cannot be read. The device token is a JWT
-    // (the payload's exp); the edge token is a CDN token whose "~"-separated fields hold exp=.
-    static s64 TokenExpiry(const std::string& token) {
-        for (std::size_t start = 0; start < token.size();) {
-            const auto end = std::min(token.find('~', start), token.size());
-            const std::string_view field{token.data() + start, end - start};
-            if (field.starts_with("exp=")) {
-                s64 exp = 0;
-                for (const char c : field.substr(4)) {
-                    if (c < '0' || c > '9') {
-                        return 0;
-                    }
-                    exp = exp * 10 + (c - '0');
-                }
-                return exp;
-            }
-            start = end + 1;
-        }
-        const auto first = token.find('.');
-        const auto second = token.find('.', first == std::string::npos ? first : first + 1);
-        if (first == std::string::npos || second == std::string::npos) {
-            return 0;
-        }
-        std::string payload;
-        u32 bits = 0;
-        int count = 0;
-        for (const char c : std::string_view{token}.substr(first + 1, second - first - 1)) {
-            int v;
-            if (c >= 'A' && c <= 'Z') {
-                v = c - 'A';
-            } else if (c >= 'a' && c <= 'z') {
-                v = c - 'a' + 26;
-            } else if (c >= '0' && c <= '9') {
-                v = c - '0' + 52;
-            } else if (c == '-' || c == '+') {
-                v = 62;
-            } else if (c == '_' || c == '/') {
-                v = 63;
-            } else {
-                break;
-            }
-            bits = (bits << 6) | static_cast<u32>(v);
-            count += 6;
-            if (count >= 8) {
-                count -= 8;
-                payload.push_back(static_cast<char>((bits >> count) & 0xFF));
-            }
-        }
-        const auto json = nlohmann::json::parse(payload, nullptr, false);
-        if (!json.is_object() || !json.contains("exp") || !json["exp"].is_number_integer()) {
-            return 0;
-        }
-        return json["exp"].get<s64>();
-    }
-
-    void RequestToken(HLERequestContext& ctx, std::shared_ptr<CachedToken> cache,
-                      std::string vendor, std::size_t max_length, s64 min_validity_ns) {
-        LOG_DEBUG(Service_NIM, "called, {}, valid for at least {} s",
-                  vendor.empty() ? "device token" : "edge token", min_validity_ns / 1'000'000'000);
-        auto value = std::make_shared<IAsyncValue>(
-            system, worker,
-            [cache, vendor, max_length, min_validity_ns](std::stop_token,
-                                                         std::vector<u8>& out) -> Result {
-                const s64 now = std::chrono::duration_cast<std::chrono::seconds>(
-                                    std::chrono::system_clock::now().time_since_epoch())
-                                    .count();
-                std::string token;
-                {
-                    std::scoped_lock lock{cache->mutex};
-                    if (!cache->token.empty() &&
-                        (cache->expires_at - now) >= min_validity_ns / 1'000'000'000) {
-                        token = cache->token;
-                    }
-                }
-                if (token.empty()) {
-                    if (!OpenPak::Session::Enabled()) {
-                        LOG_WARNING(Service_NIM, "nim:shp token: no OpenPak server configured");
-                        return IAsyncValue::ResultTokenRequestFailed;
-                    }
-                    token = OpenPak::Session::DauthToken(ShopClientId, vendor);
-                    if (token.empty() || token.size() > max_length) {
-                        LOG_WARNING(Service_NIM,
-                                    "nim:shp token request failed ({} bytes, {} taken)",
-                                    token.size(), max_length);
-                        return IAsyncValue::ResultTokenRequestFailed;
-                    }
-                    std::scoped_lock lock{cache->mutex};
-                    cache->token = token;
-                    cache->expires_at = TokenExpiry(token);
-                    LOG_INFO(Service_NIM, "nim:shp {} token issued, valid {} s",
-                             vendor.empty() ? "device" : "edge",
-                             cache->expires_at > now ? cache->expires_at - now : 0);
-                } else {
-                    LOG_DEBUG(Service_NIM, "nim:shp cached {} token handed out",
-                              vendor.empty() ? "device" : "edge");
-                }
-                out.assign(token.begin(), token.end());
-                out.push_back(0);
-                return ResultSuccess;
-            });
-
-        IPC::ResponseBuilder rb{ctx, 2, 1, 1};
-        rb.Push(ResultSuccess);
-        rb.PushCopyObjects(ctx, value->GetEvent());
-        rb.PushIpcInterface<IAsyncValue>(ctx, std::move(value));
-    }
-
-    std::shared_ptr<CachedToken> device_token{std::make_shared<CachedToken>()};
-    std::shared_ptr<CachedToken> edge_token{std::make_shared<CachedToken>()};
-    std::shared_ptr<OpenPak::AsyncWorker> worker;
 };
-
-void CorrectNetworkClock(Core::System& system, const char* why) {
-    auto time_m = system.ServiceManager().GetService<PSC::Time::ServiceManager>("time:m", true);
-    std::shared_ptr<PSC::Time::StaticService> time_sm;
-    std::shared_ptr<PSC::Time::SystemClock> clock;
-    if (!time_m || time_m->GetStaticServiceAsServiceManager(&time_sm) != ResultSuccess ||
-        time_sm->GetStandardNetworkSystemClock(&clock) != ResultSuccess) {
-        LOG_WARNING(Service_NIM, "ntc: no network clock to correct ({})", why);
-        return;
-    }
-    const s64 now = std::chrono::duration_cast<std::chrono::seconds>(
-                        std::chrono::system_clock::now().time_since_epoch())
-                        .count();
-    const Result result = clock->SetCurrentTime(now);
-    LOG_INFO(Service_NIM, "ntc: network clock set to the host's UTC ({}): result {:#x}", why,
-             result.raw);
-}
 
 class IEnsureNetworkClockAvailabilityService final
     : public ServiceFramework<IEnsureNetworkClockAvailabilityService> {
@@ -780,11 +532,8 @@ public:
 
 private:
     void StartTask(HLERequestContext& ctx) {
-        // [Harbor] A console's ntc fetches the server time and sets the standard network clock
-        // to it; Harbor's server time is the host's UTC (GetServerTime below), so the task sets
-        // the clock from it and finishes at once.
+        // No need to connect to the internet, just finish the task straight away.
         LOG_DEBUG(Service_NIM, "called");
-        CorrectNetworkClock(system, "ntc task");
         finished_event->Signal(system.Kernel());
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);

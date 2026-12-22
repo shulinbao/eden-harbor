@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    SPDX-FileCopyrightText: Copyright 2026 igawa6
+    SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<resources>
+    <!-- Eden Duo: Graphics -> Second Screen -->
+    <string-array name="companionRatioEntries">
+        <item>@string/companion_ratio_fit</item>
+        <item>@string/companion_ratio_stretch</item>
+    </string-array>
+    <integer-array name="companionRatioValues">
+        <item>0</item>
+        <item>1</item>
+    </integer-array>
+
+    <string-array name="dualScreenLayoutEntries">
+        <item>@string/dual_screen_layout_automatic</item>
+        <item>@string/dual_screen_layout_stacked</item>
+        <item>@string/dual_screen_layout_side_by_side</item>
+        <item>@string/dual_screen_layout_custom</item>
+    </string-array>
+    <integer-array name="dualScreenLayoutValues">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+        <item>3</item>
+    </integer-array>
+
+    <string-array name="noCompanionEntries">
+        <item>@string/no_companion_icon</item>
+        <item>@string/no_companion_black</item>
+        <item>@string/no_companion_off</item>
+        <item>@string/no_companion_app</item>
+    </string-array>
+    <integer-array name="noCompanionValues">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+        <item>3</item>
+    </integer-array>
+    <string-array name="companionToggleGestureEntries">
+        <item>@string/companion_toggle_gesture_tap4</item>
+        <item>@string/companion_toggle_gesture_pinch5</item>
+        <item>@string/companion_toggle_gesture_swipe3</item>
+        <item>@string/companion_toggle_gesture_off</item>
+    </string-array>
+    <integer-array name="companionToggleGestureValues">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+        <item>3</item>
+    </integer-array>
+    <string-array name="secondScreenBrightnessEntries">
+        <item>@string/second_screen_brightness_auto</item>
+        <item>@string/second_screen_brightness_on</item>
+        <item>@string/second_screen_brightness_off</item>
+    </string-array>
+    <integer-array name="secondScreenBrightnessValues">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+    </integer-array>
+</resources>

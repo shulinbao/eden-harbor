@@ -7,8 +7,6 @@
 #pragma once
 
 #include <atomic>
-#include <functional>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
@@ -18,7 +16,6 @@
 
 #include "common/common_types.h"
 #include "common/logging.h"
-#include "common/settings.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 VK_DEFINE_HANDLE(VmaAllocator)
@@ -60,6 +57,7 @@ VK_DEFINE_HANDLE(VmaAllocator)
     FEATURE(EXT, CustomBorderColor, CUSTOM_BORDER_COLOR, custom_border_color)                      \
     FEATURE(EXT, DepthBiasControl, DEPTH_BIAS_CONTROL, depth_bias_control)                         \
     FEATURE(EXT, DepthClipControl, DEPTH_CLIP_CONTROL, depth_clip_control)                         \
+    FEATURE(EXT, DepthClipEnable, DEPTH_CLIP_ENABLE, depth_clip_enable)                            \
     FEATURE(EXT, DescriptorBuffer, DESCRIPTOR_BUFFER, descriptor_buffer)                           \
     FEATURE(EXT, ExtendedDynamicState, EXTENDED_DYNAMIC_STATE, extended_dynamic_state)             \
     FEATURE(EXT, ExtendedDynamicState2, EXTENDED_DYNAMIC_STATE_2, extended_dynamic_state2)         \
@@ -95,6 +93,7 @@ VK_DEFINE_HANDLE(VmaAllocator)
     EXTENSION(EXT, SHADER_VIEWPORT_INDEX_LAYER, shader_viewport_index_layer)                       \
     EXTENSION(EXT, TOOLING_INFO, tooling_info)                                                     \
     EXTENSION(EXT, VERTEX_ATTRIBUTE_DIVISOR, vertex_attribute_divisor)                             \
+    EXTENSION(GOOGLE, DISPLAY_TIMING, display_timing)                                              \
     EXTENSION(KHR, CREATE_RENDERPASS_2, create_renderpass2)                                        \
     EXTENSION(KHR, DEPTH_STENCIL_RESOLVE, depth_stencil_resolve)                                   \
     EXTENSION(KHR, DRAW_INDIRECT_COUNT, draw_indirect_count)                                       \
@@ -117,8 +116,7 @@ VK_DEFINE_HANDLE(VmaAllocator)
     EXTENSION(NV, VIEWPORT_SWIZZLE, viewport_swizzle)                                              \
     EXTENSION(EXT, FILTER_CUBIC, filter_cubic)                                                     \
     EXTENSION(IMG, FILTER_CUBIC, filter_cubic_img)                                                 \
-    EXTENSION(QCOM, FILTER_CUBIC_WEIGHTS, filter_cubic_weights)                                     \
-    EXTENSION(AMD, BUFFER_MARKER, buffer_marker)
+    EXTENSION(QCOM, FILTER_CUBIC_WEIGHTS, filter_cubic_weights)
 
 // Define extensions which must be supported.
 #define FOR_EACH_VK_MANDATORY_EXTENSION(EXTENSION_NAME)                                            \
@@ -247,26 +245,8 @@ public:
     bool IsFormatSupported(VkFormat wanted_format, VkFormatFeatureFlags wanted_usage,
                            FormatType format_type) const;
 
-    /// Reports a device loss. The first report logs it and runs the loss handlers (once each);
-    /// later reports only return. Callers stop using the GPU's results instead of throwing.
+    /// Reports a device loss.
     void ReportLoss() const;
-
-    /// Whether the device has been lost (a submission, wait or present returned
-    /// VK_ERROR_DEVICE_LOST). Nothing the GPU does afterwards completes.
-    bool IsLost() const noexcept {
-        return lost.load(std::memory_order_acquire);
-    }
-
-    /// Runs `handler` on the first device loss (at once when the device is already lost).
-    void AddLossHandler(std::function<void()> handler) const;
-
-    /// One line with the usage and budget of every device memory heap, for diagnostics.
-    [[nodiscard]] std::string DescribeMemoryHeaps() const;
-
-    /// Whether VK_AMD_buffer_marker is available (GPU breadcrumbs).
-    bool IsAmdBufferMarkerSupported() const noexcept {
-        return extensions.buffer_marker;
-    }
 
     /// Reports a shader to Nsight Aftermath.
     void SaveShader(std::span<const u32> spirv) const;
@@ -382,18 +362,17 @@ public:
         return properties.properties.limits.maxPushConstantsSize;
     }
 
-#define FN_MAX_LIMIT_LIST                                                                          \
-    FN_MAX_LIMIT_ELEM(ComputeSharedMemorySize)                                                     \
-    FN_MAX_LIMIT_ELEM(PerStageDescriptorSamplers)                                                  \
-    FN_MAX_LIMIT_ELEM(PerStageDescriptorSampledImages)                                             \
-    FN_MAX_LIMIT_ELEM(PerStageResources)                                                           \
-    FN_MAX_LIMIT_ELEM(DescriptorSetSamplers)                                                       \
-    FN_MAX_LIMIT_ELEM(DescriptorSetUniformBuffers)                                                 \
-    FN_MAX_LIMIT_ELEM(DescriptorSetUniformBuffersDynamic)                                          \
-    FN_MAX_LIMIT_ELEM(DescriptorSetStorageBuffers)                                                 \
-    FN_MAX_LIMIT_ELEM(DescriptorSetStorageBuffersDynamic)                                          \
-    FN_MAX_LIMIT_ELEM(DescriptorSetSampledImages)                                                  \
-    FN_MAX_LIMIT_ELEM(DescriptorSetStorageImages)                                                  \
+#define FN_MAX_LIMIT_LIST \
+    FN_MAX_LIMIT_ELEM(ComputeSharedMemorySize) \
+    FN_MAX_LIMIT_ELEM(PerStageDescriptorSampledImages) \
+    FN_MAX_LIMIT_ELEM(PerStageResources) \
+    FN_MAX_LIMIT_ELEM(DescriptorSetSamplers) \
+    FN_MAX_LIMIT_ELEM(DescriptorSetUniformBuffers) \
+    FN_MAX_LIMIT_ELEM(DescriptorSetUniformBuffersDynamic) \
+    FN_MAX_LIMIT_ELEM(DescriptorSetStorageBuffers) \
+    FN_MAX_LIMIT_ELEM(DescriptorSetStorageBuffersDynamic) \
+    FN_MAX_LIMIT_ELEM(DescriptorSetSampledImages) \
+    FN_MAX_LIMIT_ELEM(DescriptorSetStorageImages) \
     FN_MAX_LIMIT_ELEM(DescriptorSetInputAttachments)
 #define FN_MAX_LIMIT_ELEM(name) \
     u32 GetMax##name() const { return properties.properties.limits.max##name; }
@@ -595,6 +574,11 @@ FN_MAX_LIMIT_LIST
         return extensions.pipeline_executable_properties;
     }
 
+    /// Returns true if VK_GOOGLE_display_timing is enabled.
+    bool IsGoogleDisplayTimingEnabled() const {
+        return extensions.display_timing;
+    }
+
     /// Returns true if VK_KHR_swapchain_mutable_format is enabled.
     bool IsKhrSwapchainMutableFormatEnabled() const {
         return extensions.swapchain_mutable_format;
@@ -698,6 +682,10 @@ FN_MAX_LIMIT_LIST
     /// Returns true if the device supports VK_EXT_depth_clip_control.
     bool IsExtDepthClipControlSupported() const {
         return extensions.depth_clip_control;
+    }
+
+    bool IsExtDepthClipEnableSupported() const {
+        return extensions.depth_clip_enable;
     }
 
     /// Returns true if the device supports VK_EXT_depth_bias_control.
@@ -975,7 +963,9 @@ FN_MAX_LIMIT_LIST
         return supported_extensions;
     }
 
-    u64 GetDeviceLocalMemory() const;
+    u64 GetDeviceLocalMemory() const {
+        return device_access_memory;
+    }
 
     bool CanReportMemoryUsage() const {
         return extensions.memory_budget;
@@ -1275,10 +1265,6 @@ private:
 
     /// Nsight Aftermath GPU crash tracker
     std::unique_ptr<NsightAftermathTracker> nsight_aftermath_tracker;
-
-    mutable std::atomic<bool> lost{false};               ///< VK_ERROR_DEVICE_LOST was seen.
-    mutable std::mutex loss_mutex;                       ///< Guards loss_handlers.
-    mutable std::vector<std::function<void()>> loss_handlers; ///< Run on the first loss.
 };
 
 } // namespace Vulkan

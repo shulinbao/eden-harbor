@@ -18,11 +18,7 @@ void Scheduler::Push(GPU& gpu, s32 channel, CommandList&& entries) {
     {
         std::unique_lock lk(scheduling_guard);
         auto it = channels.find(channel);
-        if (it == channels.end()) {
-            // The channel was closed after this list was queued (its process exited): the GPU
-            // drops a closed channel's pending work instead of running it.
-            return;
-        }
+        ASSERT(it != channels.end());
         channel_state = it->second;
         gpu.BindChannel(channel_state->bind_id);
     }

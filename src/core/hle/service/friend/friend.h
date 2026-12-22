@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -11,13 +14,8 @@ class System;
 
 namespace Service::Friend {
 
-class FriendsSession;
-
 class Module final {
 public:
-    /// [OpenPak] This emulation session's friends state, shared by every port.
-    std::shared_ptr<FriendsSession> session;
-
     class Interface : public ServiceFramework<Interface> {
     public:
         explicit Interface(std::shared_ptr<Module> module_, Core::System& system_,
@@ -26,7 +24,6 @@ public:
 
         void CreateFriendService(HLERequestContext& ctx);
         void CreateNotificationService(HLERequestContext& ctx);
-        void CreateDaemonSuspendSessionService(HLERequestContext& ctx);
 
     protected:
         std::shared_ptr<Module> module;

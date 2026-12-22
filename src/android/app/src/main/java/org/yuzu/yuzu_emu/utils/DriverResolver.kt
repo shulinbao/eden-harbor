@@ -54,7 +54,7 @@ object DriverResolver {
         "crueter/GameHub-8Elite-Drivers",
         "K11MCH1/AdrenoToolsDrivers",
         "Weab-chan/freedreno_turnip-CI",
-        "JimVulkan/radv-xclipse"
+        "Balemuni/Balemunis-Aurora"
     )
 
     private val urlCache = ConcurrentHashMap<String, ResolvedDriver>()

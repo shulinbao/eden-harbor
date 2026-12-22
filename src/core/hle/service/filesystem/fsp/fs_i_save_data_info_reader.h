@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -37,18 +40,10 @@ public:
     Result ReadSaveDataInfo(Out<u64> out_count,
                             OutArray<SaveDataInfo, BufferAttr_HipcMapAlias> out_entries);
 
-    /// Every save in the space, as the reader lists them.
-    static std::vector<SaveDataInfo> FindAllSaves(SaveDataController& save_data_controller,
-                                                  FileSys::SaveDataSpaceId space);
-
 private:
-    static void FindNormalSaves(std::vector<SaveDataInfo>& info, FileSys::SaveDataSpaceId space,
-                                const FileSys::VirtualDir& type);
-    static void FindNewLayoutSaves(std::vector<SaveDataInfo>& info, FileSys::SaveDataSpaceId space,
-                                   const FileSys::VirtualDir& layout);
-    static void FindTemporaryStorageSaves(std::vector<SaveDataInfo>& info,
-                                          FileSys::SaveDataSpaceId space,
-                                          const FileSys::VirtualDir& type);
+    void FindAllSaves(FileSys::SaveDataSpaceId space);
+    void FindNormalSaves(FileSys::SaveDataSpaceId space, const FileSys::VirtualDir& type);
+    void FindTemporaryStorageSaves(FileSys::SaveDataSpaceId space, const FileSys::VirtualDir& type);
 
     std::shared_ptr<SaveDataController> save_data_controller;
     std::vector<SaveDataInfo> info;

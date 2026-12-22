@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <sstream>
 
 #include <boost/range/algorithm_ext/erase.hpp>
@@ -14,10 +13,9 @@
 #include "common/assert.h"
 #include "common/common_funcs.h"
 #include "common/common_types.h"
-#include "common/div_ceil.h"
 #include "common/logging.h"
 #include "common/scratch_buffer.h"
-#include "core/guest_memory.h"
+#include "common/guest_memory.h"
 #include "core/hle/kernel/k_auto_object.h"
 #include "core/hle/kernel/k_handle_table.h"
 #include "core/hle/kernel/k_process.h"
@@ -48,20 +46,7 @@ bool SessionRequestManager::HasSessionRequestHandler(const HLERequestContext& co
         const auto object_id = message_header.object_id;
 
         if (object_id > DomainHandlerCount()) {
-            // Which service's session this is, for the guests that send a plain message down a
-            // session this side treats as a domain.
-            std::string names;
-            for (std::size_t i = 0; i < DomainHandlerCount() && i < 4; ++i) {
-                const auto handler = domain_handlers[i];
-                names += handler ? std::string{handler->NameForLog()} : std::string{"closed"};
-                names += ' ';
-            }
-            LOG_CRITICAL(IPC,
-                         "object_id {} is too big! (domain of {}: {}; domain command type {}, "
-                         "command {}, command type {})",
-                         object_id, DomainHandlerCount(), names,
-                         static_cast<u32>(message_header.command.Value()), context.GetCommand(),
-                         static_cast<u32>(context.GetCommandType()));
+            LOG_CRITICAL(IPC, "object_id {} is too big!", object_id);
             return false;
         }
         return !DomainHandler(object_id - 1).expired();
@@ -282,22 +267,6 @@ Result HLERequestContext::PopulateFromIncomingCommandBuffer(u32_le* src_cmdbuf) 
     return ResultSuccess;
 }
 
-void WriteDomainObjectIds(std::span<u32> cmd_buf, u32 byte_offset, std::span<const u32> object_ids,
-                          u32& write_size) {
-    auto* const raw_bytes = reinterpret_cast<u8*>(cmd_buf.data());
-    const std::size_t max_bytes = cmd_buf.size() * sizeof(u32);
-    for (const u32 id : object_ids) {
-        const u32_le id_le{id};
-        ASSERT(byte_offset + sizeof(u32_le) <= max_bytes);
-        std::memcpy(raw_bytes + byte_offset, &id_le, sizeof(u32_le));
-        byte_offset += sizeof(u32_le);
-    }
-    const u32 end_words = Common::DivCeil(byte_offset, static_cast<u32>(sizeof(u32)));
-    if (end_words > write_size) {
-        write_size = end_words;
-    }
-}
-
 Result HLERequestContext::WriteToOutgoingCommandBuffer() {
     auto current_offset = handles_offset;
     auto& owner_process = *thread->GetOwnerProcess();
@@ -325,27 +294,13 @@ Result HLERequestContext::WriteToOutgoingCommandBuffer() {
     // TODO(Subv): This completely ignores C buffers.
 
     if (GetManager()->IsDomain()) {
-        if (domain_byte_offset.has_value()) {
-            boost::container::static_vector<u32, IPC::MAX_OUTGOING_DOMAIN_OBJECTS> ids;
-            for (auto& object : outgoing_domain_objects) {
-                if (object) {
-                    GetManager()->AppendDomainHandler(std::move(object));
-                    ids.push_back(static_cast<u32>(GetManager()->DomainHandlerCount()));
-                } else {
-                    ids.push_back(0);
-                }
-            }
-            WriteDomainObjectIds(cmd_buf, *domain_byte_offset, ids, write_size);
-        } else {
-            current_offset = domain_offset - static_cast<u32>(outgoing_domain_objects.size());
-            for (auto& object : outgoing_domain_objects) {
-                if (object) {
-                    GetManager()->AppendDomainHandler(std::move(object));
-                    cmd_buf[current_offset++] =
-                        static_cast<u32_le>(GetManager()->DomainHandlerCount());
-                } else {
-                    cmd_buf[current_offset++] = 0;
-                }
+        current_offset = domain_offset - static_cast<u32>(outgoing_domain_objects.size());
+        for (auto& object : outgoing_domain_objects) {
+            if (object) {
+                GetManager()->AppendDomainHandler(std::move(object));
+                cmd_buf[current_offset++] = static_cast<u32_le>(GetManager()->DomainHandlerCount());
+            } else {
+                cmd_buf[current_offset++] = 0;
             }
         }
     }
@@ -522,7 +477,6 @@ std::size_t HLERequestContext::GetWriteBufferSize(std::size_t buffer_index) cons
             "BufferDescriptorC invalid buffer_index {}", buffer_index);
         return BufferDescriptorC()[buffer_index].Size();
     }
-    return 0;
 }
 
 bool HLERequestContext::CanReadBuffer(std::size_t buffer_index) const {

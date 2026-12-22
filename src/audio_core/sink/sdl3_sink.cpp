@@ -10,12 +10,11 @@
 #include <SDL3/SDL.h>
 
 #include "audio_core/common/common.h"
+#include "audio_core/host.h"
 #include "audio_core/sink/sdl3_sink.h"
 #include "audio_core/sink/sink_stream.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
-#include "core/core.h"
-#include "common/harbor_crash.h"
 
 namespace AudioCore::Sink {
 
@@ -84,7 +83,7 @@ public:
      * @param event            - Event used only for audio renderer, signalled on buffer consume.
      */
     SDLSinkStream(u32 device_channels_, u32 system_channels_, const std::string& output_device,
-                  const std::string& input_device, StreamType type_, Core::System& system_)
+                  const std::string& input_device, StreamType type_, Host& system_)
         : SinkStream{system_, type_} {
         system_channels = system_channels_;
         device_channels = device_channels_;
@@ -242,20 +241,16 @@ SDLSink::SDLSink(std::string_view target_device_name) {
 
 SDLSink::~SDLSink() = default;
 
-SinkStream* SDLSink::AcquireSinkStream(Core::System& system, u32 system_channels_,
+SinkStream* SDLSink::AcquireSinkStream(Host& system, u32 system_channels_,
                                        const std::string&, StreamType type) {
-    HARBOR_CRUMB("audio: SDL stream creation");
     system_channels = system_channels_;
-    std::scoped_lock lk{sink_streams_mutex};
     SinkStreamPtr& stream = sink_streams.emplace_back(std::make_unique<SDLSinkStream>(
         device_channels, system_channels, output_device, input_device, type, system));
     stream->SetDeviceVolume(device_volume);
-    HARBOR_CRUMB("audio: SDL stream created");
     return stream.get();
 }
 
 void SDLSink::CloseStream(SinkStream* stream) {
-    std::scoped_lock lk{sink_streams_mutex};
     for (size_t i = 0; i < sink_streams.size(); i++) {
         if (sink_streams[i].get() == stream) {
             sink_streams[i].reset();
@@ -266,7 +261,6 @@ void SDLSink::CloseStream(SinkStream* stream) {
 }
 
 void SDLSink::CloseStreams() {
-    std::scoped_lock lk{sink_streams_mutex};
     sink_streams.clear();
 }
 
@@ -275,7 +269,6 @@ f32 SDLSink::GetDeviceVolume() const {
 }
 
 void SDLSink::SetDeviceVolume(f32 volume) {
-    std::scoped_lock lk{sink_streams_mutex};
     device_volume = volume;
     for (auto& stream : sink_streams) {
         stream->SetDeviceVolume(volume);
@@ -283,7 +276,6 @@ void SDLSink::SetDeviceVolume(f32 volume) {
 }
 
 void SDLSink::SetSystemVolume(f32 volume) {
-    std::scoped_lock lk{sink_streams_mutex};
     for (auto& stream : sink_streams) {
         stream->SetSystemVolume(volume);
     }

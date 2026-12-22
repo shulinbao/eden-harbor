@@ -6,7 +6,7 @@
 
 #include "common/settings.h"
 #include "common/thread.h"
-#include "core/frontend/emu_window.h"
+#include "common/frontend/emu_window.h"
 #ifdef HAS_LSFG
 #include "video_core/renderer_vulkan/present/lsfg_common.h"
 #endif
@@ -119,7 +119,9 @@ PresentManager::PresentManager(const vk::Instance& instance_,
                                MemoryAllocator& memory_allocator_,
                                Scheduler& scheduler_,
                                Swapchain& swapchain_,
-                               vk::SurfaceKHR& surface_)
+                               vk::SurfaceKHR& surface_,
+                               bool allow_present_thread,
+                               bool force_present_thread)
     : instance{instance_}
     , render_window{render_window_}
     , device{device_}
@@ -129,7 +131,11 @@ PresentManager::PresentManager(const vk::Instance& instance_,
     , surface{surface_}
     , blit_supported{CanBlitToSwapchain(device.GetPhysical(), swapchain.GetImageViewFormat())}
     , storage_supported{CanStoreToFrame(device.GetPhysical(), swapchain.GetImageFormat())}
-    , use_present_thread{Settings::values.async_presentation.GetValue()}
+    // The DSMod aux screen forces its own present thread (force_present_thread) so it never blocks
+    // the game's render thread with a per-frame present -- independent of the global
+    // async_presentation setting, which the main swapchain still honours.
+    , use_present_thread{force_present_thread ||
+                         (allow_present_thread && Settings::values.async_presentation.GetValue())}
 {
     SetImageCount();
 
@@ -412,11 +418,6 @@ void PresentManager::CopyToSwapchain(Frame* frame) {
             // Draw to swapchain.
             return CopyToSwapchainImpl(frame);
         } catch (const vk::Exception& except) {
-            if (except.GetResult() == VK_ERROR_DEVICE_LOST) {
-                // Harbor: the loss stops the console; this frame is dropped.
-                device.ReportLoss();
-                return;
-            }
             if (except.GetResult() != VK_ERROR_SURFACE_LOST_KHR) {
                 throw;
             }
@@ -578,9 +579,8 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
         case VK_SUCCESS:
             break;
         case VK_ERROR_DEVICE_LOST:
-            // Harbor: the loss stops the console; nothing is presented any more.
             device.ReportLoss();
-            return;
+            [[fallthrough]];
         default:
             vk::Check(result);
             break;

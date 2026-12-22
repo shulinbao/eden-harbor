@@ -12,13 +12,14 @@
 #include "common/string_util.h"
 #include "core/core.h"
 #include "hid_core/frontend/emulated_controller.h"
-#include "hid_core/frontend/input_interpreter.h"
+#include "core/hle/service/hid/input_interpreter.h"
 #include "hid_core/hid_core.h"
 #include "hid_core/hid_types.h"
 #include "ui_qt_software_keyboard.h"
 #include "yuzu/applets/qt_software_keyboard.h"
 #include "yuzu/main_window.h"
 #include "yuzu/util/overlay_dialog.h"
+#include "yuzu/util/gamescope.h"
 
 namespace {
 
@@ -42,8 +43,12 @@ QtSoftwareKeyboardDialog::QtSoftwareKeyboardDialog(
       is_inline{is_inline_}, initialize_parameters{std::move(initialize_parameters_)} {
     ui->setupUi(this);
 
+    // Under gamescope only one normal window shows at a time: a window bypassing the window
+    // manager is drawn over the game instead of in its place
+    const bool gamescope = Gamescope::IsRunningUnder();
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint | Qt::WindowTitleHint |
-                   Qt::WindowSystemMenuHint | Qt::CustomizeWindowHint);
+                   Qt::WindowSystemMenuHint | Qt::CustomizeWindowHint |
+                   (gamescope ? Qt::X11BypassWindowManagerHint : Qt::WindowFlags{}));
     setWindowModality(Qt::WindowModal);
     setAttribute(Qt::WA_DeleteOnClose);
     setAttribute(Qt::WA_TranslucentBackground);
@@ -1560,11 +1565,11 @@ void QtSoftwareKeyboard::InitializeKeyboard(
 
     LOG_INFO(Service_AM,
              "\nKeyboardInitializeParameters:"
-             "\nok_text={} characters"
-             "\nheader_text={} characters"
-             "\nsub_text={} characters"
-             "\nguide_text={} characters"
-             "\ninitial_text={} characters"
+             "\nok_text={}"
+             "\nheader_text={}"
+             "\nsub_text={}"
+             "\nguide_text={}"
+             "\ninitial_text={}"
              "\nmax_text_length={}"
              "\nmin_text_length={}"
              "\ninitial_cursor_position={}"
@@ -1576,10 +1581,11 @@ void QtSoftwareKeyboard::InitializeKeyboard(
              "\nenable_backspace_button={}"
              "\nenable_return_button={}"
              "\ndisable_cancel_button={}",
-             // The texts can hold names and what was typed before: their lengths only.
-             initialize_parameters.ok_text.size(), initialize_parameters.header_text.size(),
-             initialize_parameters.sub_text.size(), initialize_parameters.guide_text.size(),
-             initialize_parameters.initial_text.size(),
+             Common::UTF16ToUTF8(initialize_parameters.ok_text),
+             Common::UTF16ToUTF8(initialize_parameters.header_text),
+             Common::UTF16ToUTF8(initialize_parameters.sub_text),
+             Common::UTF16ToUTF8(initialize_parameters.guide_text),
+             Common::UTF16ToUTF8(initialize_parameters.initial_text),
              initialize_parameters.max_text_length, initialize_parameters.min_text_length,
              initialize_parameters.initial_cursor_position, initialize_parameters.type,
              initialize_parameters.password_mode, initialize_parameters.text_draw_type,
@@ -1635,9 +1641,9 @@ void QtSoftwareKeyboard::InlineTextChanged(
     Core::Frontend::InlineTextParameters text_parameters) const {
     LOG_INFO(Service_AM,
              "\nInlineTextParameters:"
-             "\ninput_text={} characters"
+             "\ninput_text={}"
              "\ncursor_position={}",
-             text_parameters.input_text.size(), text_parameters.cursor_position);
+             Common::UTF16ToUTF8(text_parameters.input_text), text_parameters.cursor_position);
 
     emit MainWindowInlineTextChanged(std::move(text_parameters));
 }

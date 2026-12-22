@@ -72,7 +72,6 @@ private:
         OutArray<ApplicationPlayStatistics, BufferAttr_HipcMapAlias> out_play_statistics,
         Common::UUID user_id, InArray<u64, BufferAttr_HipcMapAlias> application_ids);
     Result ExecuteProgram(ProgramSpecifyKind kind, u64 value);
-    Result ExecuteProgramInHomeSession(ProgramSpecifyKind kind, u64 value);
     Result ClearUserChannel();
     Result UnpopToUserChannel(SharedPointer<IStorage> storage);
     Result GetPreviousProgramIndex(Out<s32> out_previous_program_index);
@@ -84,9 +83,6 @@ private:
     Result CreateApplicationAndRequestToStart(u64 application_id);
     Result GetUnknownEvent210(OutCopyHandle<Kernel::KReadableEvent> out_event);
     Result Unknown330(Out<u8> out);
-    Result RequestToShutdown();
-    Result RequestToReboot();
-    Result RequestToSleep();
     Result PrepareForJit();
 
     const std::shared_ptr<Applet> m_applet;

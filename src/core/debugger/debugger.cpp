@@ -32,7 +32,7 @@
 
 template <typename Readable, typename Buffer, typename Callback>
 static void AsyncReceiveInto(Readable& r, Buffer& buffer, Callback&& c) {
-    static_assert(std::is_trivial_v<Buffer>);
+    static_assert(std::is_trivially_default_constructible_v<Buffer> && std::is_trivially_copyable_v<Buffer>);
     auto boost_buffer{boost::asio::buffer(&buffer, sizeof(Buffer))};
     r.async_read_some(
         boost_buffer, [&, c](const boost::system::error_code& error, size_t bytes_read) {
@@ -57,7 +57,7 @@ static void AsyncAccept(boost::asio::ip::tcp::acceptor& acceptor, Callback&& c) 
 
 template <typename Readable, typename Buffer>
 static std::span<const u8> ReceiveInto(Readable& r, Buffer& buffer) {
-    static_assert(std::is_trivial_v<Buffer>);
+    static_assert(std::is_trivially_default_constructible_v<Buffer> && std::is_trivially_copyable_v<Buffer>);
     auto boost_buffer{boost::asio::buffer(&buffer, sizeof(Buffer))};
     size_t bytes_read = r.read_some(boost_buffer);
     const u8* buffer_start = reinterpret_cast<const u8*>(&buffer);
@@ -282,6 +282,7 @@ private:
     }
 
     void ResumeEmulation(Kernel::KThread* except = nullptr) {
+        system.InvalidateDualScreenGuestMailbox();
         Kernel::KScopedLightLock ll{debug_process->GetListLock()};
         Kernel::KScopedSchedulerLock sl{system.Kernel()};
 
@@ -298,6 +299,7 @@ private:
 
     void ResumeThreads(const std::vector<Kernel::KThread*>& threads,
                        Kernel::KThread* except = nullptr) {
+        system.InvalidateDualScreenGuestMailbox();
         Kernel::KScopedLightLock ll{debug_process->GetListLock()};
         Kernel::KScopedSchedulerLock sl{system.Kernel()};
 
@@ -356,9 +358,11 @@ private:
         using async_pipe = boost::process::async_pipe;
 #endif
 
-        ConnectionState(boost::asio::ip::tcp::socket&& client_socket_, async_pipe signal_pipe_, Kernel::KernelCore& kernel)
+        ConnectionState(boost::asio::ip::tcp::socket&& client_socket_,
+                        boost::asio::io_context& context, Kernel::KernelCore& kernel)
             : client_socket{std::move(client_socket_)}
-            , signal_pipe{std::move(signal_pipe_)}
+            // Construct in place: copying Boost.Process v1's pipe can assign invalid descriptors.
+            , signal_pipe{context}
             , active_thread{kernel, nullptr}
         {}
 

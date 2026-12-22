@@ -175,7 +175,7 @@ struct ControllerUpdateCallback {
     bool is_npad_service;
 };
 
-class EmulatedController {
+class EmulatedController : Common::NonCopyable, Common::NonMoveable {
 public:
     /**
      * Contains all input data (buttons, joysticks, vibration, and motion) within this controller.
@@ -183,9 +183,6 @@ public:
      */
     explicit EmulatedController(NpadIdType npad_id_type_);
     ~EmulatedController();
-
-    YUZU_NON_COPYABLE(EmulatedController);
-    YUZU_NON_MOVEABLE(EmulatedController);
 
     /// Converts the controller type from settings to npad type
     static NpadStyleIndex MapSettingsTypeToNPad(Settings::ControllerType type);
@@ -284,19 +281,19 @@ public:
      * Updates the current mapped button device
      * @param param ParamPackage with controller data to be mapped
      */
-    void SetButtonParam(std::size_t index, Common::ParamPackage param, bool reload = true);
+    void SetButtonParam(std::size_t index, Common::ParamPackage param);
 
     /**
      * Updates the current mapped stick device
      * @param param ParamPackage with controller data to be mapped
      */
-    void SetStickParam(std::size_t index, Common::ParamPackage param, bool reload = true);
+    void SetStickParam(std::size_t index, Common::ParamPackage param);
 
     /**
      * Updates the current mapped motion device
      * @param param ParamPackage with controller data to be mapped
      */
-    void SetMotionParam(std::size_t index, Common::ParamPackage param, bool reload = true);
+    void SetMotionParam(std::size_t index, Common::ParamPackage param);
 
     /// Auto calibrates the current motion devices
     void StartMotionCalibration();
@@ -634,8 +631,6 @@ private:
     ControllerMotionDevices virtual_motion_devices;
 
     mutable std::mutex callback_mutex;
-    mutable std::mutex motion_device_mutex;
-    mutable std::mutex output_device_mutex;
     ::Common::unordered_map<int, ControllerUpdateCallback> callback_list;
     int last_callback_key = 0;
 

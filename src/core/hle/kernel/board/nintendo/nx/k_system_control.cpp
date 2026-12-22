@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <array>
-#include <mutex>
 #include <random>
 
 #include "common/literals.h"
@@ -14,7 +12,6 @@
 
 #include "core/hle/kernel/board/nintendo/nx/k_system_control.h"
 #include "core/hle/kernel/board/nintendo/nx/secure_monitor.h"
-#include "core/hle/kernel/k_memory_layout.h"
 #include "core/hle/kernel/k_memory_manager.h"
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_trace.h"
@@ -62,8 +59,6 @@ u32 GetMemorySizeForInit() {
     }
     return Smc::MemorySize_4GB;
 }
-
-bool g_stock_applet_pool{};
 
 Smc::MemoryArrangement GetMemoryArrangeForInit() {
     switch (Settings::values.memory_layout_mode.GetValue()) {
@@ -171,18 +166,9 @@ size_t KSystemControl::Init::GetAppletPoolSize() {
         }
     }();
 
-    // Return (possibly) adjusted size. A HOME session keeps the stock size: the web program sizes
-    // its heap from the whole pool and ran out (2003-0008) in the 4 GiB layout's 474 MiB. Behaviour
-    // follows the Ryujinx Harbor (MIT-licensed Ryujinx base), which uses the stock 507 MiB.
+    // Return (possibly) adjusted size.
     constexpr size_t ExtraSystemMemoryForAtmosphere = 33_MiB;
-    if (g_stock_applet_pool) {
-        return base_pool_size - KTraceBufferSize;
-    }
     return base_pool_size - ExtraSystemMemoryForAtmosphere - KTraceBufferSize;
-}
-
-void KSystemControl::Init::SetStockAppletPool(bool stock) {
-    g_stock_applet_pool = stock;
 }
 
 size_t KSystemControl::Init::GetMinimumNonSecureSystemPoolSize() {
@@ -229,38 +215,10 @@ size_t KSystemControl::CalculateRequiredSecureMemorySize(size_t size, u32 pool) 
     }
 }
 
-namespace {
-// Applet secure memory: a fixed region reserved at boot, handed out in slots to the applets whose
-// NPDM asks for a system resource (on firmware 23 the web programs 0x1042 and 0x1043 ask for
-// exactly 4 MiB), as the console's kernel hands out its one region.
-constexpr size_t SecureAppletMemorySlots =
-    KSystemControl::SecureAppletMemorySize / KSystemControl::SecureAppletMemorySlotSize;
-std::mutex g_secure_applet_lock;
-std::array<bool, SecureAppletMemorySlots> g_secure_applet_memory_used{};
-
-KPhysicalAddress GetSecureAppletMemoryAddress(KernelCore& kernel) {
-    return const_cast<KMemoryLayout&>(kernel.MemoryLayout())
-        .GetKernelSecureAppletMemoryRegionPhysicalExtents()
-        .GetAddress();
-}
-} // namespace
-
 Result KSystemControl::AllocateSecureMemory(KernelCore& kernel, KVirtualAddress* out, size_t size,
                                             u32 pool) {
     // Applet secure memory is handled separately.
-    if (pool == static_cast<u32>(KMemoryManager::Pool::Applet)) {
-        R_UNLESS(size <= SecureAppletMemorySlotSize, ResultOutOfMemory);
-        std::scoped_lock lk{g_secure_applet_lock};
-        for (size_t slot = 0; slot < SecureAppletMemorySlots; ++slot) {
-            if (!g_secure_applet_memory_used[slot]) {
-                g_secure_applet_memory_used[slot] = true;
-                *out = KPageTable::GetHeapVirtualAddress(
-                    kernel, GetSecureAppletMemoryAddress(kernel) + slot * SecureAppletMemorySlotSize);
-                R_SUCCEED();
-            }
-        }
-        R_THROW(ResultOutOfMemory);
-    }
+    UNIMPLEMENTED_IF(pool == static_cast<u32>(KMemoryManager::Pool::Applet));
 
     // Ensure the size is aligned.
     const size_t alignment =
@@ -288,16 +246,7 @@ Result KSystemControl::AllocateSecureMemory(KernelCore& kernel, KVirtualAddress*
 void KSystemControl::FreeSecureMemory(KernelCore& kernel, KVirtualAddress address, size_t size,
                                       u32 pool) {
     // Applet secure memory is handled separately.
-    if (pool == static_cast<u32>(KMemoryManager::Pool::Applet)) {
-        const auto offset = KPageTable::GetHeapPhysicalAddress(kernel, address) -
-                            GetSecureAppletMemoryAddress(kernel);
-        const size_t slot = static_cast<size_t>(offset) / SecureAppletMemorySlotSize;
-        ASSERT(slot < SecureAppletMemorySlots && size <= SecureAppletMemorySlotSize);
-        std::scoped_lock lk{g_secure_applet_lock};
-        ASSERT(g_secure_applet_memory_used[slot]);
-        g_secure_applet_memory_used[slot] = false;
-        return;
-    }
+    UNIMPLEMENTED_IF(pool == static_cast<u32>(KMemoryManager::Pool::Applet));
 
     // Ensure the size is aligned.
     const size_t alignment =

@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <atomic>
 #include <array>
 #include <functional>
 #include <memory>
@@ -75,16 +74,13 @@ struct ConsoleUpdateCallback {
     std::function<void(ConsoleTriggerType)> on_change;
 };
 
-class EmulatedConsole {
+class EmulatedConsole : Common::NonCopyable, Common::NonMoveable {
 public:
     /**
      * Contains all input data within the emulated switch console tablet such as touch and motion
      */
     explicit EmulatedConsole();
     ~EmulatedConsole();
-
-    YUZU_NON_COPYABLE(EmulatedConsole);
-    YUZU_NON_MOVEABLE(EmulatedConsole);
 
     /// Removes all callbacks created from input devices
     void UnloadInput();
@@ -133,11 +129,6 @@ public:
 
     /// Returns the latest status of touch input from the console
     TouchFingerState GetTouch() const;
-
-    /// Harbor: while the host owns the touch screen (the Harbor menu covers the console's picture),
-    /// the guest reads no touch; the host reads it with GetHostTouch.
-    void SetHostOwnsTouch(bool host);
-    TouchFingerState GetHostTouch() const;
 
     /**
      * Adds a callback to the list of events
@@ -189,7 +180,6 @@ private:
     TouchDevices touch_devices;
 
     mutable std::mutex mutex;
-    std::atomic_bool host_owns_touch{false};
     mutable std::mutex callback_mutex;
     ::Common::unordered_map<int, ConsoleUpdateCallback> callback_list;
     int last_callback_key = 0;

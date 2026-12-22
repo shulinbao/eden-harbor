@@ -10,9 +10,8 @@
 
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/algorithm/string/find.hpp>
-#include <fmt/ranges.h>
+#include <format>
 
-#include "common/cityhash.h"
 #include "common/fs/file.h"
 #include "common/fs/fs.h"
 #include "common/fs/fs_types.h"
@@ -21,9 +20,7 @@
 #include "common/settings.h"
 #include "common/string_util.h"
 #include "core/file_sys/savedata_factory.h"
-#include "core/hle/service/acc/openpak_account.h"
 #include "core/hle/service/acc/profile_manager.h"
-#include "core/openpak/account.h"
 
 namespace Service::Account {
 
@@ -56,96 +53,10 @@ constexpr char ACC_SAVE_AVATORS_BASE_PATH[] = "system/save/8000000000000010/su/a
 ProfileManager::ProfileManager() {
     ParseUserSaveFile();
 
-    // Create an user if none are present. It is written out when a game session starts
-    // (ReloadForSession), so a HOME session on a new console still finds no user.
+    // Create an user if none are present
     if (user_count == 0) {
         CreateNewUser(UUID::MakeRandom(), "Eden");
-    }
-
-    OpenCurrentUser();
-}
-
-void ProfileManager::ReloadForSession(bool home_session_) {
-    home_session = home_session_;
-    RemoveAllProfiles();
-    stored_opened_profiles = {};
-    last_opened_user = Common::InvalidUUID;
-    is_save_needed = false;
-
-    ParseUserSaveFile();
-
-    // A console with no user runs the firmware's first-time setup, which creates the first one. When
-    // the Harbor wizard already signed in to an OpenPak account, that account's user is created here
-    // instead: the setup finds a user and does not ask for one.
-    if (user_count == 0) {
-        if (home_session) {
-            if (!CreateOpenPakUser()) {
-                LOG_INFO(Service_ACC, "HOME session with no user: the setup creates the first one");
-                return;
-            }
-        } else {
-            CreateNewUser(UUID::MakeRandom(), "Eden");
-            WriteUserSaveFile();
-        }
-    }
-
-    // A console opens no user at boot: an application opens the user it was started with (the
-    // preselected one) and ListOpenUsers answers that. The current user still counts as the last
-    // opened one until then.
-    OpenCurrentUser(!home_session);
-}
-
-/// The first user of a HOME session on a console with none, named by the OpenPak account the wizard
-/// signed in to and linked to it in the background, as CompleteUserRegistration links a user the
-/// firmware creates. False (nothing created) when no account is signed in or its name is unknown;
-/// the firmware's setup then creates the user as before.
-bool ProfileManager::CreateOpenPakUser() {
-    if (!OpenPak::Account::HasAccount()) {
-        return false;
-    }
-    // The firmware's nickname is at most 10 characters; the field holds 0x20 bytes.
-    std::string name = OpenPak::Account::KnownDisplayName();
-    std::size_t end = 0;
-    std::size_t characters = 0;
-    while (end < name.size() && end < 0x1F) {
-        std::size_t length = 1;
-        const auto lead = static_cast<unsigned char>(name[end]);
-        if (lead >= 0xF0) {
-            length = 4;
-        } else if (lead >= 0xE0) {
-            length = 3;
-        } else if (lead >= 0xC0) {
-            length = 2;
-        }
-        if (characters == 10 || end + length > 0x1F || end + length > name.size()) {
-            break;
-        }
-        end += length;
-        ++characters;
-    }
-    name.resize(end);
-    if (name.empty()) {
-        return false;
-    }
-
-    const auto uuid = UUID::MakeRandom();
-    if (CreateNewUser(uuid, name).IsError()) {
-        return false;
-    }
-    WriteUserSaveFile();
-    const std::string uid = uuid.RawString();
-    OpenPak::OnFirmwareUserRegistered(uid, [uid](const std::string& id_token) {
-        OpenPakAccount::KeepNamesOfLink(uid, id_token);
-        OpenPakAccount::AdoptNewUserInBackground(uid);
-    });
-    LOG_INFO(Service_ACC, "HOME session with no user: created the OpenPak account's user, the "
-                          "firmware setup will find it");
-    return true;
-}
-
-void ProfileManager::OpenCurrentUser(bool open) {
-    if (user_count == 0) {
-        return;
+        WriteUserSaveFile();
     }
 
     auto current =
@@ -157,13 +68,7 @@ void ProfileManager::OpenCurrentUser(bool open) {
         Settings::values.current_user = 0;
     }
 
-    if (const auto user = GetUser(current)) {
-        if (open) {
-            OpenUser(*user);
-        } else {
-            last_opened_user = *user;
-        }
-    }
+    OpenUser(*GetUser(current));
 }
 
 ProfileManager::~ProfileManager() = default;
@@ -201,62 +106,11 @@ void ProfileManager::RemoveAllProfiles()
 }
 
 /// Helper function to register a user to the system
-#if defined(_MSC_VER) && !defined(__clang__) && defined(_M_ARM64)
-// Work around MSVC 14.52 ARM64 optimizer ICE (C1001 in Utc/p2/main.cpp) on u128 -> std::array<u8, 16>.
-#pragma optimize("", off)
-#endif
-std::array<u8, 0x10> ProfileManager::ImageId(std::span<const u8> image) {
-    std::array<u8, 0x10> id{};
-    if (!image.empty()) {
-        const u128 hash =
-            Common::CityHash128(reinterpret_cast<const char*>(image.data()), image.size());
-        std::memcpy(id.data(), hash.data(), id.size());
-    }
-    return id;
-}
-#if defined(_MSC_VER) && !defined(__clang__) && defined(_M_ARM64)
-#pragma optimize("", on)
-#endif
-
 Result ProfileManager::AddUser(const ProfileInfo& user) {
     if (!AddToProfiles(user)) {
         return ERROR_TOO_MANY_USERS;
     }
     return ResultSuccess;
-}
-
-/// acc:su 200 BeginUserRegistration: a new user with no nickname yet; the firmware names it
-/// through IProfileEditor before acc:su 201 completes the registration.
-Result ProfileManager::BeginUserRegistration(UUID uuid) {
-    if (user_count == MAX_USERS) {
-        return ERROR_TOO_MANY_USERS;
-    }
-    if (uuid.IsInvalid()) {
-        return ERROR_ARGUMENT_IS_NULL;
-    }
-    is_save_needed = true;
-    return AddUser({
-        .user_uuid = uuid,
-        .username = {},
-        .creation_time = 0,
-        .data = {},
-        .is_open = false,
-    });
-}
-
-/// acc:su 201/206: the user is saved; on a console with no open user it becomes the open one.
-bool ProfileManager::CompleteUserRegistration(UUID uuid) {
-    const auto index = GetUserIndex(uuid);
-    if (!index) {
-        return false;
-    }
-    is_save_needed = true;
-    WriteUserSaveFile();
-    if (last_opened_user.IsInvalid()) {
-        Settings::values.current_user = static_cast<s32>(*index);
-        OpenUser(uuid);
-    }
-    return true;
 }
 
 /// Create a new user on the system. If the uuid of the user already exists, the user is not
@@ -381,7 +235,7 @@ std::size_t ProfileManager::GetUserCount() const {
 
 std::size_t ProfileManager::GetOpenUserCount() const {
     return std::count_if(profiles.begin(), profiles.end(),
-                         [this](const ProfileInfo& p) { return IsUserOpen(p); });
+                         [](const ProfileInfo& p) { return p.is_open; });
 }
 
 /// Checks if a user id exists in our profile manager
@@ -417,32 +271,6 @@ void ProfileManager::CloseUser(UUID uuid) {
     profiles[*idx].is_open = false;
 }
 
-// 23.0.1 acc keeps the open users per application context: the IManagerForApplication from
-// GetBaasAccountManagerForApplication opens its user in the caller's context and closing it
-// closes the user; ListOpenUsers lists the users open in the contexts and GetLastOpenedUser the
-// last user opened. A console opens users only that way, so in a HOME session the users Eden
-// opens itself (the current user, a newly registered one) only count as the last opened.
-bool ProfileManager::IsUserOpen(const ProfileInfo& profile) const {
-    return profile.application_open_count > 0 || (!home_session && profile.is_open);
-}
-
-void ProfileManager::OpenUserForApplication(UUID uuid) {
-    const auto idx = GetUserIndex(uuid);
-    if (!idx) {
-        return;
-    }
-    ++profiles[*idx].application_open_count;
-    last_opened_user = uuid;
-}
-
-void ProfileManager::CloseUserForApplication(UUID uuid) {
-    const auto idx = GetUserIndex(uuid);
-    if (!idx || profiles[*idx].application_open_count == 0) {
-        return;
-    }
-    --profiles[*idx].application_open_count;
-}
-
 /// Gets all valid user ids on the system
 UserIDArray ProfileManager::GetAllUsers() const {
     UserIDArray output{};
@@ -456,8 +284,8 @@ UserIDArray ProfileManager::GetAllUsers() const {
 /// needed for GetOpenUsers and we need to ensure the rest of the output buffer is zero'd out
 UserIDArray ProfileManager::GetOpenUsers() const {
     UserIDArray output{};
-    std::ranges::transform(profiles, output.begin(), [this](const ProfileInfo& p) {
-        if (IsUserOpen(p))
+    std::ranges::transform(profiles, output.begin(), [](const ProfileInfo& p) {
+        if (p.is_open)
             return p.user_uuid;
         return Common::InvalidUUID;
     });
@@ -474,8 +302,8 @@ UUID ProfileManager::GetLastOpenedUser() const {
 /// Gets the list of stored opened users.
 UserIDArray ProfileManager::GetStoredOpenedUsers() const {
     UserIDArray output{};
-    std::ranges::transform(stored_opened_profiles, output.begin(), [this](const ProfileInfo& p) {
-        if (IsUserOpen(p))
+    std::ranges::transform(stored_opened_profiles, output.begin(), [](const ProfileInfo& p) {
+        if (p.is_open)
             return p.user_uuid;
         return Common::InvalidUUID;
     });
@@ -490,7 +318,7 @@ void ProfileManager::StoreOpenedUsers() {
     size_t profile_index{};
     stored_opened_profiles = {};
     std::for_each(profiles.begin(), profiles.end(), [&](const auto& profile) {
-        if (IsUserOpen(profile)) {
+        if (profile.is_open) {
             stored_opened_profiles[profile_index++] = profile;
         }
     });
@@ -559,7 +387,8 @@ bool ProfileManager::SetProfileBaseAndData(Common::UUID uuid, const ProfileBase&
         WriteUserSaveFile();
         return true;
     } else {
-        LOG_ERROR(Service_ACC, "Failed to set profile base and data for a user");
+        LOG_ERROR(Service_ACC, "Failed to set profile base and data for user with UUID: {}",
+                  uuid.RawString());
     }
     return false;
 }
@@ -656,6 +485,17 @@ void ProfileManager::ResetUserSaveFile()
 {
     RemoveAllProfiles();
     ParseUserSaveFile();
+    // Eden Duo: re-open the selected user, as the constructor does. A manager built before the
+    // user folder was known kept a stale (random) last-opened user across this reload, so
+    // anything asking it for the running account (the companion save reader) got the wrong one.
+    if (user_count > 0) {
+        auto current =
+            std::clamp<int>(static_cast<s32>(Settings::values.current_user), 0, MAX_USERS - 1);
+        if (!UserExistsIndex(current)) {
+            current = 0;
+        }
+        OpenUser(*GetUser(current));
+    }
 }
 
 std::vector<UUID> ProfileManager::FindExistingProfileUUIDs()
@@ -678,7 +518,7 @@ std::vector<std::string> ProfileManager::FindExistingProfileStrings()
 
     for (const UUID &uuid : uuids) {
         auto user_id = uuid.AsU128();
-        uuid_strings.emplace_back(fmt::format("{:016X}{:016X}", user_id[1], user_id[0]));
+        uuid_strings.emplace_back(std::format("{:016X}{:016X}", user_id[1], user_id[0]));
     }
 
     return uuid_strings;
@@ -724,11 +564,6 @@ std::vector<std::string> ProfileManager::FindOrphanedProfiles()
         path,
         [&good_uuids, &orphaned_profiles](const std::filesystem::directory_entry& entry) -> bool {
             const std::string uuid = entry.path().stem().string();
-
-            // The all-zero user holds the device saves, not a profile: never clear it.
-            if (uuid == "00000000000000000000000000000000") {
-                return true;
-            }
 
             bool override = false;
 

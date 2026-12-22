@@ -53,10 +53,6 @@ public:
         return service_name;
     }
 
-    std::string_view NameForLog() const override {
-        return service_name;
-    }
-
     /// @brief Returns the maximum number of sessions that can be connected to this service at the same
     /// time.
     u32 GetMaxSessions() const noexcept {
@@ -111,8 +107,6 @@ protected:
     Core::System& system;
     /// Identifier string used to connect to the service.
     const char* service_name;
-    /// Whether this is the IStorage service.
-    const bool is_i_storage;
     /// Function used to safely up-cast pointers to the derived class before invoking a handler.
     InvokerFn* handler_invoker;
     /// Maximum number of concurrent sessions that this service can handle.

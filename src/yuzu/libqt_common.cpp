@@ -16,77 +16,70 @@ namespace QtCommon::Frontend {
 
 StandardButton ShowMessage(Icon icon, const QString& title, const QString& text,
                            StandardButtons buttons, QObject* parent) {
-    // Harbor's dialogs are Borealis (harbor_desktop.h); Qt's box only answers when that cannot draw.
-    const auto result = HarborDesktop::Message(
-        qobject_cast<QWidget*>(parent), QMessageBox::Icon(int(icon)), title, text,
-        QMessageBox::StandardButtons(int(buttons)));
-    return StandardButton(int(result));
+    QMessageBox* box =
+        new QMessageBox(QMessageBox::Icon(int(icon)), title, text,
+                        QMessageBox::StandardButtons(int(buttons)), (QWidget*)parent);
+    return StandardButton(box->exec());
 }
 
 WidgetsProgressDialog::WidgetsProgressDialog(const QString& labelText,
                                              const QString& cancelButtonText, int minimum,
                                              int maximum, QWidget* parent, Qt::WindowFlags f)
     : QtProgressDialog(labelText, cancelButtonText, minimum, maximum, parent, f),
-      m_page(std::make_unique<HarborDesktop::ProgressPage>(parent, labelText, cancelButtonText,
-                                                           minimum, maximum)),
-      m_created(std::chrono::steady_clock::now()), m_minimum(minimum), m_maximum(maximum) {}
-
-void WidgetsProgressDialog::Update() {
-    if (!m_shown && !m_closed &&
-        std::chrono::steady_clock::now() - m_created >=
-            std::chrono::milliseconds(m_minimum_duration)) {
-        m_shown = true;
-        m_page->Show();
-    }
+      m_dialog(new QProgressDialog(labelText, cancelButtonText, minimum, maximum, parent, f)) {
+    m_dialog->setAutoClose(false);
+    m_dialog->setAutoReset(false);
+    m_dialog->setMinimumDuration(100);
+    m_dialog->setWindowModality(Qt::WindowModal);
 }
 
 bool WidgetsProgressDialog::wasCanceled() const {
-    return m_page->Canceled();
+    return m_dialog->wasCanceled();
 }
 
-void WidgetsProgressDialog::setWindowModality(Qt::WindowModality) {}
+void WidgetsProgressDialog::setWindowModality(Qt::WindowModality modality) {
+    m_dialog->setWindowModality(modality);
+}
 
 void WidgetsProgressDialog::setMinimumDuration(int durationMs) {
-    m_minimum_duration = durationMs;
+    m_dialog->setMinimumDuration(durationMs);
 }
 
-void WidgetsProgressDialog::setAutoClose(bool) {}
+void WidgetsProgressDialog::setAutoClose(bool autoClose) {
+    m_dialog->setAutoClose(autoClose);
+}
 
-void WidgetsProgressDialog::setAutoReset(bool) {}
+void WidgetsProgressDialog::setAutoReset(bool autoReset) {
+    m_dialog->setAutoReset(autoReset);
+}
 
-void WidgetsProgressDialog::setTitle(QString) {}
+void WidgetsProgressDialog::setTitle(QString title) {
+    m_dialog->setWindowTitle(title);
+}
 
 void WidgetsProgressDialog::setLabelText(QString text) {
-    m_page->SetLabel(text);
+    m_dialog->setLabelText(text);
 }
 
 void WidgetsProgressDialog::setMinimum(int min) {
-    m_minimum = min;
-    m_page->SetRange(m_minimum, m_maximum);
+    m_dialog->setMinimum(min);
 }
 
 void WidgetsProgressDialog::setMaximum(int max) {
-    m_maximum = max;
-    m_page->SetRange(m_minimum, m_maximum);
+    m_dialog->setMaximum(max);
 }
 
 void WidgetsProgressDialog::setValue(int value) {
-    Update();
-    m_page->SetValue(value);
+    m_dialog->setValue(value);
 }
 
 bool WidgetsProgressDialog::close() {
-    m_closed = true;
-    m_page->Close();
+    m_dialog->close();
     return true;
 }
 
 void WidgetsProgressDialog::show() {
-    if (m_closed) {
-        return;
-    }
-    m_shown = true;
-    m_page->Show();
+    m_dialog->show();
 }
 
 std::unique_ptr<QtProgressDialog> newProgressDialog(const QString& labelText,
@@ -103,16 +96,6 @@ QtProgressDialog* newProgressDialogPtr(const QString& labelText, const QString& 
 }
 
 int Choice(const QString& title, const QString& caption, const QStringList& options) {
-    // The options along the bottom, Cancel first (B); -1 is Cancel.
-    QStringList buttons{QObject::tr("Cancel")};
-    buttons << options;
-    const int index = HarborDesktop::Ask(qobject_cast<QWidget*>(rootObject), title, caption, buttons,
-                                         options.isEmpty() ? 0 : 1);
-    if (index >= 0) {
-        return index - 1;
-    }
-
-    // No Borealis dialog could be drawn: Qt's box asks.
     QMessageBox box(rootObject);
     box.setText(caption);
     box.setWindowTitle(title);

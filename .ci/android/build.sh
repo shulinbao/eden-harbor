@@ -24,7 +24,7 @@ Options:
     -r, --release        	Enable update checker. If set, sets the DEVEL bool variable to false.
                          	By default, DEVEL is true.
     -t, --target <FLAVOR> 	Build flavor (variable: TARGET)
-                          	Valid values are: legacy, standard
+                          	Valid values are: legacy, optimized, standard, chromeos
                           	Default: standard
     -b, --build-type <TYPE>	Build type (variable: TYPE)
                           	Valid values are: Release, RelWithDebInfo, Debug
@@ -78,7 +78,9 @@ TARGET_LOWER=$(echo "$TARGET" | tr '[:upper:]' '[:lower:]')
 
 case "$TARGET_LOWER" in
 	legacy) FLAVOR=Legacy ;;
+	optimized) FLAVOR=GenshinSpoof ;;
 	standard) FLAVOR=Mainline ;;
+    chromeos) FLAVOR=ChromeOS ;;
 	*) die "Invalid build flavor $TARGET."
 esac
 
@@ -105,6 +107,10 @@ set -- "$@" -DUSE_CCACHE="${CCACHE}"
 nightly() {
     [ "$NIGHTLY" = "true" ]
 }
+
+if nightly || [ "$DEVEL" != "true" ]; then
+    set -- "$@" -DENABLE_UPDATE_CHECKER=ON
+fi
 
 if nightly; then
     NIGHTLY=true

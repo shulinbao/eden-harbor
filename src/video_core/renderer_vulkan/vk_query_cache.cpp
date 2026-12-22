@@ -91,9 +91,8 @@ public:
         case VK_SUCCESS:
             return;
         case VK_ERROR_DEVICE_LOST:
-            // Harbor: the loss stops the console; the results are left as they are.
             device.ReportLoss();
-            return;
+            [[fallthrough]];
         default:
             throw vk::Exception(query_result);
         }

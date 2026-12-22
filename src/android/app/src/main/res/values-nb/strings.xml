@@ -140,11 +140,9 @@
     <string name="multiplayer_lobby_type">Lobbytype</string>
     <string name="multiplayer_room_name_error">Må være 3-20 tegn</string>
     <string name="multiplayer_required">Påkrevd</string>
-    <string name="multiplayer_token_required">Webtoken kreves, gå til Avanserte innstillinger -> System -> Nettverk</string>
     <string name="multiplayer_ip_error">Ugyldig IP-format</string>
     <string name="multiplayer_username_error">Må være mellom 4-20 tegn (kun alfanumeriske tegn, punktum, bindestreker, understreker og mellomrom)</string>
     <string name="multiplayer_nickname_invalid">Ugyldig brukernavn, kontroller at det er riktig satt under System → Nettverk</string>
-    <string name="multiplayer_token_error">Må være 48 tegn, og kun små bokstaver a-z</string>
     <string name="multiplayer_port_error">Må være mellom 1-65535</string>
     <string name="cancel">Avbryt</string>
     <string name="ok">OK</string>
@@ -155,7 +153,7 @@
 
     <!-- Setup strings -->
     <string name="welcome">Velkommen!</string>
-    <string name="welcome_description">Lær å sette opp &lt;b>Harbor&lt;/b> og hopp inn i emulering.</string>
+    <string name="welcome_description">Lær å sette opp &lt;b>Eden&lt;/b> og hopp inn i emulering.</string>
     <string name="get_started">Kom i gang</string>
     <string name="keys">Nøkler</string>
     <string name="keys_description">Velg din &lt;b>prod.keys&lt;/b> fil ved å bruke knappen under.</string>
@@ -177,7 +175,7 @@
     <string name="home_search">Søk</string>
     <string name="home_settings">Innstillinger</string>
     <string name="empty_gamelist">Ingen filer ble funnet eller ingen spillkatalog er valgt ennå.</string>
-    <string name="select_games_folder_description">Gjør det mulig for Harbor å fylle ut spillelisten.</string>
+    <string name="select_games_folder_description">Gjør det mulig for Eden å fylle ut spillelisten.</string>
     <string name="add_games_warning">Hoppe over valg av spillmappe?</string>
     <string name="add_games_warning_description">Spill vises ikke i Spill-listen hvis en mappe ikke er valgt.</string>
     <string name="home_search_games">Søk i spill|</string>
@@ -205,10 +203,10 @@
     <string name="settings_description">Konfigurere emulatorinnstillinger</string>
     <string name="search_recently_played">Nylig spilt</string>
     <string name="search_recently_added">Nylig lagt til</string>
-    <string name="open_user_folder">Åpne Harbor-mappen</string>
-    <string name="open_user_folder_description">Administrere Harbors interne filer</string>
+    <string name="open_user_folder">Åpne Eden-mappen</string>
+    <string name="open_user_folder_description">Administrere Edens interne filer</string>
     <string name="no_file_manager">Ingen filbehandler funnet</string>
-    <string name="notification_no_directory_link">Kunne ikke åpne Harbor-katalogen</string>
+    <string name="notification_no_directory_link">Kunne ikke åpne Eden-katalogen</string>
     <string name="notification_no_directory_link_description">Finn brukermappen manuelt med filbehandlingens sidepanel.</string>
     <string name="manage_save_data">Administrere lagringsdata</string>
     <string name="manage_save_data_description">Lagringsdata funnet. Velg et alternativ nedenfor.</string>
@@ -220,7 +218,7 @@
     <string name="firmware_installing">Installering av fastvare</string>
     <string name="firmware_installed_failure">Installasjon av fastvare mislyktes</string>
     <string name="share_log">Del feilsøkingslogger</string>
-    <string name="share_log_description">Del Harbors loggfil for å feilsøke problemer</string>
+    <string name="share_log_description">Del Edens loggfil for å feilsøke problemer</string>
     <string name="share_log_missing">Ingen loggfil funnet</string>
     <string name="install_game_content">Installer spillinnhold</string>
     <string name="install_game_content_description">Installer spilloppdateringer eller DLC</string>
@@ -289,7 +287,7 @@
     <string name="copied_to_clipboard">Kopiert til utklippstavlen</string>
     <string name="about_app_description">En Switch-emulator med åpen kildekode</string>
     <string name="contributors">Bidragsytere</string>
-    <string name="licenses_description">Prosjekter som gjør Harbor for Android mulig</string>
+    <string name="licenses_description">Prosjekter som gjør Eden for Android mulig</string>
     <string name="build">Bygg</string>
     <!-- General settings strings -->
     <string name="frame_limit_enable">Begrense hastigheten</string>
@@ -318,8 +316,6 @@
     <string name="generate">Generer</string>
 
     <!-- Network settings strings -->
-    <string name="web_token">Nett-token</string>
-    <string name="web_token_description">Nett-token som brukes til å opprette offentlige rom. Det er en 48-tegns streng som kun inneholder små bokstaver a-z.</string>
     <string name="web_username">Webbrukernavn</string>
     <string name="web_username_description">Brukernavn som vises i flerspillerrom. Må være mellom 4-20 tegn (kun alfanumeriske tegn, bindestreker, punktum, understreker og mellomrom).</string>
     <string name="network">Nettverk</string>

@@ -7,7 +7,6 @@
 #include <bit>
 
 #include "common/thread.h"
-#include "core/core.h"
 #include "video_core/cdma_pusher.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/control.h"
@@ -25,7 +24,7 @@ CDmaPusher::CDmaPusher(Host1x::Host1x& host1x_, s32 id)
 {
     thread = std::jthread([this](std::stop_token stop_token) {
         Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
-        ChCommandHeaderList command_list{host1x.System().ApplicationMemory(), 0, 0};
+        ChCommandHeaderList command_list{host1x.System().ApplicationGuestMemory(), 0, 0};
         u32 count{};
         u32 method_offset{};
         u32 mask{};
@@ -44,9 +43,6 @@ CDmaPusher::CDmaPusher(Host1x::Host1x& host1x_, s32 id)
 
             size_t i = 0;
             for (const auto value : command_list) {
-                if (stop_token.stop_requested()) {
-                    return;
-                }
                 i++;
                 if (mask != 0) {
                     const auto lbs = static_cast<u32>(std::countr_zero(mask));
@@ -95,16 +91,7 @@ CDmaPusher::CDmaPusher(Host1x::Host1x& host1x_, s32 id)
     });
 }
 
-CDmaPusher::~CDmaPusher() {
-    StopThread();
-}
-
-void CDmaPusher::StopThread() {
-    if (thread.joinable()) {
-        thread.request_stop();
-        thread.join();
-    }
-}
+CDmaPusher::~CDmaPusher() = default;
 
 void CDmaPusher::ExecuteCommand(u32 method, u32 arg) {
     switch (current_class) {

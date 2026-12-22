@@ -26,7 +26,6 @@
 #include "common/lru_cache.h"
 #include "common/range_sets.h"
 #include "common/scope_exit.h"
-#include "common/settings.h"
 #include "common/slot_vector.h"
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
@@ -235,9 +234,6 @@ public:
 
     void WriteMemory(DAddr device_addr, u64 size);
 
-    /// Deletes every buffer over device memory that is going away for good (its process exited).
-    void ReleaseRegion(DAddr device_addr, u64 size);
-
     void CachedWriteMemory(DAddr device_addr, u64 size);
 
     bool OnCPUWrite(DAddr device_addr, u64 size);
@@ -261,6 +257,23 @@ public:
     void BindHostStageBuffers(size_t stage);
 
     void BindHostComputeBuffers();
+
+    /// Calls func(buffer, offset, device_addr, size) for each storage buffer the current compute
+    /// dispatch writes through a single host buffer
+    template <typename Func>
+    void ForEachWrittenComputeStorageBuffer(Func&& func) {
+        const u32 written = channel_state->enabled_compute_storage_buffers &
+                            channel_state->written_compute_storage_buffers;
+        ForEachEnabledBit(written, [&](u32 index) {
+            const Binding& binding = channel_state->compute_storage_buffers[index];
+            if (binding.buffer_id == NULL_BUFFER_ID || binding.segment_count != 0 ||
+                binding.size == 0) {
+                return;
+            }
+            Buffer& buffer = slot_buffers[binding.buffer_id];
+            func(buffer, buffer.Offset(binding.device_addr), binding.device_addr, binding.size);
+        });
+    }
 
     void SetUniformBuffersState(const std::array<u32, NUM_STAGES>& mask,
                                 const UniformBufferSizes* sizes);

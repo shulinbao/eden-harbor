@@ -9,11 +9,12 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include "common/common_types.h"
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/vfs/vfs_types.h"
-#include "core/memory/dmnt_cheat_types.h"
+#include "core/memory/cheat_parser.h"
 
 namespace Core {
 class System;
@@ -78,9 +79,17 @@ public:
     // Used to prevent expensive copies in NSO loader.
     [[nodiscard]] bool HasNSOPatch(const BuildID& build_id, std::string_view name) const;
 
-    // Creates a CheatList object with all
-    [[nodiscard]] std::vector<Core::Memory::CheatEntry> CreateCheatList(
-        const BuildID& build_id) const;
+    // Replaces the RSA-4096 public-key PEM a target game pins for /entitlements/nintendo RS256 JWT
+    // verification with OpenPak's key, so OpenPak-signed entitlements JWTs verify (fixes 2-BC6TA-0005
+    // for Minecraft Dungeons and Minecraft Dungeons II). Scans every segment of every NSO, logs
+    // every public-key PEM/DER it finds, and swaps only a single RSA-4096 candidate across the whole
+    // title. Mirrors the switch-patcher's `openpak_mcd_key` IPS patch at load time, but by content
+    // instead of a hardcoded offset.
+    void ApplyOpenPakEntitlementsKey(std::span<u8> text, std::span<u8> rodata, std::span<u8> data,
+                                     std::string_view nso_name) const;
+
+    // Loads executable cheats and their separate GUI metadata.
+    [[nodiscard]] Core::Memory::CheatList CreateCheatList(const BuildID& build_id) const;
 
     // Currently tracked RomFS patches:
     // - Game Updates
@@ -114,6 +123,15 @@ private:
     void ApplyLayeredFS(VirtualFile& romfs, ContentRecordType type) const;
     [[nodiscard]] std::vector<VirtualFile> CollectPatches(const std::vector<VirtualDir>& patch_dirs,
                                                           const std::string& build_id) const;
+
+    // Cross-module scan state for ApplyOpenPakEntitlementsKey. The NSO loader copies PatchManager by
+    // value once per module, so this is shared to make the "exactly one candidate across the whole
+    // title" check see every NSO.
+    struct OpenPakScanState {
+        size_t same_size_candidates = 0; // RSA-4096 PEMs found so far across all loaded NSOs
+        bool swapped = false;
+    };
+    std::shared_ptr<OpenPakScanState> openpak_scan_state_;
 
     u64 title_id;
     std::optional<u64> parent_title_id;

@@ -12,7 +12,7 @@
 
 #include "common/common_funcs.h"
 #include "common/common_types.h"
-#include "core/frontend/framebuffer_layout.h"
+#include "common/frontend/framebuffer_layout.h"
 #include "video_core/gpu.h"
 #include "video_core/rasterizer_interface.h"
 
@@ -32,11 +32,8 @@ struct RendererSettings {
     Service::Nvnflinger::LayerStackId screenshot_layer_stack{Service::Nvnflinger::LayerStackId::Default};
 };
 
-class RendererBase {
+class RendererBase : Common::NonCopyable, Common::NonMoveable {
 public:
-    YUZU_NON_COPYABLE(RendererBase);
-    YUZU_NON_MOVEABLE(RendererBase);
-
     explicit RendererBase(Core::Frontend::EmuWindow& window,
                           std::unique_ptr<Core::Frontend::GraphicsContext> context);
     virtual ~RendererBase();
@@ -51,10 +48,8 @@ public:
 
     [[nodiscard]] virtual std::string GetDeviceVendor() const = 0;
 
-    /// Harbor: the GPU and its driver in one line, for the device line under the FPS.
-    [[nodiscard]] virtual std::string GetDeviceDescription() const {
-        return GetDeviceVendor();
-    }
+    /// DSMod: attach (or detach with nullptr) a second output window. Applied on the GPU thread.
+    virtual void SetAuxWindow(Core::Frontend::EmuWindow* aux_window) {}
 
     // Getter/setter functions:
     // ------------------------
@@ -102,6 +97,13 @@ public:
                            const Layout::FramebufferLayout& layout,
                            Service::Nvnflinger::LayerStackId layer_stack =
                                Service::Nvnflinger::LayerStackId::Default);
+
+    /// Take ownership of a pending screenshot request (data, callback, layout, layer stack) and
+    /// clear the pending flag, so the render thread can service it without racing new requests.
+    /// Returns false if no request is pending.
+    [[nodiscard]] bool TakePendingScreenshot(void*& data, std::function<void(bool)>& callback,
+                                             Layout::FramebufferLayout& layout,
+                                             Service::Nvnflinger::LayerStackId& layer_stack);
 
 protected:
     Core::Frontend::EmuWindow& render_window; ///< Reference to the render window handle.

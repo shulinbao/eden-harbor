@@ -4,27 +4,23 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <cstdlib>
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstring>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include <fmt/ranges.h>
+#include <format>
 
 #include "common/logging.h"
 #include <ranges>
 #include "common/scope_exit.h"
 #include "common/settings.h"
-#include "core/core_timing.h"
-#include "core/frontend/graphics_context.h"
+#include "common/frontend/graphics_context.h"
 #include "video_core/capture.h"
 #include "video_core/gpu.h"
-#include "video_core/host_screen.h"
 #include "video_core/present.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #ifdef HAS_RESHADE
@@ -32,8 +28,7 @@
 #endif
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 #include "video_core/renderer_vulkan/vk_blit_screen.h"
-#include "video_core/renderer_vulkan/vk_descriptor_pool.h"
-#include "video_core/renderer_vulkan/vk_gpu_diag.h"
+#include "video_core/renderer_vulkan/vk_dsmod_aux.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
@@ -46,7 +41,6 @@
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_surface.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
-#include "common/harbor_crash.h"
 #ifdef __ANDROID__
 #include <jni.h>
 #endif
@@ -84,7 +78,7 @@ constexpr VkExtent3D CaptureImageExtent{
 constexpr VkFormat CaptureFormat = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
 
 std::string GetReadableVersion(u32 version) {
-    return fmt::format("{}.{}.{}", VK_VERSION_MAJOR(version), VK_VERSION_MINOR(version),
+    return std::format("{}.{}.{}", VK_VERSION_MAJOR(version), VK_VERSION_MINOR(version),
                        VK_VERSION_PATCH(version));
 }
 
@@ -98,19 +92,28 @@ std::string GetDriverVersion(const Device& device) {
         const u32 minor = (version >> 14) & 0x0ff;
         const u32 secondary = (version >> 6) & 0x0ff;
         const u32 tertiary = version & 0x003f;
-        return fmt::format("{}.{}.{}.{}", major, minor, secondary, tertiary);
+        return std::format("{}.{}.{}.{}", major, minor, secondary, tertiary);
     }
     if (device.GetDriverID() == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS) {
         const u32 major = version >> 14;
         const u32 minor = version & 0x3fff;
-        return fmt::format("{}.{}", major, minor);
+        return std::format("{}.{}", major, minor);
     }
     return GetReadableVersion(version);
 }
 
 std::string BuildCommaSeparatedExtensions(
     const std::set<std::string, std::less<>>& available_extensions) {
-    return fmt::format("{}", fmt::join(available_extensions, ","));
+    std::string joined;
+
+    for (const auto &s : available_extensions) {
+        if (joined.empty())
+            joined += ',';
+
+        joined += s;
+    }
+
+    return joined;
 }
 
 } // Anonymous namespace
@@ -186,19 +189,8 @@ try
     , frame_gen(memory_allocator, scheduler)
 #endif
 {
-    // Harbor: a lost GPU (it hung and the driver reset it) stops the console onto the "Harbor
-    // stopped" screen instead of an uncaught VK_ERROR_DEVICE_LOST aborting the process.
-    device.AddLossHandler([this, &gpu = gpu] {
-        LOG_CRITICAL(Render_Vulkan, "harbor-diag: at the loss: {} | {} | {} | {} | tick={}",
-                     GpuDiag::ProcessSummary(), device.DescribeMemoryHeaps(),
-                     memory_allocator.Stats(), DescriptorPoolStats(), scheduler.CurrentTick());
-        GpuDiag::DumpRing();
-        gpu.StopConsoleForHostFailure(
-            "The graphics driver stopped responding: the GPU hung and the driver reset it.");
-    });
-    if (const char* crumbs = std::getenv("HARBOR_GPU_BREADCRUMBS"); crumbs && crumbs[0] == '1') {
-        scheduler.EnableBreadcrumbs(memory_allocator);
-    }
+    // The overlay panels go on the screen only: not in screenshots or the applets' capture
+    blit_swapchain.DrawOverlayPanels(true);
 
     if (Settings::values.renderer_force_max_clock.GetValue() && device.ShouldBoostClocks()) {
         turbo_mode.emplace(instance, dld);
@@ -209,10 +201,12 @@ try
     VideoCore::FxChain::Instance().LoadFromSettings();
 #endif
 
+    dsmod_aux = std::make_unique<DSModAuxPresenter>(gpu, device_memory, instance, device,
+                                                    memory_allocator, scheduler, rasterizer);
     Report();
 } catch (const vk::Exception& exception) {
     LOG_ERROR(Render_Vulkan, "Vulkan initialization failed with error: {}", exception.what());
-    throw std::runtime_error{fmt::format("Vulkan initialization error {}", exception.what())};
+    throw std::runtime_error{std::format("Vulkan initialization error {}", exception.what())};
 }
 
 RendererVulkan::~RendererVulkan() {
@@ -220,90 +214,63 @@ RendererVulkan::~RendererVulkan() {
     void(device.GetLogical().WaitIdle());
 }
 
-void RendererVulkan::LogResourcesEvery30s() {
-    using Clock = std::chrono::steady_clock;
-    const auto now = Clock::now();
-    if (now < next_resource_log) {
-        return;
-    }
-    if (next_resource_log == Clock::time_point{}) {
-        resource_log_start = now;
-    }
-    next_resource_log = now + std::chrono::seconds{30};
-    LOG_INFO(Render_Vulkan, "harbor-diag: t={}s {} | {} | {} | {} | tick={} draws={} dispatches={}",
-             std::chrono::duration_cast<std::chrono::seconds>(now - resource_log_start).count(),
-             GpuDiag::ProcessSummary(), device.DescribeMemoryHeaps(), memory_allocator.Stats(),
-             DescriptorPoolStats(), scheduler.CurrentTick(), GpuDiag::total_draws.load(), GpuDiag::total_dispatches.load());
-}
-
 void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebuffers) {
-    HARBOR_CRUMB_ONCE("renderer: first Vulkan present");
-    LogResourcesEvery30s();
     SCOPE_EXIT {
         render_window.OnFrameDisplayed();
     };
 
     RenderAppletCaptureLayer(framebuffers);
 
-    if (!render_window.IsShown()) {
+    // DSMod: present the aux (second screen) output; `primary` stays on this window.
+    // Eden Duo Stage 1 (Simulated/inline dual screen): `main_window_layout` lets Route() turn
+    // AuxRouting's inline fractions into this frame's actual companion-pane pixels.
+    const auto primary = dsmod_aux->Route(framebuffers, render_window.GetFramebufferLayout());
+
+    // Screenshots are serviced even when the window is hidden or occluded, so headless
+    // verification runs can still capture the primary screen.
+    if (!framebuffers.empty()) {
+        RenderScreenshot(framebuffers, primary);
+    }
+
+    if (DSModAuxPresenter::PrimaryPresentDisabled() || !render_window.IsShown() ||
+        primary.empty()) {
+        gpu.RendererFrameEndNotify();
+        rasterizer.TickFrame();
         return;
     }
 
-    // Harbor: the host screen (the Harbor menu) is presented in place of the console's picture,
-    // with the same scaling and letterboxing. Screenshots show what is on the screen.
-    // Nothing of Harbor's is shown (always so on Android until the Harbor menu opens): the
-    // console's layers go through untouched.
-    const bool host_layers = VideoCore::HostScreen::AnyLayer();
-    const auto host_frame = host_layers ? VideoCore::HostScreen::Current() : nullptr;
-    std::array<Tegra::FramebufferConfig, 1> host_layer{};
-    std::vector<Tegra::FramebufferConfig> composed;
-    if (!host_layers) {
-    } else if (VideoCore::HostScreen::Blackout()) {
-        // Harbor's sleep: black, the console's picture not shown.
-        host_layer[0] = VideoCore::HostScreen::MakeShadeLayer();
-        framebuffers = host_layer;
-    } else if (host_frame) {
-        host_layer[0] = VideoCore::HostScreen::MakeLayer(*host_frame);
-        framebuffers = host_layer;
-    } else {
-        // On top of the console's own layers: the host overlay (the FPS line), then idle's
-        // dimming over everything.
-        const auto overlay = VideoCore::HostScreen::CurrentOverlay();
-        const bool dimmed = VideoCore::HostScreen::DimLevel() > 0.0f;
-        if (!framebuffers.empty() && (overlay || dimmed)) {
-            composed.assign(framebuffers.begin(), framebuffers.end());
-            if (overlay) {
-                composed.push_back(VideoCore::HostScreen::MakeOverlayLayer(*overlay));
-            }
-            if (dimmed) {
-                composed.push_back(VideoCore::HostScreen::MakeShadeLayer());
-            }
-            framebuffers = composed;
-        }
-    }
-
-    RenderScreenshot(framebuffers);
     Frame* frame = present_manager.GetRenderFrame();
 
+    // Eden Duo Stage 1: fits the game into its own rect of the window when inline dual screen is
+    // active (and the companion quad to sample alongside it) -- both are the upstream default
+    // (the whole window; no companion quad) otherwise. See DSModAuxPresenter::FitInlineGameLayout.
+    const Layout::FramebufferLayout layout =
+        dsmod_aux->FitInlineGameLayout(render_window.GetFramebufferLayout());
+    const auto companion_quad = dsmod_aux->GetInlineCompanionQuad();
+
     scheduler.RequestOutsideRenderPassOperationContext();
-    blit_swapchain.DrawToFrame(device, rasterizer, frame, framebuffers,
-                               render_window.GetFramebufferLayout(),
+    blit_swapchain.DrawToFrame(device, rasterizer, frame, primary, layout,
                                present_manager.SwapchainImageCount(),
-                               swapchain.GetImageViewFormat());
+                               swapchain.GetImageViewFormat(), &companion_quad);
+    dsmod_aux->NoteInlineSampled(scheduler.CurrentTick()); // Eden Duo Stage 1
 
 #ifdef HAS_LSFG
-    void(frame_gen.WantedGenerations(present_manager.MaxExtraFrames()));
+    // Eden Duo Stage 1: skip LSFG generation while inline is active -- see
+    // DSModAuxPresenter::IsInlineActive.
+    if (!dsmod_aux->IsInlineActive()) {
+        void(frame_gen.WantedGenerations(present_manager.MaxExtraFrames()));
 
-    frame_gen.Process(device, frame, present_manager.SwapchainImageFormat(),
-                      GuestExtent(framebuffers));
+        frame_gen.Process(device, frame, present_manager.SwapchainImageFormat(),
+                          GuestExtent(primary));
 
-    const size_t generated_frames = frame_gen.GeneratedFrameCount();
-    for (size_t generation = 0; generation < generated_frames; ++generation) {
-        Frame* generated = present_manager.GetRenderFrame();
-        blit_swapchain.PrepareFrame(device, generated, render_window.GetFramebufferLayout());
-        frame_gen.GenerateInto(device, generated, generation);
-        scheduler.Flush(*generated->render_ready);
-        present_manager.Present(generated);
+        const size_t generated_frames = frame_gen.GeneratedFrameCount();
+        for (size_t generation = 0; generation < generated_frames; ++generation) {
+            Frame* generated = present_manager.GetRenderFrame();
+            blit_swapchain.PrepareFrame(device, generated, render_window.GetFramebufferLayout());
+            frame_gen.GenerateInto(device, generated, generation);
+            scheduler.Flush(*generated->render_ready);
+            present_manager.Present(generated);
+        }
     }
 #endif
 
@@ -318,17 +285,12 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     rasterizer.TickFrame();
 }
 
-std::string RendererVulkan::GetDeviceDescription() const {
-    return fmt::format("{} · {} {}", device.GetModelName(), device.GetDriverName(),
-                       GetDriverVersion(device));
-}
-
 void RendererVulkan::Report() const {
     using namespace Common::Literals;
     const std::string vendor_name{device.GetVendorName()};
     const std::string model_name{device.GetModelName()};
     const std::string driver_version = GetDriverVersion(device);
-    const std::string driver_name = fmt::format("{} {}", vendor_name, driver_version);
+    const std::string driver_name = std::format("{} {}", vendor_name, driver_version);
 
     const std::string api_version = GetReadableVersion(device.ApiVersion());
 
@@ -340,6 +302,8 @@ void RendererVulkan::Report() const {
     LOG_INFO(Render_Vulkan, "Device: {}", model_name);
     LOG_INFO(Render_Vulkan, "Vulkan: {}", api_version);
     LOG_INFO(Render_Vulkan, "Available VRAM: {:.2f} GiB", available_vram);
+    LOG_INFO(Render_Vulkan, "Depth clip enable (VK_EXT_depth_clip_enable): {}",
+             device.IsExtDepthClipEnableSupported() ? "supported" : "not supported");
 }
 
 vk::Buffer RendererVulkan::RenderToBuffer(std::span<const Tegra::FramebufferConfig> framebuffers,
@@ -371,22 +335,32 @@ vk::Buffer RendererVulkan::RenderToBuffer(std::span<const Tegra::FramebufferConf
     return dst_buffer;
 }
 
-void RendererVulkan::RenderScreenshot(std::span<const Tegra::FramebufferConfig> framebuffers) {
-    if (!renderer_settings.screenshot_requested) {
+void RendererVulkan::RenderScreenshot(std::span<const Tegra::FramebufferConfig> framebuffers,
+                                     std::span<const Tegra::FramebufferConfig> primary) {
+    // Take ownership of the request under the shared lock so the buffer and callback cannot be
+    // claimed (or the callback fired early) by a concurrent RequestScreenshot.
+    void* bits{};
+    std::function<void(bool)> callback;
+    Layout::FramebufferLayout layout{};
+    Service::Nvnflinger::LayerStackId layer_stack{};
+    if (!TakePendingScreenshot(bits, callback, layout, layer_stack)) {
         return;
     }
 
+    LOG_INFO(Render_Vulkan, "servicing screenshot request {}x{}", layout.width, layout.height);
+    // Frontend captures describe the primary screen after Duo routing. Guest captures select
+    // their own layer stack from the original composition, including a layer routed to aux.
+    const auto source = layer_stack == Service::Nvnflinger::LayerStackId::Default
+                            ? primary
+                            : framebuffers;
     const auto screenshot_layers = Tegra::FilterLayerStack(
-        framebuffers, renderer_settings.screenshot_layer_stack, screenshot_layer_scratch);
+        source, layer_stack, screenshot_layer_scratch);
 
-    const auto& layout{renderer_settings.screenshot_framebuffer_layout};
     const auto dst_buffer = RenderToBuffer(screenshot_layers, layout, VK_FORMAT_B8G8R8A8_UNORM,
                                            layout.width * layout.height * 4);
 
-    std::memcpy(renderer_settings.screenshot_bits, dst_buffer.Mapped().data(),
-                dst_buffer.Mapped().size());
-    renderer_settings.screenshot_complete_callback(false);
-    renderer_settings.screenshot_requested = false;
+    std::memcpy(bits, dst_buffer.Mapped().data(), dst_buffer.Mapped().size());
+    callback(false);
 }
 
 std::vector<u8> RendererVulkan::GetAppletCaptureBuffer() {
@@ -435,6 +409,8 @@ void RendererVulkan::RenderAppletCaptureLayer(
     scheduler.RequestOutsideRenderPassOperationContext();
     blit_applet.DrawToFrame(device, rasterizer, &applet_frame, capture_layers, VideoCore::Capture::Layout, 1,
                             CaptureFormat);
+    // The game keeps recording in this command buffer when the window is not shown
+    scheduler.InvalidateState();
 }
 
 } // namespace Vulkan

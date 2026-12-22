@@ -4,22 +4,17 @@
 // SPDX-FileCopyrightText: 2014 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <array>
-#include <vector>
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
 #include <memory>
-#include <vector>
 
 #include <glad/glad.h>
 
 #include "common/assert.h"
 #include "common/logging.h"
 #include "common/settings.h"
-#include "core/core_timing.h"
-#include "core/frontend/emu_window.h"
-#include "video_core/host_screen.h"
+#include "common/frontend/emu_window.h"
 #include "video_core/capture.h"
 #include "video_core/present.h"
 #include "video_core/renderer_opengl/gl_blit_screen.h"
@@ -28,7 +23,6 @@
 #include "video_core/renderer_opengl/gl_shader_util.h"
 #include "video_core/renderer_opengl/renderer_opengl.h"
 #include "video_core/textures/decoders.h"
-#include "common/harbor_crash.h"
 
 namespace OpenGL {
 namespace {
@@ -145,38 +139,6 @@ void RendererOpenGL::Composite(std::span<const Tegra::FramebufferConfig> framebu
     }
 
     RenderAppletCaptureLayer(framebuffers);
-
-    // Harbor: the host screen (the Harbor menu) is presented in place of the console's picture.
-    // Nothing of Harbor's is shown (always so on Android until the Harbor menu opens): the
-    // console's layers go through untouched.
-    const bool host_layers = VideoCore::HostScreen::AnyLayer();
-    const auto host_frame = host_layers ? VideoCore::HostScreen::Current() : nullptr;
-    std::array<Tegra::FramebufferConfig, 1> host_layer{};
-    std::vector<Tegra::FramebufferConfig> composed;
-    if (!host_layers) {
-    } else if (VideoCore::HostScreen::Blackout()) {
-        // Harbor's sleep: black, the console's picture not shown.
-        host_layer[0] = VideoCore::HostScreen::MakeShadeLayer();
-        framebuffers = host_layer;
-    } else if (host_frame) {
-        host_layer[0] = VideoCore::HostScreen::MakeLayer(*host_frame);
-        framebuffers = host_layer;
-    } else {
-        // On top of the console's own layers: the host overlay (the FPS line), then idle's
-        // dimming over everything.
-        const auto overlay = VideoCore::HostScreen::CurrentOverlay();
-        const bool dimmed = VideoCore::HostScreen::DimLevel() > 0.0f;
-        if (!framebuffers.empty() && (overlay || dimmed)) {
-            composed.assign(framebuffers.begin(), framebuffers.end());
-            if (overlay) {
-                composed.push_back(VideoCore::HostScreen::MakeOverlayLayer(*overlay));
-            }
-            if (dimmed) {
-                composed.push_back(VideoCore::HostScreen::MakeShadeLayer());
-            }
-            framebuffers = composed;
-        }
-    }
     RenderScreenshot(framebuffers);
 
     state_tracker.BindFramebuffer(0);
@@ -187,7 +149,6 @@ void RendererOpenGL::Composite(std::span<const Tegra::FramebufferConfig> framebu
     gpu.RendererFrameEndNotify();
     rasterizer.TickFrame();
 
-    HARBOR_CRUMB_ONCE("renderer: first OpenGL SwapBuffers");
     context->SwapBuffers();
     render_window.OnFrameDisplayed();
 }
@@ -233,18 +194,21 @@ void RendererOpenGL::RenderToBuffer(std::span<const Tegra::FramebufferConfig> fr
 }
 
 void RendererOpenGL::RenderScreenshot(std::span<const Tegra::FramebufferConfig> framebuffers) {
-    if (!renderer_settings.screenshot_requested) {
+    // Take ownership of the request under the shared lock (see RendererBase::RequestScreenshot).
+    void* bits{};
+    std::function<void(bool)> callback;
+    Layout::FramebufferLayout layout{};
+    Service::Nvnflinger::LayerStackId layer_stack{};
+    if (!TakePendingScreenshot(bits, callback, layout, layer_stack)) {
         return;
     }
 
     const auto screenshot_layers = Tegra::FilterLayerStack(
-        framebuffers, renderer_settings.screenshot_layer_stack, screenshot_layer_scratch);
+        framebuffers, layer_stack, screenshot_layer_scratch);
 
-    RenderToBuffer(screenshot_layers, renderer_settings.screenshot_framebuffer_layout,
-                   renderer_settings.screenshot_bits);
+    RenderToBuffer(screenshot_layers, layout, bits);
 
-    renderer_settings.screenshot_complete_callback(true);
-    renderer_settings.screenshot_requested = false;
+    callback(true);
 }
 
 void RendererOpenGL::RenderAppletCaptureLayer(

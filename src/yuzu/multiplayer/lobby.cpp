@@ -14,20 +14,17 @@
 #include "core/internal_network/network_interface.h"
 #include "network/network.h"
 #include "qt_common/config/uisettings.h"
+#include "qt_common/game_list/model.h"
 #include "ui_lobby.h"
 #include "qt_common/game_list/game_list_p.h"
 #include "yuzu/main_window.h"
-#include "yuzu/multiplayer/client_room.h"
 #include "yuzu/multiplayer/lobby.h"
 #include "yuzu/multiplayer/lobby_p.h"
 #include "yuzu/multiplayer/message.h"
 #include "yuzu/multiplayer/state.h"
 #include "yuzu/multiplayer/validation.h"
-#ifdef ENABLE_WEB_SERVICE
-#include "web_service/web_backend.h"
-#endif
 
-Lobby::Lobby(QWidget* parent, QStandardItemModel* list,
+Lobby::Lobby(QWidget* parent, GameListModel* list,
              std::shared_ptr<Core::AnnounceMultiplayerSession> session, Core::System& system_)
     : QDialog(parent, Qt::WindowTitleHint | Qt::WindowCloseButtonHint | Qt::WindowSystemMenuHint),
       ui(std::make_unique<Ui::Lobby>()), announce_multiplayer_session(session), system{system_} {
@@ -99,16 +96,23 @@ Lobby::Lobby(QWidget* parent, QStandardItemModel* list,
 
 Lobby::~Lobby() = default;
 
-void Lobby::UpdateGameList(QStandardItemModel* list) {
+void Lobby::UpdateGameList(GameListModel* list) {
     game_list->clear();
     for (int i = 0; i < list->rowCount(); i++) {
+        // TODO: make this a common method
         auto parent = list->item(i, 0);
-        for (int j = 0; j < parent->rowCount(); j++) {
-            game_list->appendRow(parent->child(j)->clone());
+        if (list->IsFlat()) {
+            game_list->appendRow(parent->clone());
+        } else {
+            for (int j = 0; j < parent->rowCount(); j++) {
+                game_list->appendRow(parent->child(j)->clone());
+            }
         }
     }
+
     if (proxy)
         proxy->UpdateGameList(game_list);
+
     ui->room_list->sortByColumn(Column::GAME_NAME, Qt::AscendingOrder);
 }
 
@@ -186,24 +190,8 @@ void Lobby::OnJoinRoom(const QModelIndex& source) {
 
     // attempt to connect in a different thread
     QFuture<void> f = QtConcurrent::run([nickname, ip, port, password, verify_uid] {
-        std::string token;
-#ifdef ENABLE_WEB_SERVICE
-        if (!Settings::values.eden_username.GetValue().empty() &&
-            !Settings::values.eden_token.GetValue().empty()) {
-            WebService::Client client(Settings::values.web_api_url.GetValue(),
-                                      Settings::values.eden_username.GetValue(),
-                                      Settings::values.eden_token.GetValue());
-            token = client.GetExternalJWT(verify_uid).returned_data;
-            if (token.empty()) {
-                LOG_ERROR(WebService, "Could not get external JWT, verification may fail");
-            } else {
-                LOG_INFO(WebService, "Successfully requested external JWT: size={}", token.size());
-            }
-        }
-#endif
         if (auto room_member = Network::GetRoomMember().lock()) {
-            room_member->Join(nickname, ip.c_str(), port, 0, Network::NoPreferredIP, password,
-                              token);
+            room_member->Join(nickname, ip.c_str(), port, 0, Network::NoPreferredIP, password, "");
         }
     });
     watcher->setFuture(f);
@@ -261,7 +249,7 @@ void Lobby::OnRefreshLobby() {
         QList<QVariant> members;
         for (auto member : room.members) {
             QVariant var;
-            var.setValue(LobbyMember{QString::fromStdString(member.username),
+            var.setValue(LobbyMember{QString{},
                                      QString::fromStdString(member.nickname), member.game.id,
                                      QString::fromStdString(member.game.name)});
             members.append(var);
@@ -272,7 +260,7 @@ void Lobby::OnRefreshLobby() {
             QString::fromStdString(room.information.preferred_game.name), smdh_icon);
         auto row = QList<QStandardItem*>({
             first_item,
-            new LobbyItemName(room.has_password, QString::fromStdString(room.information.name)),
+            new LobbyItemName(room.hasPassword, QString::fromStdString(room.information.name)),
             new LobbyItemMemberList(members, room.information.member_slots),
             new LobbyItemHost(QString::fromStdString(room.information.host_username),
                               QString::fromStdString(room.ip), room.information.port,

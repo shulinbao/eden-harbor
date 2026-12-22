@@ -1,0 +1,16 @@
+{
+  "repository": "https://git.eden-emu.dev/eden-emu/eden",
+  "channel": "nightly",
+  "source_commit": "e6bedeeef9934bb639294124d77bb8c50a64b37e",
+  "original_base": "d9336ce6ce4c043a20862e567711c7b0bc1e11b6",
+  "release_tag": "v1797065992.e6bedeeef9",
+  "release_url": "https://git.eden-emu.dev/eden-ci/nightly/releases/tag/v1797065992.e6bedeeef9",
+  "backports": [
+    {
+      "commit": "989768aa46",
+      "pr": "#4548",
+      "title": "Fix [core, gpu, threads] Multithreading refactor (#4254)",
+      "date": "2026-10-23"
+    }
+  ]
+}

@@ -6,6 +6,12 @@
     app:startDestination="@id/profileManagerFragment">
 
     <fragment
+        android:id="@+id/emulatorImportFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.EmulatorImportFragment"
+        android:label="@string/emulator_import_title"
+        tools:layout="@layout/fragment_emulator_import" />
+
+    <fragment
         android:id="@+id/profileManagerFragment"
         android:name="org.yuzu.yuzu_emu.fragments.ProfileManagerFragment"
         android:label="ProfileManagerFragment">
@@ -46,6 +52,12 @@
             app:nullable="true"
             android:defaultValue="@null" />
     </fragment>
+
+    <fragment
+        android:id="@+id/losslessManagerFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.LosslessManagerFragment"
+        android:label="@string/lossless_scaling"
+        tools:layout="@layout/fragment_lossless_manager" />
 
     <fragment
         android:id="@+id/appletLauncherFragment"

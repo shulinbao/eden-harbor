@@ -10,6 +10,7 @@
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
 #include "core/core.h"
+#include "core/gpu_dirty_memory_manager.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scoped_resource_reservation.h"
 #include "core/hle/kernel/k_shared_memory.h"
@@ -1189,10 +1190,7 @@ KProcess::KProcess(KernelCore& kernel)
 KProcess::~KProcess() = default;
 
 Result KProcess::LoadFromMetadata(KernelCore& kernel, const FileSys::ProgramMetadata& metadata, std::size_t code_size, KProcessAddress aslr_space_start, size_t aslr_space_offset) {
-    // Create a resource limit for the process. Each process gets its own, sized to its whole pool,
-    // as the Ryujinx Harbor does. With one limit shared by the Applet pool, the firmware web
-    // program panicked (2210-1024) at start whenever svcGetInfo(TotalMemorySize) gave it about
-    // 370 MiB (Login during the setup, beside qlaunch and the starter); it starts with 419.
+    // Create a resource limit for the process.
     const auto pool = static_cast<KMemoryManager::Pool>(metadata.GetPoolPartition());
     const auto physical_memory_size = kernel.MemoryManager().GetSize(pool);
     auto* res_limit =
@@ -1276,21 +1274,26 @@ void KProcess::LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress 
         m_page_table.SetProcessMemoryPermission(segment.addr + base_addr, segment.size, permission);
     };
 
-    // The zero range (a module's BSS) is not written: the code pages were cleared when the code
-    // region was allocated, and writing it would make every page of it resident on the host.
-    const auto& image = code_set.memory;
-    const size_t head = code_set.zero_size != 0 ? code_set.zero_offset : image.size();
-    this->GetMemory().WriteBlock(base_addr, image.data(), head);
-    if (head < image.size()) {
-        this->GetMemory().WriteBlock(base_addr + head + code_set.zero_size, image.data() + head,
-                                     image.size() - head);
-    }
+    this->GetMemory().WriteBlock(base_addr, code_set.memory.data(), code_set.memory.size());
 
     ReprotectSegment(code_set.CodeSegment(), Svc::MemoryPermission::ReadExecute);
     ReprotectSegment(code_set.RODataSegment(), Svc::MemoryPermission::Read);
     ReprotectSegment(code_set.DataSegment(), Svc::MemoryPermission::ReadWrite);
+    const auto& companion_code = code_set.CompanionCodeSegment();
+    if (companion_code.size != 0) {
+        // Native rtld treats RX Code mappings as NSOs and requires MOD0 headers.
+        // Seal this non-module allocation as GeneratedCode without an RWX phase.
+        ASSERT(m_page_table.GetBasePageTable().SetProcessMemoryPermission(
+                   companion_code.addr + base_addr, companion_code.size,
+                   Svc::MemoryPermission::ReadExecute, true).IsSuccess());
+    }
 
 #ifdef HAS_NCE
+    if (this->IsApplication() && Settings::IsNceEnabled() && companion_code.size != 0) {
+        kernel.System().DeviceMemory().buffer.Protect(
+            GetInteger(base_addr + companion_code.addr), companion_code.size,
+            Common::MemoryPermission::Read | Common::MemoryPermission::Execute);
+    }
     const auto& patch = code_set.PatchSegment();
     const auto& post_patch = code_set.PostPatchSegment();
     if (this->IsApplication() && Settings::IsNceEnabled() && patch.size != 0) {

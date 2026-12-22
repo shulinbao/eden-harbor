@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <limits>
 #include <vector>
 
@@ -51,9 +52,8 @@ static VkPresentModeKHR ChooseSwapPresentMode(bool has_imm, bool has_mailbox,
         if (Settings::values.frame_gen.GetValue()) {
             return mode == Settings::VSyncMode::FifoRelaxed ? mode : Settings::VSyncMode::Fifo;
         }
-        if (Settings::OnlineSpeedLocked() ||
-            (Settings::values.use_speed_limit.GetValue() &&
-             Settings::values.current_speed_mode.GetValue() != Settings::SpeedMode::Turbo)) {
+        if (Settings::values.use_speed_limit.GetValue() &&
+            Settings::values.current_speed_mode.GetValue() != Settings::SpeedMode::Turbo) {
             return mode;
         }
         switch (mode) {
@@ -123,11 +123,17 @@ Swapchain::Swapchain(
     const Device& device_,
     Scheduler& scheduler_,
     u32 width_,
-    u32 height_)
+    u32 height_,
+    bool dsmod_aux)
     : surface(surface_)
     , device{device_}
     , scheduler{scheduler_}
 {
+#ifdef __ANDROID__
+    explicit_present_time = dsmod_aux;
+#else
+    (void)dsmod_aux;
+#endif
     Create(surface, width_, height_);
 }
 
@@ -180,29 +186,35 @@ bool Swapchain::AcquireNextImage() {
         break;
     }
 
-    const auto wait_with_frame_pacing = [this] {
+    // With async presentation this runs on the present thread. Scheduler::Wait flushes when the
+    // tick has not been submitted yet, and flushing from here races with the GPU thread that is
+    // recording into the same chunk. Only wait for ticks that have already been submitted.
+    const u64 resource_tick = resource_ticks[image_index];
+    const u64 wait_tick = resource_tick < scheduler.CurrentTick() ? resource_tick : 0;
+
+    const auto wait_with_frame_pacing = [this, wait_tick] {
     switch (Settings::values.frame_pacing_mode.GetValue()) {
     case Settings::FramePacingMode::Target_Auto:
-        scheduler.Wait(resource_ticks[image_index]);
+        scheduler.Wait(wait_tick);
         break;
     case Settings::FramePacingMode::Target_30:
-        scheduler.Wait(resource_ticks[image_index], 30.0);
+        scheduler.Wait(wait_tick, 30.0);
         break;
     case Settings::FramePacingMode::Target_60:
-        scheduler.Wait(resource_ticks[image_index], 60.0);
+        scheduler.Wait(wait_tick, 60.0);
         break;
     case Settings::FramePacingMode::Target_90:
-        scheduler.Wait(resource_ticks[image_index], 90.0);
+        scheduler.Wait(wait_tick, 90.0);
         break;
     case Settings::FramePacingMode::Target_120:
-        scheduler.Wait(resource_ticks[image_index], 120.0);
+        scheduler.Wait(wait_tick, 120.0);
         break;
     }
     };
 
 #ifdef __ANDROID__
     if (android_get_device_api_level() >= 30) {
-        scheduler.Wait(resource_ticks[image_index]);
+        scheduler.Wait(wait_tick);
     } else {
         wait_with_frame_pacing();
     }
@@ -217,9 +229,40 @@ bool Swapchain::AcquireNextImage() {
 
 void Swapchain::Present(VkSemaphore render_semaphore) {
     const auto present_queue{device.GetPresentQueue()};
+    // The DSMod second screen stamps each present 1 ms ahead (VK_GOOGLE_display_timing -> the
+    // ANativeWindow buffer timestamp). Some Android builds hook a frame pacer into
+    // BufferQueueProducer::queueBuffer (AYN Thor: libpenguin_impl.so, vendor.perf.framepacing.enable)
+    // that paces every SurfaceView layer of a game to the PRIMARY panel's vsync by sleeping in
+    // queueBuffer; it leaves a layer alone when its buffer carries an explicit timestamp that is
+    // still in the future at queue time. Paced, the second screen's irregular ~30 Hz presents slept
+    // 4-5 ms on average and up to 25 ms each inside vkQueuePresentKHR, holding the queue lock the
+    // game's submits and its own present need, and the game lost 5-15 fps while the map scrolled.
+    // SurfaceFlinger shows a buffer at the first vsync whose expected present time is at or after
+    // its timestamp; that time is at least a frame ahead when it composes, so 1 ms ahead shows at
+    // the same vsync an automatic timestamp would.
+    // The stamp is taken under the queue lock, right before the present: a wait for the lock
+    // must not use up the 1 ms.
+    std::scoped_lock lock{scheduler.submit_mutex};
+    VkPresentTimeGOOGLE present_time{};
+    VkPresentTimesInfoGOOGLE present_times{};
+    const bool stamp = explicit_present_time && device.IsGoogleDisplayTimingEnabled();
+    if (stamp) {
+        present_time.presentID = ++present_id;
+        present_time.desiredPresentTime = static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                (std::chrono::steady_clock::now() + std::chrono::milliseconds{1})
+                    .time_since_epoch())
+                .count());
+        present_times = VkPresentTimesInfoGOOGLE{
+            .sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE,
+            .pNext = nullptr,
+            .swapchainCount = 1,
+            .pTimes = &present_time,
+        };
+    }
     const VkPresentInfoKHR present_info{
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
-        .pNext = nullptr,
+        .pNext = stamp ? &present_times : nullptr,
         .waitSemaphoreCount = render_semaphore ? 1U : 0U,
         .pWaitSemaphores = &render_semaphore,
         .swapchainCount = 1,
@@ -227,7 +270,6 @@ void Swapchain::Present(VkSemaphore render_semaphore) {
         .pImageIndices = &image_index,
         .pResults = nullptr,
     };
-    std::scoped_lock lock{scheduler.submit_mutex};
     switch (const VkResult result = present_queue.Present(present_info)) {
     case VK_SUCCESS:
         break;

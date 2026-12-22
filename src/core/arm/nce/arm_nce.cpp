@@ -7,7 +7,6 @@
 #include <cinttypes>
 #include <memory>
 
-#include "common/harbor_crash.h"
 #include "common/signal_chain.h"
 #include "core/arm/nce/arm_nce.h"
 #include "core/arm/nce/interpreter_visitor.h"
@@ -40,6 +39,30 @@ fpsimd_context* GetFloatingPointState(mcontext_t& host_ctx) {
         header = reinterpret_cast<_aarch64_ctx*>(reinterpret_cast<char*>(header) + header->size);
     }
     return reinterpret_cast<fpsimd_context*>(header);
+}
+
+// Eden Duo: forward a host (non-guest) fault to whatever action was previously installed
+// for it. If no real previous handler was ever captured (sa_sigaction/sa_handler left
+// null, or explicitly SIG_DFL/SIG_IGN), restore the default disposition and re-raise so
+// the kernel delivers its default action, producing a normal crash and tombstone instead
+// of jumping through a null function pointer.
+void ForwardHostFaultOrCrash(int sig, const struct sigaction& orig_action, void* raw_info,
+                              void* raw_context) {
+    if ((orig_action.sa_flags & SA_SIGINFO) && orig_action.sa_sigaction != nullptr) {
+        orig_action.sa_sigaction(sig, static_cast<siginfo_t*>(raw_info), raw_context);
+        return;
+    }
+
+    if (orig_action.sa_handler != nullptr && orig_action.sa_handler != SIG_DFL &&
+        orig_action.sa_handler != SIG_IGN) {
+        orig_action.sa_handler(sig);
+        return;
+    }
+
+    struct sigaction default_action {};
+    default_action.sa_handler = SIG_DFL;
+    Common::SigAction(sig, &default_action, nullptr);
+    raise(sig);
 }
 
 using namespace Common::Literals;
@@ -165,106 +188,27 @@ bool ArmNce::HandleGuestAccessFault(GuestContext* guest_ctx, void* raw_info, voi
     // TODO: handle accesses which split a page?
     const Common::ProcessAddress addr =
         (reinterpret_cast<u64>(info->si_addr) & ~Memory::YUZU_PAGEMASK);
-    auto* process = guest_ctx->parent->m_running_thread->GetOwnerProcess();
-    auto& memory = process->GetMemory();
-
-    // [OpenPak] The kernel's view of a page that keeps faulting (Duck Game wrote to read-only BSS
-    // on Android and on a real Switch alike): its state, permission, attribute and IPC lock count
-    // tell whether a request in flight holds it. Logged once per page, with the guest threads.
-    {
-        thread_local u64 last_page = ~0ULL;
-        thread_local u32 repeats = 0;
-        const u64 page = GetInteger(addr);
-        repeats = page == last_page ? repeats + 1 : 0;
-        last_page = page;
-        if (repeats == 8) {
-            Kernel::KMemoryInfo mi{};
-            Kernel::Svc::PageInfo pi{};
-            process->GetPageTable().QueryInfo(std::addressof(mi), std::addressof(pi), addr);
-            LOG_WARNING(Core_ARM,
-                        "NCE: page {:#x} keeps faulting (fault {:#x}, pc {:#x}): block {:#x}+{:#x} "
-                        "state {:#x} perm {:#x} attr {:#x} ipc_lock {} device_use {} orig_perm "
-                        "{:#x}",
-                        page, reinterpret_cast<u64>(info->si_addr),
-                        static_cast<u64>(static_cast<ucontext_t*>(raw_context)->uc_mcontext.pc),
-                        mi.m_address,
-                        mi.m_size, static_cast<u32>(mi.m_state), static_cast<u32>(mi.m_permission),
-                        static_cast<u32>(mi.m_attribute), mi.m_ipc_lock_count,
-                        mi.m_device_use_count, static_cast<u32>(mi.m_original_permission));
-        }
-    }
-
-    switch (memory.InvalidateNCE(addr, Memory::YUZU_PAGESIZE)) {
-    case Memory::NCEFaultResult::Retry:
+    auto& memory = guest_ctx->parent->m_running_thread->GetOwnerProcess()->GetMemory();
+    const auto result = memory.InvalidateNCE(addr, Memory::YUZU_PAGESIZE);
+    if (result == Memory::NCEAccessFaultAction::Retry) {
         return true;
-    case Memory::NCEFaultResult::Emulate: {
-        auto& host_ctx = static_cast<ucontext_t*>(raw_context)->uc_mcontext;
-        auto* fpctx = GetFloatingPointState(host_ctx);
-        if (const auto next_pc = MatchAndExecuteOneInstruction(memory, &host_ctx, fpctx)) {
-            host_ctx.pc = *next_pc;
-            return true;
-        }
-        LOG_ERROR(Core_ARM, "NCE: cannot emulate protected access at pc {:#x}; instruction {:#x}",
-                  static_cast<u64>(host_ctx.pc), memory.Read32(host_ctx.pc));
-        break;
     }
-    case Memory::NCEFaultResult::Unhandled:
-        break;
+    if (result == Memory::NCEAccessFaultAction::Instruction) {
+        return HandleGuestAlignmentFault(guest_ctx, raw_info, raw_context);
     }
 
     // We couldn't handle the access.
     return HandleFailedGuestFault(guest_ctx, raw_info, raw_context);
 }
 
-// A host fault NCE does not own goes to whatever handled the signal before NCE. A previous action
-// with no handler (the default, or one never recorded) is the default: the process ends with the
-// signal instead of calling a null pointer.
-// Harbor: every such fault is dumped first (crash-reports/native-fault.txt, logged at the next
-// start), and the dump dropped again when the previous handler handled it after all.
-static bool ActionIsDefault(int sig) {
-    struct sigaction current {};
-    Common::SigAction(sig, nullptr, &current);
-    return (current.sa_flags & SA_SIGINFO) == 0 && current.sa_handler == SIG_DFL;
-}
-
-static void ChainToPreviousAction(const struct sigaction& previous, int sig, void* raw_info,
-                                  void* raw_context) {
-    auto* info = static_cast<siginfo_t*>(raw_info);
-    const long dump = Common::HarborCrash::DumpFault(sig, raw_info, raw_context, "nce host fault");
-    if ((previous.sa_flags & SA_SIGINFO) != 0) {
-        if (previous.sa_sigaction != nullptr) {
-            previous.sa_sigaction(sig, info, raw_context);
-            if (!ActionIsDefault(sig)) {
-                Common::HarborCrash::DiscardFaultDump(dump);
-            }
-            return;
-        }
-    } else if (previous.sa_handler == SIG_IGN) {
-        Common::HarborCrash::DiscardFaultDump(dump);
-        return;
-    } else if (previous.sa_handler != SIG_DFL && previous.sa_handler != nullptr) {
-        previous.sa_handler(sig);
-        if (!ActionIsDefault(sig)) {
-            Common::HarborCrash::DiscardFaultDump(dump);
-        }
-        return;
-    }
-    struct sigaction default_action {};
-    default_action.sa_handler = SIG_DFL;
-    sigemptyset(&default_action.sa_mask);
-    Common::SigAction(sig, &default_action, nullptr);
-    // A fault happens again on return, now with the default action; a sent signal is re-raised.
-    if (info == nullptr || info->si_code <= 0) {
-        raise(sig);
-    }
-}
-
 void ArmNce::HandleHostAlignmentFault(int sig, void* raw_info, void* raw_context) {
-    ChainToPreviousAction(g_orig_bus_action, sig, raw_info, raw_context);
+    // Eden Duo: g_orig_bus_action may be unset if no previous SIGBUS handler was ever
+    // installed; guard against calling through a null sa_sigaction.
+    ForwardHostFaultOrCrash(sig, g_orig_bus_action, raw_info, raw_context);
 }
 
 void ArmNce::HandleHostAccessFault(int sig, void* raw_info, void* raw_context) {
-    ChainToPreviousAction(g_orig_segv_action, sig, raw_info, raw_context);
+    ForwardHostFaultOrCrash(sig, g_orig_segv_action, raw_info, raw_context);
 }
 
 void ArmNce::LockThread(Kernel::KThread* thread) {
@@ -316,7 +260,7 @@ HaltReason ArmNce::RunThread(Kernel::KThread* thread) {
         hr = ReturnToRunCodeByExceptionLevelChange(m_thread_id, thread_params);  // Android: Use "process handle SIGUSR2 -n true -p true -s false" (and SIGURG) in LLDB when debugging
     }
 
-    // Critical section for thread cleanup
+    // Critical section for thread cleanup.
     std::atomic_thread_fence(std::memory_order_acquire);
 
     // Cache values before releasing thread
@@ -379,7 +323,6 @@ void ArmNce::Initialize() {
     // Set up signals.
     static std::once_flag flag;
     std::call_once(flag, [] {
-        Common::HarborCrash::PrepareFaultDump();
         using HandlerType = decltype(sigaction::sa_sigaction);
 
         sigset_t signal_mask;
@@ -409,6 +352,9 @@ void ArmNce::Initialize() {
         alignment_fault_action.sa_sigaction =
             reinterpret_cast<HandlerType>(&ArmNce::GuestAlignmentFaultSignalHandler);
         alignment_fault_action.sa_mask = signal_mask;
+        // Eden Duo: save the previous SIGBUS action (was nullptr, leaving
+        // g_orig_bus_action unset) so HandleHostAlignmentFault can forward real host
+        // faults instead of calling through a null handler.
         Common::SigAction(GuestAlignmentFaultSignal, &alignment_fault_action, &g_orig_bus_action);
 
         struct sigaction access_fault_action {};
@@ -417,7 +363,6 @@ void ArmNce::Initialize() {
             reinterpret_cast<HandlerType>(&ArmNce::GuestAccessFaultSignalHandler);
         access_fault_action.sa_mask = signal_mask;
         Common::SigAction(GuestAccessFaultSignal, &access_fault_action, &g_orig_segv_action);
-        Common::HarborCrash::LogSignalHandlers("after NCE start");
     });
 }
 
@@ -457,6 +402,9 @@ void ArmNce::SetContext(const Kernel::Svc::ThreadContext& ctx) {
 
 void ArmNce::SignalInterrupt(Kernel::KThread* thread) {
     // Add break loop condition.
+    // Eden Duo: upstream #4530 returns here when BreakLoop is already pending, without waiting
+    // for the thread to leave guest code; Octopath Traveler 0 then faults on a null page at
+    // boot on the Thor. Every caller takes the lock again (see .upstream/DIVERGENCES.md #30).
     m_guest_ctx.esr_el1.fetch_or(static_cast<u64>(HaltReason::BreakLoop));
 
     auto* params = &thread->GetNativeExecutionParameters();

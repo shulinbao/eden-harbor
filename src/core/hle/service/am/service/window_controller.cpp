@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -74,8 +77,7 @@ Result IWindowController::SetAppletWindowVisibility(bool visible) {
 }
 
 Result IWindowController::SetAppletGpuTimeSlice(s64 time_slice) {
-    // Accepted: this system has no GPU time slicing.
-    LOG_DEBUG(Service_AM, "called, time_slice={}", time_slice);
+    LOG_WARNING(Service_AM, "(STUBBED) called, time_slice={}", time_slice);
     R_SUCCEED();
 }
 

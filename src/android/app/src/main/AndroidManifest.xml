@@ -18,30 +18,50 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
 
-    <!-- Harbor reads only what the user picks (the Storage Access Framework): no storage permission. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.NFC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- Eden Duo "No Companion: App": give the controller back to the game after opening the
+         chosen app on the second screen, and list launcher apps for the picker. -->
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
+
+    <queries>
+        <intent>
+            <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- Eden Duo: AYN's dual-screen assistant lights the second panel itself
+             (SecondScreenBrightness). -->
+        <package android:name="com.odin.dualscreen.assistant" />
+    </queries>
 
     <application
         android:name="org.yuzu.yuzu_emu.YuzuApplication"
         android:label="${appNameBase}${appNameSuffix}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:allowBackup="false"
+        android:allowBackup="true"
         android:hasFragileUserData="false"
         android:supportsRtl="true"
         android:isGame="true"
         android:appCategory="game"
         android:banner="@drawable/tv_banner"
+        android:fullBackupContent="@xml/data_extraction_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules_api_31"
         tools:targetApi="33"
         android:enableOnBackInvokedCallback="true">
 
@@ -51,12 +71,10 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <meta-data android:name="com.oneplus.gamespace.gamebooster" android:value="true" />
         <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
 
-        <!-- Harbor's launcher: boots the console's HOME menu, or opens the setup until it is ready. -->
         <activity
-            android:name="org.yuzu.yuzu_emu.harbor.HarborStartActivity"
+            android:name="org.yuzu.yuzu_emu.ui.main.MainActivity"
             android:exported="true"
-            android:screenOrientation="sensorLandscape"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+            android:theme="@style/Theme.Yuzu.Splash.Main">
             <intent-filter>
                 <action android:name="com.miui.gamecenter.GAME_BOOSTER_LAUNCH"/>
                 <action android:name="android.intent.action.MAIN" />
@@ -66,73 +84,82 @@ SPDX-License-Identifier: GPL-3.0-or-later
             </intent-filter>
         </activity>
 
-        <!-- The setup wizard: Borealis on SDL, in this process with Eden's own SDL3 (libyuzu-android). -->
-        <activity
-            android:name="org.yuzu.yuzu_emu.harbor.HarborSetupActivity"
-            android:exported="false"
-            android:screenOrientation="sensorLandscape"
-            android:launchMode="singleTop"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
-            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
-            android:preferMinimalPostProcessing="true" />
-
-        <!-- "Harbor stopped" (the console stopped on its own) and "Harbor cannot start". -->
-        <activity
-            android:name="org.yuzu.yuzu_emu.harbor.HarborStoppedActivity"
-            android:exported="false"
-            android:screenOrientation="sensorLandscape"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
-
-        <!-- Starts the setup again in a fresh process (Borealis and SDL run it once per process). -->
-        <activity
-            android:name="org.yuzu.yuzu_emu.harbor.HarborRestartActivity"
-            android:exported="false"
-            android:process=":restart"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
-        <!-- Eden's own screens; Harbor's console mode never opens them. -->
-        <activity
-            android:name="org.yuzu.yuzu_emu.ui.main.MainActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Yuzu.Splash.Main" />
-
         <activity
             android:name="org.yuzu.yuzu_emu.features.settings.ui.SettingsActivity"
             android:theme="@style/Theme.Yuzu.Main"
             android:label="@string/preferences_settings"/>
 
         <activity
+            android:name="org.yuzu.yuzu_emu.overlay.OverlayColorActivity"
+            android:theme="@style/Theme.Yuzu.Main"
+            android:label="@string/overlay_color"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"/>
+
+        <activity
             android:name="org.yuzu.yuzu_emu.features.settings.ui.SettingsSubscreenActivity"
             android:theme="@style/Theme.Yuzu.Main"
             android:label="@string/preferences_settings"/>
 
-        <!-- The console's screen. Harbor opens it only for the console (HarborConsole.boot): no
-             game file, NFC tag or shortcut from outside starts Eden's own emulation. -->
         <activity
             android:name="org.yuzu.yuzu_emu.activities.EmulationActivity"
             android:theme="@style/Theme.Yuzu.Main"
             android:launchMode="singleTop"
             android:supportsPictureInPicture="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.nfc.action.TECH_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/octet-stream" android:scheme="content"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="dev.eden.eden_emulator.LAUNCH_WITH_CUSTOM_CONFIG" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="android.nfc.action.TECH_DISCOVERED" android:resource="@xml/nfc_tech_filter" />
+        </activity>
+
+        <activity
+            android:name="org.yuzu.yuzu_emu.applets.web.WebBrowserActivity"
+            android:theme="@style/Theme.Yuzu.Main"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
+            android:exported="false"/>
+
+        <!-- Eden Duo: the second screen on the default display while the game runs on a
+             secondary one. Its own task: the game's is pinned to the game's display. -->
+        <activity
+            android:name="org.yuzu.yuzu_emu.activities.AuxCompanionActivity"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.companion"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|keyboard|keyboardHidden|navigation|locale|layoutDirection|fontScale" />
+
+        <!-- Eden Duo: Quick Settings tile that hides / shows the running game's companion. -->
+        <service
+            android:name="org.yuzu.yuzu_emu.duo.CompanionTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_dual_screen"
+            android:label="@string/companion_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Eden Duo: the in-app update's PackageInstaller session status (DuoUpdater). -->
+        <receiver
+            android:name="org.yuzu.yuzu_emu.duo.DuoInstallReceiver"
             android:exported="false" />
 
         <service android:name="org.yuzu.yuzu_emu.utils.ForegroundService" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keep emulation running in background"/>
-        </service>
-
-        <service
-            android:name="org.yuzu.yuzu_emu.harbor.HarborKeyService"
-            android:label="@string/harbor_key_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/harbor_key_service" />
         </service>
 
         <provider

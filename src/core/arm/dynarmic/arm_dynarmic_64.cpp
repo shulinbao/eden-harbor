@@ -11,6 +11,7 @@
 #include "common/settings.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/arm_dynarmic_64.h"
+#include "core/mods/mod_hooks.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_process.h"
@@ -45,9 +46,11 @@ std::optional<u32> DynarmicCallbacks64::MemoryReadCode(u64 vaddr) {
     if (!m_memory.IsValidVirtualAddressRange(vaddr, sizeof(u32)))
         return std::nullopt;
     auto const aligned_vaddr = vaddr & ~Core::Memory::YUZU_PAGEMASK;
-    if (last_code_addr != aligned_vaddr) {
+    const u64 gen = code_gen.load(std::memory_order_acquire); // Eden Duo
+    if (last_code_addr != aligned_vaddr || cached_code_gen != gen) {
         m_memory.ReadBlock(aligned_vaddr, &cached_code_page, sizeof(cached_code_page));
         last_code_addr = aligned_vaddr;
+        cached_code_gen = gen;
     }
     return cached_code_page.inst[(vaddr & Core::Memory::YUZU_PAGEMASK) / sizeof(u32)];
 }
@@ -125,7 +128,7 @@ void DynarmicCallbacks64::ExceptionRaised(u64 pc, Dynarmic::A64::Exception excep
         ReturnException(pc, PrefetchAbort);
         return;
     default:
-        if (m_debugger_enabled) {
+        if (m_debugger_enabled || Core::Mods::GuestHooksEnabled()) {
             ReturnException(pc, InstructionBreakpoint);
         } else {
             m_parent.LogBacktrace(m_process);
@@ -253,17 +256,6 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
 #else
     config.code_cache_size = std::uint32_t(512_MiB);
 #endif
-
-    // Right-size caches for concurrent firmware sysmodules and system/library applets so
-    // booting HOME doesn't reserve/commit multi-gigabyte JIT caches per background process.
-    if (m_cb && m_cb->m_process) {
-        const u64 program_id = m_cb->m_process->GetProgramId();
-        if (program_id >= 0x0100000000000000ULL && program_id < 0x0100000000001000ULL) {
-            config.code_cache_size = std::uint32_t(16_MiB);
-        } else if (program_id >= 0x0100000000001000ULL && program_id < 0x0100000000002000ULL) {
-            config.code_cache_size = std::uint32_t(64_MiB);
-        }
-    }
 
     // Allow memory fault handling to work
     if (m_system.DebuggerEnabled()) {
@@ -497,11 +489,12 @@ void ArmDynarmic64::SignalInterrupt(Kernel::KThread* thread) {
 }
 
 void ArmDynarmic64::ClearInstructionCache() {
-    m_cb->last_code_addr = u64(-1);
+    m_cb->code_gen.fetch_add(1, std::memory_order_release); // Eden Duo: may be another thread
     m_jit->ClearCache();
 }
 
 void ArmDynarmic64::InvalidateCacheRange(u64 addr, std::size_t size) {
+    m_cb->code_gen.fetch_add(1, std::memory_order_release); // Eden Duo: may be another thread
     m_jit->InvalidateCacheRange(addr, size);
 }
 

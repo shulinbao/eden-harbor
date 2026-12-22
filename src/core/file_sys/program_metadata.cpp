@@ -5,14 +5,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cstddef>
-#include <cstring>
 #include <vector>
 
 #include "common/logging.h"
 #include "common/scope_exit.h"
-#include "core/file_sys/content_archive.h"
 #include "core/file_sys/program_metadata.h"
-#include "core/file_sys/registered_cache.h"
 #include "core/file_sys/vfs/vfs.h"
 #include "core/loader/loader.h"
 
@@ -24,7 +21,7 @@ ProgramMetadata::~ProgramMetadata() = default;
 
 Loader::ResultStatus ProgramMetadata::Load(VirtualFile file) {
     const std::size_t total_size = file->GetSize();
-    if (total_size < sizeof(Header)) {
+    if (total_size < sizeof(Header) || total_size > 16 * 1024 * 1024) {
         return Loader::ResultStatus::ErrorBadNPDMHeader;
     }
 
@@ -32,17 +29,80 @@ Loader::ResultStatus ProgramMetadata::Load(VirtualFile file) {
         return Loader::ResultStatus::ErrorBadNPDMHeader;
     }
 
-    if (sizeof(AcidHeader) != file->ReadObject(&acid_header, npdm_header.acid_offset)) {
+    if (npdm_header.magic != std::array{'M', 'E', 'T', 'A'}) {
+        return Loader::ResultStatus::ErrorBadNPDMHeader;
+    }
+
+    const auto contains = [](std::size_t total, std::size_t offset, std::size_t size) {
+        return offset <= total && size <= total - offset;
+    };
+    const std::size_t acid_offset = npdm_header.acid_offset;
+    const std::size_t acid_size = npdm_header.acid_size;
+    const std::size_t aci_offset = npdm_header.aci_offset;
+    const std::size_t aci_size = npdm_header.aci_size;
+    if (acid_offset < sizeof(Header) || !contains(total_size, acid_offset, acid_size)) {
+        return Loader::ResultStatus::ErrorBadACIDHeader;
+    }
+    if (aci_offset < sizeof(Header) || !contains(total_size, aci_offset, aci_size) ||
+        aci_size < sizeof(AciHeader)) {
+        return Loader::ResultStatus::ErrorBadACIHeader;
+    }
+    if (acid_offset < aci_offset + aci_size && aci_offset < acid_offset + acid_size) {
+        return Loader::ResultStatus::ErrorBadNPDMHeader;
+    }
+
+    struct AcidLayout {
+        ContentMetaPlatform platform;
+        std::size_t body_offset;
+    };
+    constexpr std::array layouts{
+        AcidLayout{ContentMetaPlatform::Nx, 0x200},
+        AcidLayout{ContentMetaPlatform::Ounce, 0x300},
+    };
+    bool found_acid = false;
+    std::size_t acid_body_end = 0;
+    for (const auto& layout : layouts) {
+        AcidHeader candidate{};
+        if (!contains(acid_size, layout.body_offset, sizeof(candidate)) ||
+            file->ReadObject(&candidate, acid_offset + layout.body_offset) != sizeof(candidate) ||
+            candidate.magic != std::array{'A', 'C', 'I', 'D'}) {
+            continue;
+        }
+        if (found_acid) {
+            return Loader::ResultStatus::ErrorBadACIDHeader;
+        }
+        found_acid = true;
+        acid_header = candidate;
+        platform = layout.platform;
+        acid_body_end = layout.body_offset + sizeof(candidate);
+    }
+    if (!found_acid) {
         return Loader::ResultStatus::ErrorBadACIDHeader;
     }
 
-    if (sizeof(AciHeader) != file->ReadObject(&aci_header, npdm_header.aci_offset)) {
+    if (sizeof(AciHeader) != file->ReadObject(&aci_header, aci_offset) ||
+        aci_header.magic != std::array{'A', 'C', 'I', '0'}) {
         return Loader::ResultStatus::ErrorBadACIHeader;
+    }
+    if (acid_header.fac_offset < acid_body_end || acid_header.fac_size < 0x2C ||
+        !contains(acid_size, acid_header.fac_offset, acid_header.fac_size) ||
+        !contains(acid_size, acid_header.sac_offset, acid_header.sac_size) ||
+        !contains(acid_size, acid_header.kac_offset, acid_header.kac_size)) {
+        return Loader::ResultStatus::ErrorBadFileAccessControl;
+    }
+    if (aci_header.fah_offset < sizeof(AciHeader) || aci_header.fah_size < 0x1C ||
+        !contains(aci_size, aci_header.fah_offset, aci_header.fah_size) ||
+        !contains(aci_size, aci_header.sac_offset, aci_header.sac_size)) {
+        return Loader::ResultStatus::ErrorBadFileAccessHeader;
+    }
+    if (!contains(aci_size, aci_header.kac_offset, aci_header.kac_size) ||
+        aci_header.kac_size % sizeof(u32) != 0) {
+        return Loader::ResultStatus::ErrorBadKernelCapabilityDescriptors;
     }
 
     // Load acid_file_access per-component instead of the entire struct, since this struct does not
     // reflect the layout of the real data.
-    std::size_t current_offset = acid_header.fac_offset;
+    std::size_t current_offset = acid_offset + acid_header.fac_offset;
     if (sizeof(FileAccessControl::version) != file->ReadBytes(&acid_file_access.version,
                                                               sizeof(FileAccessControl::version),
                                                               current_offset)) {
@@ -60,7 +120,7 @@ Loader::ResultStatus ProgramMetadata::Load(VirtualFile file) {
     }
 
     // Load aci_file_access per-component instead of the entire struct, same as acid_file_access
-    current_offset = aci_header.fah_offset;
+    current_offset = aci_offset + aci_header.fah_offset;
     if (sizeof(FileAccessHeader::version) != file->ReadBytes(&aci_file_access.version,
                                                              sizeof(FileAccessHeader::version),
                                                              current_offset)) {
@@ -99,105 +159,7 @@ Loader::ResultStatus ProgramMetadata::Load(VirtualFile file) {
         return Loader::ResultStatus::ErrorBadKernelCapabilityDescriptors;
     }
 
-    // The service access control and the file access header as stored, both relative to ACI0.
-    // Nothing here is required to start a program, so a short read just leaves them empty.
-    const auto read_aci_block = [&](std::vector<u8>& out, u32 offset, u32 size) {
-        out.resize(size);
-        if (file->ReadBytes(out.data(), size, npdm_header.aci_offset + offset) != size) {
-            out.clear();
-        }
-    };
-    read_aci_block(aci_service_access, aci_header.sac_offset, aci_header.sac_size);
-    read_aci_block(aci_file_access_data, aci_header.fah_offset, aci_header.fah_size);
-
-    // The per-field read above takes fah_offset as a file offset, but it is relative to ACI0.
-    if (aci_file_access_data.size() >= 4 + sizeof(u64)) {
-        std::memcpy(&aci_file_access.permissions, aci_file_access_data.data() + 4, sizeof(u64));
-    }
-
     return Loader::ResultStatus::Success;
-}
-
-std::vector<ProgramMetadata::ServiceAccessEntry> ProgramMetadata::GetServiceAccessList() const {
-    std::vector<ServiceAccessEntry> list;
-    const auto& sac = aci_service_access;
-    for (std::size_t i = 0; i < sac.size();) {
-        const u8 control = sac[i++];
-        const std::size_t length = (control & 7) + 1;
-        if (i + length > sac.size()) {
-            break;
-        }
-        list.push_back({std::string(reinterpret_cast<const char*>(sac.data() + i), length),
-                        (control & 0x80) != 0});
-        i += length;
-    }
-    return list;
-}
-
-bool ProgramMetadata::IsServiceAccessAllowed(std::span<const ServiceAccessEntry> list,
-                                             std::string_view name, bool is_host) {
-    for (const auto& entry : list) {
-        if (entry.is_host != is_host) {
-            continue;
-        }
-        const std::string_view entry_name{entry.name};
-        if (entry_name.ends_with('*') ? name.starts_with(entry_name.substr(0, entry_name.size() - 1))
-                                      : name == entry_name) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool ProgramMetadata::CanWriteSaveDataOwnedBy(u64 owner_id) const {
-    // File access header: +0x14 offset and +0x18 size of the save data owner block, which holds a
-    // u32 count, count accessibility bytes (bit 1 = write) padded to 4, then count u64 owner ids.
-    const auto& fah = aci_file_access_data;
-    const auto read_u32 = [&](std::size_t at) {
-        u32 value{};
-        std::memcpy(&value, fah.data() + at, sizeof(value));
-        return value;
-    };
-    if (fah.size() < 0x1C) {
-        return false;
-    }
-
-    const std::size_t offset = read_u32(0x14);
-    const std::size_t size = read_u32(0x18);
-    if (size < 4 || offset + size > fah.size()) {
-        return false;
-    }
-
-    const std::size_t count = read_u32(offset);
-    const std::size_t ids = offset + 4 + ((count + 3) & ~std::size_t{3});
-    for (std::size_t i = 0; i < count && ids + (i + 1) * sizeof(u64) <= offset + size; i++) {
-        u64 id{};
-        std::memcpy(&id, fah.data() + ids + i * sizeof(u64), sizeof(id));
-        if (id == owner_id && (fah[offset + 4 + i] & 2) != 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-std::optional<ProgramMetadata> ProgramMetadata::LoadInstalled(const ContentProvider& provider,
-                                                              u64 program_id) {
-    const auto nca = provider.GetEntry(program_id, ContentRecordType::Program);
-    if (nca == nullptr) {
-        return std::nullopt;
-    }
-
-    const auto exefs = nca->GetExeFS();
-    const auto npdm = exefs != nullptr ? exefs->GetFile("main.npdm") : nullptr;
-    if (npdm == nullptr) {
-        return std::nullopt;
-    }
-
-    ProgramMetadata metadata;
-    if (metadata.Load(npdm) != Loader::ResultStatus::Success) {
-        return std::nullopt;
-    }
-    return metadata;
 }
 
 Loader::ResultStatus ProgramMetadata::Reload(VirtualFile file) {
@@ -229,6 +191,8 @@ void ProgramMetadata::LoadManual(bool is_64_bit, ProgramAddressSpaceType address
                                  u32 main_thread_stack_size, u64 title_id,
                                  u64 filesystem_permissions, u32 system_resource_size,
                                  KernelCapabilityDescriptors capabilities) {
+    platform = ContentMetaPlatform::Nx;
+    npdm_header.remote_memory_size = 0;
     npdm_header.has_64_bit_instructions.Assign(is_64_bit);
     npdm_header.address_space_type.Assign(address_space);
     npdm_header.main_thread_priority = static_cast<u8>(main_thread_prio);
@@ -270,6 +234,14 @@ u64 ProgramMetadata::GetFilesystemPermissions() const {
 
 u32 ProgramMetadata::GetSystemResourceSize() const {
     return npdm_header.system_resource_size;
+}
+
+ContentMetaPlatform ProgramMetadata::GetPlatform() const {
+    return platform;
+}
+
+u32 ProgramMetadata::GetRemoteMemorySize() const {
+    return npdm_header.remote_memory_size;
 }
 
 PoolPartition ProgramMetadata::GetPoolPartition() const {

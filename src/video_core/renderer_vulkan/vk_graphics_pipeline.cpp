@@ -11,7 +11,7 @@
 
 #include <boost/container/small_vector.hpp>
 #include <boost/container/static_vector.hpp>
-#include <fmt/format.h>
+#include <format>
 
 #include "video_core/renderer_vulkan/pipeline_helper.h"
 
@@ -30,10 +30,12 @@
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "common/settings.h"
 
-#if defined(_MSC_VER) && defined(NDEBUG)
-#define LAMBDA_FORCEINLINE [[msvc::forceinline]]
-#else
+#ifdef NDEBUG
 #define LAMBDA_FORCEINLINE
+#elif defined(_MSC_VER)
+#define LAMBDA_FORCEINLINE [[msvc::forceinline]]
+#elif defined(__GNUC__) || defined(__clang__)
+#define LAMBDA_FORCEINLINE [[gnu::always_inline]]
 #endif
 
 namespace Vulkan {
@@ -268,6 +270,13 @@ GraphicsPipeline::GraphicsPipeline(
         if (!info) {
             continue;
         }
+        has_side_effects |= info->stores_global_memory ||
+                            std::ranges::any_of(info->storage_buffers_descriptors,
+                                                [](const auto& d) { return d.is_written; }) ||
+                            std::ranges::any_of(info->image_buffer_descriptors,
+                                                [](const auto& d) { return d.is_written; }) ||
+                            std::ranges::any_of(info->image_descriptors,
+                                                [](const auto& d) { return d.is_written; });
         stage_infos[stage] = *info;
         enabled_uniform_buffer_masks[stage] = info->constant_buffer_mask;
         std::ranges::copy(info->constant_buffer_used_sizes, uniform_buffer_sizes[stage].begin());
@@ -276,6 +285,9 @@ GraphicsPipeline::GraphicsPipeline(
         num_textures += Shader::NumDescriptors(info->texture_descriptors);
         num_image_elements += Shader::NumDescriptors(info->texture_descriptors);
         num_image_elements += Shader::NumDescriptors(info->image_descriptors);
+        for (const auto& desc : info->texture_descriptors) {
+            uses_attribute_handle |= desc.cbuf_index == Shader::ATTRIBUTE_HANDLE_CBUF_INDEX;
+        }
         num_descriptor_entries += NumDescriptorEntries(*info);
     }
     fragment_has_color0_output = stage_infos[NUM_STAGES - 1].stores_frag_color[0];
@@ -316,27 +328,6 @@ GraphicsPipeline::GraphicsPipeline(
             MakePipeline(render_pass);
         } catch (const vk::Exception& exception) {
             LOG_CRITICAL(Render_Vulkan, "Graphics pipeline build failed: {}", exception.what());
-            // Name the shaders so a failing pipeline can be matched to the guest shader cache.
-            LOG_CRITICAL(Render_Vulkan,
-                         "  failed pipeline: shaders {:016x} {:016x} {:016x} {:016x} {:016x} {:016x}, "
-                         "{} textures, {} descriptors, push={} descriptor_buffer={}",
-                         key.unique_hashes[0], key.unique_hashes[1], key.unique_hashes[2],
-                         key.unique_hashes[3], key.unique_hashes[4], key.unique_hashes[5],
-                         num_textures, num_descriptor_entries, uses_push_descriptor,
-                         uses_descriptor_buffer);
-            for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
-                const Shader::Info& info{stage_infos[stage]};
-                if (key.unique_hashes[stage] == 0) {
-                    continue;
-                }
-                LOG_CRITICAL(Render_Vulkan,
-                             "  stage {}: subgroup_shuffles={} quad_shuffles={} derivatives={} "
-                             "cbufs={:08x} ssbos={} images={} textures={}",
-                             stage, info.uses_subgroup_shuffles, info.uses_quad_shuffles,
-                             info.uses_derivatives, info.constant_buffer_mask,
-                             info.storage_buffers_descriptors.size(),
-                             info.image_descriptors.size(), info.texture_descriptors.size());
-            }
             std::scoped_lock lock{build_mutex};
             is_built = true;
             build_condvar.notify_one();
@@ -396,43 +387,42 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         }
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
         const auto read_handle{[&](const auto& desc, u32 index) {
+            if (desc.cbuf_index == Shader::ATTRIBUTE_HANDLE_CBUF_INDEX) {
+                return TexturePair(attribute_handle, via_header_index);
+            }
             ASSERT(cbufs[desc.cbuf_index].enabled);
             const u32 index_offset{index << desc.size_shift};
-            const u32 offset{desc.cbuf_offset + index_offset};
+            u32 offset{desc.cbuf_offset + index_offset};
+            if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&>) {
+                if (desc.has_index_cbuf) {
+                    ASSERT(cbufs[desc.index_cbuf_index].enabled);
+                    offset += gpu_memory->Read<u32>(cbufs[desc.index_cbuf_index].address +
+                                                    desc.index_cbuf_offset)
+                              << desc.index_shift;
+                }
+            }
             const GPUVAddr addr{cbufs[desc.cbuf_index].address + offset};
             if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
                           std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
-                if (desc.storage_stride != 0) {
-                    const GPUVAddr pointer_addr{addr - index_offset};
-                    const GPUVAddr storage_addr{gpu_memory->Read<u64>(pointer_addr)};
-                    const u64 byte_offset = static_cast<u64>(desc.storage_offset) +
-                                            static_cast<u64>(index) * desc.storage_stride;
-                    const u32 raw =
-                        storage_addr != 0 && byte_offset + sizeof(u32) <=
-                                                 gpu_memory->GetMemoryLayoutSize(storage_addr)
-                            ? gpu_memory->Read<u32>(storage_addr + byte_offset)
-                            : 0;
-                    const auto handle = TexturePair(raw, via_header_index);
-                    const u32 sampler_limit =
-                        via_header_index ? regs.tex_header.limit : regs.tex_sampler.limit;
-                    // Unused records can contain arbitrary data; bind the null texture for them.
-                    return handle.first <= regs.tex_header.limit && handle.second <= sampler_limit
-                               ? handle
-                               : TexturePair(0, via_header_index);
-                }
                 if (desc.has_secondary) {
                     ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
-                    const u32 second_offset{desc.secondary_cbuf_offset + index_offset};
+                    const u32 second_offset{desc.secondary_cbuf_offset};
                     const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
                                                  second_offset};
-                    const u32 lhs_raw{gpu_memory->Read<u32>(addr) << desc.shift_left};
-                    const u32 rhs_raw{gpu_memory->Read<u32>(separate_addr)
-                                      << desc.secondary_shift_left};
+                    const u32 lhs_raw{(gpu_memory->Read<u32>(addr) << desc.shift_left) & desc.mask};
+                    const u32 rhs_raw{(gpu_memory->Read<u32>(separate_addr)
+                                       << desc.secondary_shift_left) &
+                                      desc.secondary_mask};
                     const u32 raw{lhs_raw | rhs_raw};
                     return TexturePair(raw, via_header_index);
                 }
             }
-            return TexturePair(gpu_memory->Read<u32>(addr), via_header_index);
+            u32 raw{gpu_memory->Read<u32>(addr)};
+            if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
+                          std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
+                raw &= desc.mask;
+            }
+            return TexturePair(raw, via_header_index);
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {
@@ -652,7 +642,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     // Log graphics pipeline binding
     if (bind_pipeline && GPU::Logging::IsActive() &&
         Settings::values.gpu_log_vulkan_calls.GetValue()) {
-        const std::string pipeline_info = fmt::format("hash={:#016x}", key.Hash());
+        const std::string pipeline_info = std::format("hash={:#016x}", key.Hash());
         GPU::Logging::GPULogger::GetInstance().LogPipelineBind(false, pipeline_info);
     }
 
@@ -666,10 +656,6 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         if (update_descriptors) {
             last_descriptor_payload.assign(entries, entries + num_descriptor_entries);
         }
-    }
-    if (bind_pipeline) {
-        // GPU breadcrumbs: name the vertex and fragment shaders (their cache/dump hashes).
-        scheduler.TagNextCommand(key.unique_hashes[1], key.unique_hashes[5]);
     }
     scheduler.Record([this, descriptor_data, bind_pipeline, update_descriptors,
                       descriptor_buffer_offset, descriptor_buffer_chunk, bind_descriptor_buffer,
@@ -922,6 +908,16 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass) {
     if (device.IsExtProvokingVertexSupported()) {
         provoking_vertex.pNext = std::exchange(rasterization_ci.pNext, &provoking_vertex);
     }
+    VkPipelineRasterizationDepthClipStateCreateInfoEXT depth_clip{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_DEPTH_CLIP_STATE_CREATE_INFO_EXT,
+        .pNext = nullptr,
+        .flags = 0,
+        .depthClipEnable =
+            static_cast<VkBool32>(dynamic.depth_clip_disabled == 0 ? VK_TRUE : VK_FALSE),
+    };
+    if (device.IsExtDepthClipEnableSupported()) {
+        depth_clip.pNext = std::exchange(rasterization_ci.pNext, &depth_clip);
+    }
 
     const bool supports_alpha_output = fragment_has_color0_output;
     const bool alpha_to_one_supported = device.SupportsAlphaToOne();
@@ -1140,7 +1136,7 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass) {
 
     // Log graphics pipeline creation
     if (GPU::Logging::IsActive()) {
-        const std::string pipeline_info = fmt::format(
+        const std::string pipeline_info = std::format(
             "GraphicsPipeline created: stages={}, attachments={}",
             shader_stages.size(),
             color_blend_ci.attachmentCount

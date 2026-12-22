@@ -4,19 +4,14 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <algorithm>
-#include <chrono>
-#include <cstring>
 #include <fstream>
 #include <mutex>
-#include <thread>
 
 #include "common/assert.h"
 #include "common/fs/file.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
-#include "common/redact.h"
 #include "common/settings.h"
 #include "common/string_util.h"
 #include "core/core.h"
@@ -26,9 +21,7 @@
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs.h"
 #include "core/file_sys/system_archive/system_archive.h"
-#include "core/harbor_calibration/calibration.h"
-#include "core/hle/kernel/k_event.h"
-#include "core/hle/kernel/k_readable_event.h"
+#include "core/hle/api_version.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/filesystem/filesystem.h"
 #include "core/hle/service/ipc_helpers.h"
@@ -39,8 +32,6 @@ namespace Service::Set {
 
 namespace {
 constexpr u32 SETTINGS_VERSION{4u};
-// set:sys 0 with a code outside the language list (2105-0625).
-constexpr Result ResultLanguageOutOfRange{ErrorModule::Settings, 625};
 constexpr auto SETTINGS_MAGIC = Common::MakeMagic('y', 'u', 'z', 'u', '_', 's', 'e', 't');
 struct SettingsHeader {
     u64 magic;
@@ -89,6 +80,19 @@ Result GetFirmwareVersionImpl(FirmwareVersionFormat& out_firmware, Core::System&
     if (nca) {
         if (auto nca_romfs = nca->GetRomFS(); nca_romfs) {
             romfs = FileSys::ExtractRomFS(nca_romfs);
+        } else {
+            // Eden Duo: an installed firmware whose SystemVersion cannot be read (usually keys
+            // that predate the firmware's key generation) silently fell back to the built-in
+            // version; say so once, so a user can tell why the frontend shows another version.
+            static std::once_flag warned;
+            std::call_once(warned, [&] {
+                LOG_WARNING(Service_SET,
+                            "The installed firmware's SystemVersion archive is unreadable (NCA "
+                            "status {}, key generation {}); using the built-in '{}' instead. A "
+                            "prod.keys that covers this firmware's key generation fixes it.",
+                            static_cast<int>(nca->GetStatus()), nca->GetKeyGeneration(),
+                            HLE::ApiVersion::DISPLAY_TITLE);
+            });
         }
     }
     if (!romfs) {
@@ -126,7 +130,7 @@ Result GetFirmwareVersionImpl(FirmwareVersionFormat& out_firmware, Core::System&
 }
 
 ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
-    : ServiceFramework{system_, "set:sys"}, m_service_context{system_, "set:sys"}, m_system{system} {
+    : ServiceFramework{system_, "set:sys"}, m_system{system} {
     // clang-format off
     static const FunctionInfo functions[] = {
         {0, C<&ISystemSettingsServer::SetLanguageCode>, "SetLanguageCode"},
@@ -147,8 +151,8 @@ ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
         {16, C<&ISystemSettingsServer::SetUserSystemClockContext>, "SetUserSystemClockContext"},
         {17, C<&ISystemSettingsServer::GetAccountSettings>, "GetAccountSettings"},
         {18, C<&ISystemSettingsServer::SetAccountSettings>, "SetAccountSettings"},
-        {19, C<&ISystemSettingsServer::GetAudioVolume>, "GetAudioVolume"},
-        {20, C<&ISystemSettingsServer::SetAudioVolume>, "SetAudioVolume"},
+        {19, nullptr, "GetAudioVolume"},
+        {20, nullptr, "SetAudioVolume"},
         {21, C<&ISystemSettingsServer::GetEulaVersions>, "GetEulaVersions"},
         {22, C<&ISystemSettingsServer::SetEulaVersions>, "SetEulaVersions"},
         {23, C<&ISystemSettingsServer::GetColorSetId>, "GetColorSetId"},
@@ -241,7 +245,7 @@ ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
         {112, nullptr, "SetBluetoothAfhEnableFlag"},
         {113, nullptr, "GetBluetoothBoostEnableFlag"},
         {114, nullptr, "SetBluetoothBoostEnableFlag"},
-        {115, C<&ISystemSettingsServer::GetInRepairProcessEnableFlag>, "GetInRepairProcessEnableFlag"},
+        {115, nullptr, "GetInRepairProcessEnableFlag"},
         {116, nullptr, "SetInRepairProcessEnableFlag"},
         {117, nullptr, "GetHeadphoneVolumeUpdateFlag"},
         {118, nullptr, "SetHeadphoneVolumeUpdateFlag"},
@@ -267,7 +271,7 @@ ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
         {138, nullptr, "GetWebInspectorFlag"},
         {139, nullptr, "GetAllowedSslHosts"},
         {140, nullptr, "GetHostFsMountPoint"},
-        {141, C<&ISystemSettingsServer::GetRequiresRunRepairTimeReviser>, "GetRequiresRunRepairTimeReviser"},
+        {141, nullptr, "GetRequiresRunRepairTimeReviser"},
         {142, nullptr, "SetRequiresRunRepairTimeReviser"},
         {143, nullptr, "SetBlePairingSettings"},
         {144, nullptr, "GetBlePairingSettings"},
@@ -282,8 +286,8 @@ ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
         {153, C<&ISystemSettingsServer::SetUserSystemClockAutomaticCorrectionUpdatedTime>, "SetUserSystemClockAutomaticCorrectionUpdatedTime"},
         {154, nullptr, "GetAccountOnlineStorageSettings"},
         {155, nullptr, "SetAccountOnlineStorageSettings"},
-        {156, C<&ISystemSettingsServer::GetPctlReadyFlag>, "GetPctlReadyFlag"},
-        {157, C<&ISystemSettingsServer::SetPctlReadyFlag>, "SetPctlReadyFlag"},
+        {156, nullptr, "GetPctlReadyFlag"},
+        {157, nullptr, "SetPctlReadyFlag"},
         {158, nullptr, "GetAnalogStickUserCalibrationL"},
         {159, nullptr, "SetAnalogStickUserCalibrationL"},
         {160, nullptr, "GetAnalogStickUserCalibrationR"},
@@ -297,7 +301,7 @@ ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
         {168, nullptr, "GetThemeId"},
         {169, nullptr, "SetThemeId"},
         {170, C<&ISystemSettingsServer::GetChineseTraditionalInputMethod>, "GetChineseTraditionalInputMethod"},
-        {171, C<&ISystemSettingsServer::SetChineseTraditionalInputMethod>, "SetChineseTraditionalInputMethod"},
+        {171, nullptr, "SetChineseTraditionalInputMethod"},
         {172, nullptr, "GetPtmCycleCountReliability"},
         {173, nullptr, "SetPtmCycleCountReliability"},
         {174, C<&ISystemSettingsServer::GetHomeMenuScheme>, "GetHomeMenuScheme"},
@@ -328,15 +332,15 @@ ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
         {199, nullptr, "GetButtonConfigRegisteredSettings"},
         {200, nullptr, "SetButtonConfigRegisteredSettings"},
         {201, C<&ISystemSettingsServer::GetFieldTestingFlag>, "GetFieldTestingFlag"},
-        {202, C<&ISystemSettingsServer::SetFieldTestingFlag>, "SetFieldTestingFlag"},
+        {202, nullptr, "SetFieldTestingFlag"},
         {203, C<&ISystemSettingsServer::GetPanelCrcMode>, "GetPanelCrcMode"},
         {204, C<&ISystemSettingsServer::SetPanelCrcMode>, "SetPanelCrcMode"},
         {205, nullptr, "GetNxControllerSettingsEx"},
         {206, nullptr, "SetNxControllerSettingsEx"},
-        {207, C<&ISystemSettingsServer::GetHearingProtectionSafeguardFlag>, "GetHearingProtectionSafeguardFlag"},
-        {208, C<&ISystemSettingsServer::SetHearingProtectionSafeguardFlag>, "SetHearingProtectionSafeguardFlag"},
-        {209, C<&ISystemSettingsServer::GetHearingProtectionSafeguardRemainingTime>, "GetHearingProtectionSafeguardRemainingTime"},
-        {210, C<&ISystemSettingsServer::SetHearingProtectionSafeguardRemainingTime>, "SetHearingProtectionSafeguardRemainingTime"},
+        {207, nullptr, "GetHearingProtectionSafeguardFlag"},
+        {208, nullptr, "SetHearingProtectionSafeguardFlag"},
+        {209, nullptr, "GetHearingProtectionSafeguardRemainingTime"},
+        {210, nullptr, "SetHearingProtectionSafeguardRemainingTime"},
         {221, nullptr, "GetForceMonauralOutputFlag"}, //17.0.0+
         {222, nullptr, "SetForceMonauralOutputFlag"}, //17.0.0+
         {251, nullptr, "GetAccountIdentificationSettings"}, //18.0.0+
@@ -346,8 +350,8 @@ ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
         {282, nullptr, "ConvertToProductModel"}, //20.0.0+
         {283, nullptr, "ConvertToProductModelName"}, //20.0.0+
         {289, nullptr, "GetDefaultAccountIdentificationFlagSet"}, //20.0.0+
-        {300, C<&ISystemSettingsServer::AcquirePushNotificationDirtyFlagEventHandle>, "AcquirePushNotificationDirtyFlagEventHandle"}, //20.0.0+
-        {301, C<&ISystemSettingsServer::GetPushNotificationDirtyFlags>, "GetPushNotificationDirtyFlags"}, //20.0.0+
+        {300, nullptr, "AcquirePushNotificationDirtyFlagEventHandle"}, //20.0.0+
+        {301, nullptr, "GetPushNotificationDirtyFlags"}, //20.0.0+
         {306, nullptr, "GetPinCodeReregistrationGuideAccounts"}, //20.0.0+
         {307, nullptr, "SetPinCodeReregistrationGuideAccounts"}, //20.0.0+
         {315, C<&ISystemSettingsServer::GetHttpAuthConfigs>, "GetHttpAuthConfigs"}, //21.0.0+
@@ -359,33 +363,24 @@ ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
 
     RegisterHandlers(functions);
 
-    m_push_notification_event = m_service_context.CreateEvent("set:sys:PushNotificationDirtyFlag");
-
     SetupSettings();
 
-    // The stored settings own the region and the EULA; the host's region setting only seeds a new NAND's
-    // global. After the first-time setup the stored region is the one in force.
-    if (m_system_settings.initial_launch_settings_packed.flags.InitialLaunchCompletionFlag.Value() != 0) {
-        SyncGlobalRegionFromCode(m_system_settings.region_code);
-    }
+    m_system_settings.region_code =
+        static_cast<SystemRegionCode>(::Settings::values.region_index.GetValue());
+
+    // TODO: Remove this when starter applet is fully functional
+    EulaVersion eula_version{
+        .version = 0x10000,
+        .region_code = m_system_settings.region_code,
+        .clock_type = EulaVersionClockType::SteadyClock,
+        .system_clock_context = m_system_settings.user_system_clock_context,
+    };
+    m_system_settings.eula_versions[0] = eula_version;
+    m_system_settings.eula_version_count = 1;
 }
 
 ISystemSettingsServer::~ISystemSettingsServer() {
-    m_service_context.CloseEvent(m_push_notification_event);
     SetSaveNeeded();
-}
-
-Result ISystemSettingsServer::AcquirePushNotificationDirtyFlagEventHandle(
-    OutCopyHandle<Kernel::KReadableEvent> out_event) {
-    LOG_DEBUG(Service_SET, "called");
-    *out_event = &m_push_notification_event->GetReadableEvent();
-    R_SUCCEED();
-}
-
-Result ISystemSettingsServer::GetPushNotificationDirtyFlags(Out<u64> out_flags) {
-    LOG_DEBUG(Service_SET, "called");
-    *out_flags = 0;
-    R_SUCCEED();
 }
 
 bool ISystemSettingsServer::LoadSettingsFile(std::filesystem::path& path, auto&& default_func) {
@@ -491,36 +486,13 @@ bool ISystemSettingsServer::StoreSettingsFile(std::filesystem::path& path, auto&
     }
     file.close();
 
-    const auto settings_dat_file = settings_base.replace_extension("dat");
-    std::error_code ec;
-    for (int attempt = 0; attempt < 5; ++attempt) {
-        ec.clear();
-        std::filesystem::rename(settings_tmp_file, settings_dat_file, ec);
-        if (!ec) {
-            return true;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    std::filesystem::rename(settings_tmp_file, settings_base.replace_extension("dat"));
 
-    LOG_ERROR(Service_SET, "Failed to rename {} to {}: {}",
-              Common::FS::PathToUTF8String(settings_tmp_file),
-              Common::FS::PathToUTF8String(settings_dat_file), ec.message());
-    return false;
+    return true;
 }
 
 Result ISystemSettingsServer::SetLanguageCode(LanguageCode language_code) {
     LOG_INFO(Service_SET, "called, language_code={}", language_code);
-
-    // A code outside the console's language list is refused and nothing is stored, as the Ryujinx
-    // Harbor answers (ISystemSettingsServer.cs SetLanguageCode).
-    if (std::find(available_language_codes.begin(), available_language_codes.end(),
-                  language_code) == available_language_codes.end()) {
-        LOG_UNKNOWN_CONTRACT(Service_SET,
-                             "set:sys SetLanguageCode(0x{:016X}) is not a known language code; not "
-                             "stored, answered LanguageOutOfRange",
-                             static_cast<u64>(language_code));
-        R_THROW(ResultLanguageOutOfRange);
-    }
 
     m_system_settings.language_code = language_code;
     SyncGlobalLanguageFromCode(language_code);
@@ -532,14 +504,30 @@ Result ISystemSettingsServer::GetFirmwareVersion(
     OutLargeData<FirmwareVersionFormat, BufferAttr_HipcPointer> out_firmware_data) {
     LOG_DEBUG(Service_SET, "called");
 
-    R_RETURN(GetFirmwareVersionImpl(*out_firmware_data, system, GetFirmwareVersionType::Version1));
+    R_RETURN(GetCachedFirmwareVersion(*out_firmware_data, GetFirmwareVersionType::Version1));
 }
 
 Result ISystemSettingsServer::GetFirmwareVersion2(
     OutLargeData<FirmwareVersionFormat, BufferAttr_HipcPointer> out_firmware_data) {
     LOG_DEBUG(Service_SET, "called");
 
-    R_RETURN(GetFirmwareVersionImpl(*out_firmware_data, system, GetFirmwareVersionType::Version2));
+    R_RETURN(GetCachedFirmwareVersion(*out_firmware_data, GetFirmwareVersionType::Version2));
+}
+
+Result ISystemSettingsServer::GetCachedFirmwareVersion(FirmwareVersionFormat& out_firmware,
+                                                       GetFirmwareVersionType type) {
+    if (!m_firmware_version) {
+        FirmwareVersionFormat resolved{};
+        R_TRY(GetFirmwareVersionImpl(resolved, system, GetFirmwareVersionType::Version2));
+        m_firmware_version = resolved;
+    }
+    out_firmware = *m_firmware_version;
+    // GetFirmwareVersion (as opposed to GetFirmwareVersion2) zeroes REVISION_MINOR, as
+    // GetFirmwareVersionImpl does for Version1.
+    if (type == GetFirmwareVersionType::Version1) {
+        out_firmware.revision_minor = 0;
+    }
+    R_SUCCEED();
 }
 
 Result ISystemSettingsServer::GetLockScreenFlag(Out<bool> out_lock_screen_flag) {
@@ -615,21 +603,6 @@ Result ISystemSettingsServer::GetEulaVersions(
         (std::min)(m_system_settings.eula_version_count, static_cast<s32>(out_eula_versions.size()));
     memcpy(out_eula_versions.data(), m_system_settings.eula_versions.data(),
            static_cast<std::size_t>(*out_count) * sizeof(EulaVersion));
-    R_SUCCEED();
-}
-
-// [OpenPak] set:sys 115 (migration asks at start, and aborts on an error): not in a repair process.
-Result ISystemSettingsServer::GetInRepairProcessEnableFlag(Out<bool> out_enabled) {
-    LOG_DEBUG(Service_SET, "called");
-    *out_enabled = false;
-    R_SUCCEED();
-}
-
-// [OpenPak] set:sys 141 (nim asks at start, and aborts on an error): the time repair reviser is not
-// pending here.
-Result ISystemSettingsServer::GetRequiresRunRepairTimeReviser(Out<bool> out_requires) {
-    LOG_DEBUG(Service_SET, "called");
-    *out_requires = false;
     R_SUCCEED();
 }
 
@@ -749,58 +722,7 @@ static std::vector<u8> ToBytes(const T& value) {
 using Settings =
     std::map<std::string, std::map<std::string, std::vector<u8>, std::less<>>, std::less<>>;
 
-// [OpenPak] The firmware's own default item values: system data 0100000000000818
-// (FirmwareDebugSettings), one file of {u32 key_len, "category!name\0", u8 type, u32 value_len,
-// value} records after a u32 size. Harbor's entries below stay in front; every other item comes from
-// here, so the firmware's modules find what they read at start (an absent item is a guest abort).
-static const Settings& FirmwareDefaultSettings(Core::System& system) {
-    static std::once_flag once;
-    static Settings items;
-    std::call_once(once, [&system] {
-        constexpr u64 FirmwareDebugSettingsId = 0x0100000000000818;
-        const auto* bis_system = system.GetFileSystemController().GetSystemNANDContents();
-        const auto nca = bis_system != nullptr
-                             ? bis_system->GetEntry(FirmwareDebugSettingsId, FileSys::ContentRecordType::Data)
-                             : nullptr;
-        const auto nca_romfs = nca ? nca->GetRomFS() : nullptr;
-        const auto romfs = nca_romfs ? FileSys::ExtractRomFS(nca_romfs) : nullptr;
-        const auto file = romfs ? romfs->GetFile("file") : nullptr;
-        if (!file) {
-            LOG_WARNING(Service_SET, "firmware default settings (0100000000000818) not installed; only Harbor's table answers");
-            return;
-        }
-        const auto data = file->ReadAllBytes();
-        std::size_t pos = 4;
-        std::size_t count = 0;
-        while (pos + 4 <= data.size()) {
-            u32 key_len{};
-            std::memcpy(&key_len, data.data() + pos, 4);
-            pos += 4;
-            if (pos + key_len + 5 > data.size()) {
-                break;
-            }
-            std::string key(reinterpret_cast<const char*>(data.data() + pos), key_len);
-            key.resize(std::strlen(key.c_str()));
-            pos += key_len + 1; // the key and its type byte
-            u32 value_len{};
-            std::memcpy(&value_len, data.data() + pos, 4);
-            pos += 4;
-            if (pos + value_len > data.size()) {
-                break;
-            }
-            if (const auto bang = key.find('!'); bang != std::string::npos) {
-                items[key.substr(0, bang)][key.substr(bang + 1)] =
-                    std::vector<u8>(data.begin() + pos, data.begin() + pos + value_len);
-                ++count;
-            }
-            pos += value_len;
-        }
-        LOG_INFO(Service_SET, "firmware default settings: {} items from 0100000000000818", count);
-    });
-    return items;
-}
-
-static Settings GetSettings(Core::System* system = nullptr) {
+static Settings GetSettings() {
     Settings ret;
 
     // AM
@@ -832,17 +754,6 @@ static Settings GetSettings(Core::System* system = nullptr) {
     ret["hid_debug"]["disabled_features_per_id"] = std::vector<u8>(0xa8);
     ret["hid_debug"]["touch_firmware_auto_update_disabled"] = ToBytes(bool{false});
 
-    // npns: the firmware's own program reads it at start-up and throws a fatal error without it.
-    ret["npns"]["background_processing"] = ToBytes(bool{true});
-    // [OpenPak] Not in the firmware's archive; the modules read it at start.
-    ret["pl.authorization"]["function_blacklist_system_data_debug_mode"] = ToBytes(bool{false});
-
-    // [OpenPak] omm's handheld dimming time for the "Never" auto-sleep plan (plan 5; the
-    // firmware's default is 300 s). 0 is no dimming, as omm reads it: with Auto-Sleep "Never",
-    // Harbor's screen never dims on its own timer (the host owns that). The other plans keep the
-    // firmware's values.
-    ret["idle"]["handheld_dim_time_level_5"] = ToBytes(s32{0});
-
     // Mii
     ret["mii"]["is_db_test_mode_enabled"] = ToBytes(bool{false});
 
@@ -851,20 +762,7 @@ static Settings GetSettings(Core::System* system = nullptr) {
 
     // Error
     ret["err"]["applet_auto_close"] = ToBytes(bool{false});
-    // The firmware's nim authenticates an application to the shop (a Nintendo Account authorization,
-    // acc 150) before a title's first shop service access; there is no Nintendo shop here and the
-    // authorization is not implemented, so nim is told to skip it (Stumble Guys: 2511-8191).
-    ret["nim.config"]["skip_application_authentication_on_shop_service_access"] = ToBytes(bool{true});
 
-    // [OpenPak] Everything the firmware defines and Harbor does not override.
-    if (system != nullptr) {
-        for (const auto& [category, names] : FirmwareDefaultSettings(*system)) {
-            auto& into = ret[category];
-            for (const auto& [name, value] : names) {
-                into.try_emplace(name, value);
-            }
-        }
-    }
     return ret;
 }
 
@@ -878,16 +776,12 @@ Result ISystemSettingsServer::GetSettingsItemValueSize(
 
     *out_size = 0;
 
-    auto settings{GetSettings(&system)};
+    auto settings{GetSettings()};
     if (settings.contains(setting_category) && settings[setting_category].contains(setting_name)) {
         *out_size = settings[setting_category][setting_name].size();
-    } else {
-        // A key Eden does not carry answers success and size 0, as the Ryujinx Harbor answers:
-        // qlaunch aborts on a failure here (the connection test's netdiag overrides).
-        LOG_UNKNOWN_CONTRACT(Service_SET,
-                             "set:sys GetSettingsItemValueSize {}!{} missing, answered size 0",
-                             setting_category, setting_name);
     }
+
+    R_UNLESS(*out_size != 0, ResultUnknown);
     R_SUCCEED();
 }
 
@@ -900,16 +794,6 @@ Result ISystemSettingsServer::GetSettingsItemValue(
 
     LOG_INFO(Service_SET, "called, category={}, name={}", setting_category, setting_name);
 
-    const auto settings{GetSettings(&system)};
-    if (!settings.contains(setting_category) ||
-        !settings.at(setting_category).contains(setting_name)) {
-        // As GetSettingsItemValueSize: success, nothing written, size 0.
-        LOG_UNKNOWN_CONTRACT(Service_SET,
-                             "set:sys GetSettingsItemValue {}!{} missing, answered size 0",
-                             setting_category, setting_name);
-        *out_size = 0;
-        R_SUCCEED();
-    }
     R_RETURN(GetSettingsItemValueImpl(out_data, *out_size, setting_category, setting_name));
 }
 
@@ -996,60 +880,6 @@ Result ISystemSettingsServer::SetAudioOutputMode(AudioOutputModeTarget target,
     R_SUCCEED();
 }
 
-// The console's volume per output (the audio sysmodule's store; audctl restores it at boot).
-// Eden's settings file had these records zeroed, so a record Harbor wrote carries a mark in its
-// last padding byte: an unmarked record is one never stored, which the guest reads as zeros.
-namespace {
-constexpr u8 AudioVolumeStoredMark = 0x48;
-
-std::array<u8, 0x8>* AudioVolumeRecord(SystemSettings& settings, AudioVolumeTarget target) {
-    switch (static_cast<u32>(target)) {
-    case 0:
-        return &settings.audio_volume_type0;
-    case 1:
-        return &settings.audio_volume_type1;
-    case 2:
-        return &settings.audio_volume_type2;
-    default:
-        return nullptr;
-    }
-}
-} // namespace
-
-Result ISystemSettingsServer::GetAudioVolume(Out<AudioVolume> out_volume,
-                                             AudioVolumeTarget target) {
-    const auto* record = AudioVolumeRecord(m_system_settings, target);
-    R_UNLESS(record != nullptr, ResultUnknown);
-    std::memcpy(out_volume.Get(), record->data(), sizeof(AudioVolume));
-    std::memset(reinterpret_cast<u8*>(out_volume.Get()) + 5, 0, 3);
-    LOG_DEBUG(Service_SET, "called, target={}, volume={}, flags={:#x}", static_cast<u32>(target),
-              out_volume->volume, out_volume->flags);
-    R_SUCCEED();
-}
-
-Result ISystemSettingsServer::SetAudioVolume(AudioVolume volume, AudioVolumeTarget target) {
-    auto* record = AudioVolumeRecord(m_system_settings, target);
-    R_UNLESS(record != nullptr, ResultUnknown);
-    LOG_INFO(Service_SET, "called, target={}, volume={}, flags={:#x}", static_cast<u32>(target),
-             volume.volume, volume.flags);
-    std::memcpy(record->data(), &volume, 5);
-    (*record)[5] = 0;
-    (*record)[6] = 0;
-    (*record)[7] = AudioVolumeStoredMark;
-    SetSaveNeeded();
-    R_SUCCEED();
-}
-
-std::optional<AudioVolume> ISystemSettingsServer::GetStoredAudioVolume(AudioVolumeTarget target) {
-    const auto* record = AudioVolumeRecord(m_system_settings, target);
-    if (record == nullptr || (*record)[7] != AudioVolumeStoredMark) {
-        return std::nullopt;
-    }
-    AudioVolume volume{};
-    std::memcpy(&volume, record->data(), 5);
-    return volume;
-}
-
 Result ISystemSettingsServer::GetSpeakerAutoMuteFlag(
     Out<bool> out_force_mute_on_headphone_removed) {
     LOG_INFO(Service_SET, "called, force_mute_on_headphone_removed={}",
@@ -1112,16 +942,6 @@ Result ISystemSettingsServer::SetDeviceTimeZoneLocationName(
 
 Result ISystemSettingsServer::SetRegionCode(SystemRegionCode region_code) {
     LOG_INFO(Service_SET, "called, region_code={}", region_code);
-
-    // A region outside Japan..Taiwan (0-6) is not stored and still answers success, as the Ryujinx
-    // Harbor answers (ISystemSettingsServer.cs SetRegionCode).
-    if (static_cast<u32>(region_code) > static_cast<u32>(::Settings::Region::Taiwan)) {
-        LOG_UNKNOWN_CONTRACT(Service_SET,
-                             "set:sys SetRegionCode({}) is outside the known region codes; not "
-                             "stored, answered Success",
-                             static_cast<s32>(region_code));
-        R_SUCCEED();
-    }
 
     m_system_settings.region_code = region_code;
     SyncGlobalRegionFromCode(region_code);
@@ -1191,24 +1011,82 @@ Result ISystemSettingsServer::SetPrimaryAlbumStorage(PrimaryAlbumStorage primary
     R_SUCCEED();
 }
 
-// The battery lot and the serial number come from this NAND's calibration binary, as a console's
-// settings read them from its PRODINFO partition. Never logged.
+static void Fill3DS_CRC(u32 d, char* data) {
+    std::array<u8, 10> digits = {
+        u8((d / 1000000000) % 100),
+        u8((d / 100000000) % 10),
+        u8((d / 10000000) % 10),
+        u8((d / 1000000) % 10),
+        u8((d / 100000) % 10),
+        u8((d / 10000) % 10),
+        u8((d / 1000) % 10),
+        u8((d / 100) % 10),
+        u8((d / 10) % 10),
+        u8(d % 10),
+    };
+    // Normalize to retail values
+    std::array<u8, 4> retail_digits = { 1, 4, 5, 7 };
+    digits[0] = retail_digits[(d % 10) % 4];
+    digits[1] = 0;
+    //
+    for (size_t i = 0; i < sizeof(digits); ++i)
+        data[i] = char(digits[i] + '0');
+    u8 sum_odd = 0, sum_even = 0;
+    for (size_t i = 0; i < sizeof(digits); i += 2) {
+        sum_odd += digits[i + 0];
+        sum_even += digits[i + 1];
+    }
+    u8 sum_digit = u8(((sum_even * 3) + sum_odd) % 10);
+    if (sum_digit != 0)
+        sum_digit = 10 - sum_digit;
+    data[sizeof(digits)] = char(sum_digit + '0');
+}
 
 Result ISystemSettingsServer::GetBatteryLot(Out<BatteryLot> out_battery_lot) {
     LOG_INFO(Service_SET, "called");
-    const auto lot = Harbor::Calibration::Get().BlockData(Harbor::Cal0::BatteryLot);
-    *out_battery_lot = {};
-    std::memcpy(out_battery_lot->lot_number.data(), lot.data(),
-                std::min(lot.size(), out_battery_lot->lot_number.size()));
+    *out_battery_lot = []{
+        u32 d = ::Settings::values.serial_battery.GetValue();
+        BatteryLot c{};
+        c.lot_number[0] = 'B';
+        c.lot_number[1] = 'H';
+        c.lot_number[2] = 'A';
+        c.lot_number[3] = 'C';
+        // TODO: what do the letters mean?
+        c.lot_number[4] = 'H';
+        c.lot_number[5] = 'Z';
+        c.lot_number[6] = 'Z';
+        c.lot_number[7] = 'A';
+        c.lot_number[8] = 'D';
+        c.lot_number[9] = char(((d / 100000) % 26) + 'A');
+        Fill3DS_CRC(d, c.lot_number.data() + 10);
+        return c;
+    }();
     R_SUCCEED();
 }
 
 Result ISystemSettingsServer::GetSerialNumber(Out<SerialNumber> out_console_serial) {
-    const std::string serial = Harbor::Calibration::Get().SerialNumber();
-    LOG_INFO(Service_SET, "called, serial {}", serial.empty() ? "missing" : "present");
-    *out_console_serial = {};
-    std::memcpy(out_console_serial->serial_number.data(), serial.data(),
-                std::min(serial.size(), out_console_serial->serial_number.size() - 1));
+    LOG_INFO(Service_SET, "called");
+    *out_console_serial = []{
+        u32 d = ::Settings::values.serial_unit.GetValue();
+        SerialNumber c{};
+        c.serial_number[0] = 'X';
+        c.serial_number[1] = 'A';
+        c.serial_number[2] = [] {
+            // Adding another setting would be tedious so... let's just reuse region_index :)
+            switch (::Settings::values.region_index.GetValue()) {
+            case ::Settings::Region::Japan: return 'J';
+            case ::Settings::Region::Usa: return 'W';
+            case ::Settings::Region::Europe: return 'E';
+            case ::Settings::Region::Australia: return 'M'; //pretend its Malaysia
+            case ::Settings::Region::China:
+            case ::Settings::Region::Taiwan: return 'C';
+            case ::Settings::Region::Korea: return 'K';
+            default: return 'W';
+            }
+        }();
+        Fill3DS_CRC(d, c.serial_number.data() + 3);
+        return c;
+    }();
     R_SUCCEED();
 }
 
@@ -1342,7 +1220,7 @@ Result ISystemSettingsServer::SetDeviceNickName(
     InLargeData<std::array<u8, 0x80>, BufferAttr_HipcMapAlias> device_name_buffer) {
     const std::string device_name = Common::StringFromBuffer(*device_name_buffer);
 
-    LOG_INFO(Service_SET, "called, device_name={}", Common::RedactLength(device_name));
+    LOG_INFO(Service_SET, "called, device_name={}", device_name);
 
     ::Settings::values.device_name = device_name;
     R_SUCCEED();
@@ -1599,69 +1477,6 @@ Result ISystemSettingsServer::GetFieldTestingFlag(Out<bool> out_field_testing_fl
     R_SUCCEED();
 }
 
-Result ISystemSettingsServer::SetFieldTestingFlag(bool field_testing_flag) {
-    LOG_INFO(Service_SET, "called, field_testing_flag={}", field_testing_flag);
-
-    m_system_settings.field_testing_flag = field_testing_flag;
-    SetSaveNeeded();
-    R_SUCCEED();
-}
-
-Result ISystemSettingsServer::GetPctlReadyFlag(Out<u64> out_pctl_ready_flag) {
-    LOG_INFO(Service_SET, "called");
-
-    *out_pctl_ready_flag = m_system_settings.pctl_ready_flag;
-    R_SUCCEED();
-}
-
-Result ISystemSettingsServer::SetPctlReadyFlag(u64 pctl_ready_flag) {
-    LOG_INFO(Service_SET, "called");
-
-    m_system_settings.pctl_ready_flag = pctl_ready_flag;
-    SetSaveNeeded();
-    R_SUCCEED();
-}
-
-Result ISystemSettingsServer::SetChineseTraditionalInputMethod(
-    ChineseTraditionalInputMethod chinese_traditional_input_method) {
-    LOG_INFO(Service_SET, "called, chinese_traditional_input_method={}",
-             chinese_traditional_input_method);
-
-    m_system_settings.chinese_traditional_input_method = chinese_traditional_input_method;
-    SetSaveNeeded();
-    R_SUCCEED();
-}
-
-Result ISystemSettingsServer::GetHearingProtectionSafeguardFlag(Out<bool> out_flag) {
-    LOG_INFO(Service_SET, "called");
-
-    *out_flag = m_system_settings.hearing_protection_safeguard_flag;
-    R_SUCCEED();
-}
-
-Result ISystemSettingsServer::SetHearingProtectionSafeguardFlag(bool flag) {
-    LOG_INFO(Service_SET, "called, flag={}", flag);
-
-    m_system_settings.hearing_protection_safeguard_flag = flag;
-    SetSaveNeeded();
-    R_SUCCEED();
-}
-
-Result ISystemSettingsServer::GetHearingProtectionSafeguardRemainingTime(Out<s64> out_time) {
-    LOG_INFO(Service_SET, "called");
-
-    *out_time = m_system_settings.hearing_protection_safeguard_remaining_time;
-    R_SUCCEED();
-}
-
-Result ISystemSettingsServer::SetHearingProtectionSafeguardRemainingTime(s64 time) {
-    LOG_INFO(Service_SET, "called, time={}", time);
-
-    m_system_settings.hearing_protection_safeguard_remaining_time = time;
-    SetSaveNeeded();
-    R_SUCCEED();
-}
-
 Result ISystemSettingsServer::GetPanelCrcMode(Out<s32> out_panel_crc_mode) {
     LOG_INFO(Service_SET, "called, panel_crc_mode={}", m_system_settings.panel_crc_mode);
 
@@ -1720,41 +1535,6 @@ void ISystemSettingsServer::SetupSettings() {
     if (!LoadSettingsFile(appln_dir, []() { return DefaultApplnSettings(); })) {
         ASSERT(false);
     }
-
-    MigrateNoSelfSleep(system_dir);
-}
-
-// [OpenPak] Harbor never sleeps or dims on its own timer (the host owns both). Every console,
-// new or existing, is moved once to what an owner can choose on a console: Auto-Sleep "Never" in
-// both modes and Screen Burn-in Reduction off (the dimming time of the Never plan is the
-// idle!handheld_dim_time_level_5 item, 0). The marker keeps it to once, so a value the user picks
-// in System Settings afterwards is stored and kept.
-void ISystemSettingsServer::MigrateNoSelfSleep(const std::filesystem::path& system_dir) {
-    const auto marker = system_dir / "harbor-no-self-sleep-v1";
-    if (Common::FS::Exists(marker)) {
-        return;
-    }
-    auto& sleep = m_system_settings.sleep_settings;
-    auto& tv = m_system_settings.tv_settings;
-    LOG_INFO(Service_SET,
-             "migration: no self-sleep: handheld plan {} -> {}, console plan {} -> {}, TV flags "
-             "{:#x} -> {:#x} (burn-in reduction off)",
-             static_cast<u32>(sleep.handheld_sleep_plan), static_cast<u32>(HandheldSleepPlan::Never),
-             static_cast<u32>(sleep.console_sleep_plan), static_cast<u32>(ConsoleSleepPlan::Never),
-             tv.flags.raw, tv.flags.raw & ~(1u << 3));
-    sleep.handheld_sleep_plan = HandheldSleepPlan::Never;
-    sleep.console_sleep_plan = ConsoleSleepPlan::Never;
-    tv.flags.PreventsScreenBurnIn.Assign(0);
-    auto dir = system_dir;
-    if (!StoreSettingsFile(dir, m_system_settings)) {
-        LOG_ERROR(Service_SET, "migration: no self-sleep: the system settings were not stored");
-        return;
-    }
-    Common::FS::IOFile file{marker, Common::FS::FileAccessMode::Write,
-                            Common::FS::FileType::TextFile};
-    if (!file.IsOpen()) {
-        LOG_ERROR(Service_SET, "migration: no self-sleep: marker not written; it runs again");
-    }
 }
 
 void ISystemSettingsServer::StoreSettings() {
@@ -1787,14 +1567,11 @@ void ISystemSettingsServer::SetSaveNeeded() {
 Result ISystemSettingsServer::GetSettingsItemValueImpl(std::span<u8> out_value, u64& out_size,
                                                        const std::string& category,
                                                        const std::string& name) {
-    auto settings{GetSettings(&system)};
+    auto settings{GetSettings()};
     R_UNLESS(settings.contains(category) && settings[category].contains(name), ResultUnknown);
 
-    // A guest buffer smaller than the value gets what fits, and the size copied.
-    if (out_value.size() < settings[category][name].size()) {
-        LOG_WARNING(Service_SET, "{}!{} is {} bytes, the buffer {}; copied what fits", category,
-                    name, settings[category][name].size(), out_value.size());
-    }
+    ASSERT_MSG(out_value.size() >= settings[category][name].size(),
+               "Stored type is bigger than requested type");
     out_size = std::min<u64>(settings[category][name].size(), out_value.size());
     std::memcpy(out_value.data(), settings[category][name].data(), out_size);
     R_SUCCEED();

@@ -6,10 +6,9 @@
 
 #include <algorithm>
 #include <limits>
-#include <fstream>
-#include <nlohmann/json.hpp>
 #include <random>
 #include <regex>
+#include <utility>
 #include <openssl/evp.h>
 #include "common/assert.h"
 #include "common/fs/path_util.h"
@@ -18,18 +17,17 @@
 #include "common/random.h"
 #include "common/string_util.h"
 #include "core/crypto/key_manager.h"
+#include "core/crypto/ncz_decompressor.h"
 #include "core/file_sys/card_image.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/nca_metadata.h"
-#include "core/file_sys/partition_filesystem.h"
-#include "core/file_sys/partition_filesystem.h"
 #include "core/file_sys/registered_cache.h"
+#include "core/file_sys/duo_external_content_index.h" // Eden Duo
 #include "core/file_sys/romfs.h"
 #include "core/file_sys/submission_package.h"
 #include "core/file_sys/vfs/vfs_concat.h"
-#include "core/file_sys/vfs/vfs_offset.h"
 #include "core/loader/loader.h"
 
 namespace FileSys {
@@ -38,7 +36,7 @@ namespace FileSys {
 constexpr size_t VFS_RC_LARGE_COPY_BLOCK = 0x400000;
 
 std::string ContentProviderEntry::DebugInfo() const {
-    return fmt::format("title_id={:016X}, content_type={:02X}", title_id, static_cast<u8>(type));
+    return std::format("title_id={:016X}, content_type={:02X}", title_id, static_cast<u8>(type));
 }
 
 bool operator<(const ContentProviderEntry& lhs, const ContentProviderEntry& rhs) {
@@ -73,20 +71,16 @@ static std::string GetRelativePathFromNcaID(const std::array<u8, 16>& nca_id, bo
     const auto nca_str = Common::HexToString(nca_id, second_hex_upper);
 
     if (!within_two_digit) {
-        const auto format_str = fmt::runtime(cnmt_suffix ? "{}.cnmt.nca" : "/{}.nca");
-        return fmt::format(format_str, nca_str);
+        return cnmt_suffix ? std::format("{}.cnmt.nca", nca_str) : std::format("/{}.nca", nca_str);
     }
 
     Core::Crypto::SHA256Hash hash{};
     u32 hash_len = 0;
     EVP_Digest(nca_id.data(), nca_id.size(), hash.data(), &hash_len, EVP_sha256(), nullptr);
 
-    const auto format_str =
-        fmt::runtime(cnmt_suffix ? "/000000{:02X}/{}.cnmt.nca" : "/000000{:02X}/{}.nca");
-
     LOG_DEBUG(Loader, "Decoded {} bytes, nca id {}", hash_len, nca_str);
 
-    return fmt::format(format_str, hash[0], nca_str);
+    return cnmt_suffix ? std::format("/000000{:02X}/{}.cnmt.nca", hash[0], nca_str) : std::format("/000000{:02X}/{}.nca", hash[0], nca_str);
 }
 
 static std::string GetCNMTName(TitleType type, u64 title_id) {
@@ -108,7 +102,7 @@ static std::string GetCNMTName(TitleType type, u64 title_id) {
         index -= static_cast<std::size_t>(TitleType::Application) -
                  static_cast<std::size_t>(TitleType::FirmwarePackageB);
     }
-    return fmt::format("{}_{:016x}.cnmt", TITLE_TYPE_NAMES[index], title_id);
+    return std::format("{}_{:016x}.cnmt", TITLE_TYPE_NAMES[index], title_id);
 }
 
 static std::shared_ptr<NSP> OpenContainerAsNsp(const VirtualFile& file, Loader::FileType type) {
@@ -161,6 +155,25 @@ static std::shared_ptr<NSP> OpenContainerAsNsp(const VirtualFile& file, Loader::
     }
 
     return nullptr;
+}
+
+// Checks that every .ncz entry in the container is NCZBLOCK. Solid NCZ has no random access,
+// and the whole point of this build is to reject it at scan time so such files never appear
+// in the game list. Containers without any .ncz (plain NSP/XCI) pass through.
+static bool ContainerIsFullyBlockCompressed(const std::shared_ptr<NSP>& nsp) {
+    if (!nsp) {
+        return false;
+    }
+    for (const auto& entry : nsp->GetFiles()) {
+        const auto name = entry->GetName();
+        if (name.size() < 4 || name.substr(name.size() - 4) != ".ncz") {
+            continue;
+        }
+        if (!Core::Crypto::IsBlockCompressedNCZ(entry)) {
+            return false; // solid NCZ -> reject the whole container
+        }
+    }
+    return true; // no .ncz at all, or all block-compressed
 }
 
 template <typename Callback>
@@ -291,37 +304,17 @@ static void UpsertExternalVersionEntry(std::vector<ExternalUpdateEntry>& multi_v
     }
 }
 
-// The host path of a file opened from the host filesystem; empty for a file inside a container.
-static std::string HostPathOf(const VirtualFile& file) {
-    return file != nullptr ? file->GetHostPath() : std::string{};
-}
-
-static bool BelongsTo(u64 title_id, u64 application_id) {
-    return GetBaseTitleID(title_id) == GetBaseTitleID(application_id);
-}
-
-// Forgets the source files that hold nothing but the application's titles.
-static void RemoveApplicationSources(ContentSourceFiles& sources, u64 application_id) {
-    std::erase_if(sources, [application_id](const auto& source) {
-        return std::all_of(source.second.begin(), source.second.end(),
-                           [application_id](u64 id) { return BelongsTo(id, application_id); });
-    });
-}
-
 template <typename EntryMap, typename VersionMap>
 static bool AddExternalEntriesFromContainer(const std::shared_ptr<NSP>& nsp, EntryMap& entries,
                                             VersionMap& versions,
-                                            std::vector<ExternalUpdateEntry>& multi_version_entries,
-                                            std::set<u64>* title_ids = nullptr) {
+                                            std::vector<ExternalUpdateEntry>& multi_version_entries) {
     return ForEachContainerEntry(
         nsp, true, std::nullopt,
-        [&entries, &versions, &multi_version_entries,
-         title_ids](TitleType title_type, ContentRecordType content_type, u64 title_id,
-                    const VirtualFile& file, u32 version, const std::string& version_string) {
+        [&entries, &versions,
+         &multi_version_entries](TitleType title_type, ContentRecordType content_type, u64 title_id,
+                                 const VirtualFile& file, u32 version,
+                                 const std::string& version_string) {
             entries[{title_id, content_type, title_type}] = file;
-            if (title_ids != nullptr) {
-                title_ids->insert(title_id);
-            }
 
             if (title_type == TitleType::Update) {
                 versions[title_id] = version;
@@ -405,14 +398,14 @@ bool PlaceholderCache::Create(const NcaID& id, u64 size) const {
 
     LOG_DEBUG(Loader, "Decoded {} bytes, nca id {}", hash_len, id);
 
-    const auto dirname = fmt::format("000000{:02X}", hash[0]);
+    const auto dirname = std::format("000000{:02X}", hash[0]);
 
     const auto dir2 = GetOrCreateDirectoryRelative(dir, dirname);
 
     if (dir2 == nullptr)
         return false;
 
-    const auto file = dir2->CreateFile(fmt::format("{}.nca", Common::HexToString(id, false)));
+    const auto file = dir2->CreateFile(std::format("{}.nca", Common::HexToString(id, false)));
 
     if (file == nullptr)
         return false;
@@ -433,11 +426,11 @@ bool PlaceholderCache::Delete(const NcaID& id) const {
 
     LOG_DEBUG(Loader, "Decoded {} bytes, nca id {}", hash_len, id);
 
-    const auto dirname = fmt::format("000000{:02X}", hash[0]);
+    const auto dirname = std::format("000000{:02X}", hash[0]);
 
     const auto dir2 = GetOrCreateDirectoryRelative(dir, dirname);
 
-    const auto res = dir2->DeleteFile(fmt::format("{}.nca", Common::HexToString(id, false)));
+    const auto res = dir2->DeleteFile(std::format("{}.nca", Common::HexToString(id, false)));
 
     return res;
 }
@@ -566,11 +559,11 @@ VirtualFile RegisteredCache::OpenFileOrDirectoryConcat(const VirtualDir& open_di
     std::vector<VirtualFile> concat;
     // Since the files are a two-digit hex number, max is FF.
     for (std::size_t i = 0; i < 0x100; ++i) {
-        auto next = nca_dir->GetFile(fmt::format("{:02X}", i));
+        auto next = nca_dir->GetFile(std::format("{:02X}", i));
         if (next != nullptr) {
             concat.push_back(std::move(next));
         } else {
-            next = nca_dir->GetFile(fmt::format("{:02x}", i));
+            next = nca_dir->GetFile(std::format("{:02x}", i));
             if (next != nullptr) {
                 concat.push_back(std::move(next));
             } else {
@@ -836,7 +829,14 @@ std::vector<ContentProviderEntry> RegisteredCache::ListEntriesFilter(
 }
 
 static std::shared_ptr<NCA> GetNCAFromNSPForID(const NSP& nsp, const NcaID& id) {
-    auto file = nsp.GetFile(fmt::format("{}.nca", Common::HexToString(id, false)));
+    const auto id_string = Common::HexToString(id, false);
+    auto file = nsp.GetFile(std::format("{}.nca", id_string));
+    if (file == nullptr) {
+        if (auto ncz_file = nsp.GetFile(std::format("{}.ncz", id_string))) {
+            file = Core::Crypto::DecompressNCZForInstall(
+                ncz_file, std::format("{}.nca", id_string));
+        }
+    }
     if (file == nullptr) {
         return nullptr;
     }
@@ -971,7 +971,7 @@ InstallResult RegisteredCache::InstallEntry(const NCA& nca, const CNMTHeader& ba
         .title_id = nca.GetTitleId(),
         .title_version = base_header.title_version,
         .type = base_header.type,
-        .reserved = {},
+        .reserved = base_header.reserved,
         .table_offset = 0x10,
         .number_content_entries = 1,
         .number_meta_entries = 0,
@@ -1125,6 +1125,9 @@ bool RegisteredCache::RawInstallYuzuMeta(const CNMT& cnmt) {
     } else {
         auto out = meta_dir->GetFile(filename);
         CNMT old_cnmt(out);
+        if (old_cnmt.GetPlatform() != cnmt.GetPlatform()) {
+            return false;
+        }
         // Returns true on change
         if (old_cnmt.UnionRecords(cnmt)) {
             out->Resize(0);
@@ -1134,9 +1137,10 @@ bool RegisteredCache::RawInstallYuzuMeta(const CNMT& cnmt) {
         }
     }
     Refresh();
-    return std::find_if(yuzu_meta.begin(), yuzu_meta.end(), [&cnmt](const std::pair<u64, CNMT>& kv) {
-        return kv.second.GetType() == cnmt.GetType() && kv.second.GetTitleID() == cnmt.GetTitleID();
-    }) != yuzu_meta.end();
+
+    const auto it = yuzu_meta.find(cnmt.GetTitleID());
+    return it != yuzu_meta.end() && it->second.GetType() == cnmt.GetType() &&
+           it->second.GetPlatform() == cnmt.GetPlatform();
 }
 
 ContentProviderUnion::~ContentProviderUnion() = default;
@@ -1247,17 +1251,14 @@ const ExternalContentProvider* ContentProviderUnion::GetExternalProvider() const
 ManualContentProvider::~ManualContentProvider() = default;
 
 void ManualContentProvider::AddEntry(TitleType title_type, ContentRecordType content_type, u64 title_id, VirtualFile file) {
-    // A loose NCA opened from the host is its own source file; a container's NCAs are recorded
-    // under the container by AddEntriesFromContainer.
-    if (auto path = HostPathOf(file); !path.empty()) {
-        sources[std::move(path)].insert(title_id);
-    }
+    std::scoped_lock lock{mutex};
     entries.insert_or_assign({title_type, content_type, title_id}, file);
 }
 
 void ManualContentProvider::AddEntryWithVersion(TitleType title_type, ContentRecordType content_type,
                                                 u64 title_id, u32 version,
                                                 const std::string& version_string, VirtualFile file) {
+    std::scoped_lock lock{mutex};
     if (title_type == TitleType::Update) {
         auto it = std::find_if(multi_version_entries.begin(), multi_version_entries.end(), [title_id, version](const ExternalUpdateEntry& entry) {
             return entry.title_id == title_id && entry.version == version;
@@ -1296,221 +1297,36 @@ void ManualContentProvider::AddEntryWithVersion(TitleType title_type, ContentRec
     }
 }
 
-// Cache only container metadata, never keys, tickets or game bytes. Source size and
-// modification time invalidate it; unreadable or malformed caches take the normal parser path.
-template <typename Callback>
-static bool ForEachCachedNSP(const VirtualFile& file, bool only_content,
-                             std::optional<u64> base_program_id, Callback&& add_entry) {
-    using Json = nlohmann::json;
-    auto& keys = Core::Crypto::KeyManager::Instance();
-    const auto host_path = HostPathOf(file);
-    std::filesystem::path cache_path;
-    Json cache;
-    std::error_code error;
-    const auto stamp = std::filesystem::last_write_time(host_path, error);
-    const auto source_size = file->GetSize();
-    if (!host_path.empty() && !error) {
-        Core::Crypto::SHA256Hash hash{};
-        u32 hash_length{};
-        EVP_Digest(host_path.data(), host_path.size(), hash.data(), &hash_length,
-                   EVP_sha256(), nullptr);
-        cache_path = Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) /
-                     "container-metadata-v1" /
-                     fmt::format("{}-{}-{:016X}.json", Common::HexToString(hash),
-                                 only_content ? "content" : "all", base_program_id.value_or(0));
-        try {
-            std::ifstream input(cache_path);
-            if (input) {
-                cache = Json::parse(input);
-            }
-            if (!cache.is_object() || cache.at("schema") != 1 ||
-                cache.at("path") != host_path || cache.at("size") != source_size ||
-                cache.at("mtime") != stamp.time_since_epoch().count()) {
-                cache = nullptr;
-            }
-        } catch (const std::exception&) {
-            cache = nullptr;
-        }
-    }
-
-    const auto decode_file = [&](const Json& row) -> VirtualFile {
-        const auto offset = row.at("offset").get<u64>();
-        const auto size = row.at("size").get<u64>();
-        if (offset > source_size || size > source_size - offset) {
-            throw std::runtime_error("Invalid cached container range");
-        }
-        return std::make_shared<OffsetVfsFile>(file, size, offset,
-                                               row.at("name").get<std::string>());
-    };
-    if (!cache.is_null()) {
-        try {
-            // Validate every row before changing the provider. A damaged cache must not
-            // leave a partial library behind when parsing falls back to the real NSP.
-            const auto& rows = cache.at("entries");
-            const auto& tickets = cache.at("tickets");
-            if (!rows.is_array() || rows.empty() || rows.size() > 4096 ||
-                !tickets.is_array() || tickets.size() > 4096) {
-                throw std::runtime_error("Invalid cached container rows");
-            }
-            struct Entry {
-                TitleType title_type;
-                ContentRecordType content_type;
-                u64 title_id;
-                VirtualFile file;
-                u32 version;
-                std::string version_string;
-            };
-            std::vector<Entry> decoded;
-            for (const auto& row : rows) {
-                const auto title_type = row.at("title_type").get<u32>();
-                const auto content_type = row.at("content_type").get<u32>();
-                if (!((title_type >= 1 && title_type <= 5) ||
-                      (title_type >= 0x80 && title_type <= 0x84)) ||
-                    content_type >= static_cast<u32>(ContentRecordType::Count)) {
-                    throw std::runtime_error("Invalid cached content type");
-                }
-                decoded.push_back({static_cast<TitleType>(title_type),
-                                   static_cast<ContentRecordType>(content_type),
-                                   row.at("title_id").get<u64>(), decode_file(row),
-                                   row.at("version").get<u32>(),
-                                   row.at("version_string").get<std::string>()});
-            }
-            std::vector<VirtualFile> ticket_files;
-            for (const auto& row : tickets) {
-                ticket_files.push_back(decode_file(row));
-            }
-            // Ticket keys still come from the original container, as on a cold scan.
-            for (const auto& ticket_file : ticket_files) {
-                if (!keys.AddTicket(Core::Crypto::Ticket::Read(ticket_file))) {
-                    throw std::runtime_error("Cached container ticket could not be loaded");
-                }
-            }
-            for (const auto& entry : decoded) {
-                add_entry(entry.title_type, entry.content_type, entry.title_id, entry.file,
-                          entry.version, entry.version_string);
-            }
-            LOG_DEBUG(Service_FS, "Container metadata cache hit: {}", file->GetName());
-            return true;
-        } catch (const std::exception&) {
-            // A changed key set, corrupt cache or stale entry is recoverable.
-        }
-    }
-
-    const auto nsp = OpenContainerAsNsp(file, Loader::FileType::NSP);
-    if (!nsp) {
-        LOG_WARNING(Service_FS, "External content: skipped {}: not a readable NSP",
-                    file->GetName());
-        return false;
-    }
-    cache = {{"schema", 1}, {"path", host_path}, {"size", source_size},
-             {"mtime", stamp.time_since_epoch().count()},
-             {"entries", Json::array()}, {"tickets", Json::array()}};
-    bool cacheable = !cache_path.empty();
-    const PartitionFilesystem partition(file);
-    const auto offsets = partition.GetFileOffsets();
-    const auto sizes = partition.GetFileSizes();
-    const auto encode_file = [&](const VirtualFile& entry) -> Json {
-        const auto offset = offsets.find(entry->GetName());
-        const auto size = sizes.find(entry->GetName());
-        if (offset == offsets.end() || size == sizes.end() || size->second != entry->GetSize()) {
-            cacheable = false;
-            return nullptr;
-        }
-        return {{"offset", offset->second}, {"size", size->second},
-                {"name", entry->GetName()}};
-    };
-    const bool added = ForEachContainerEntry(nsp, only_content, base_program_id,
-        [&](TitleType title_type, ContentRecordType content_type, u64 title_id,
-            const VirtualFile& entry, u32 version, const std::string& version_string) {
-            add_entry(title_type, content_type, title_id, entry, version, version_string);
-            auto row = encode_file(entry);
-            if (!row.is_null()) {
-                row["title_type"] = static_cast<u32>(title_type);
-                row["content_type"] = static_cast<u32>(content_type);
-                row["title_id"] = title_id;
-                row["version"] = version;
-                row["version_string"] = version_string;
-                cache["entries"].push_back(std::move(row));
-            }
-        });
-    for (const auto& entry : nsp->GetFiles()) {
-        if (entry->GetExtension() == "tik") {
-            auto row = encode_file(entry);
-            if (!row.is_null()) {
-                cache["tickets"].push_back(std::move(row));
-            }
-        }
-    }
-    // Do not persist failures or an empty result, and never let a read-only/full cache
-    // directory stop a library scan. Replace atomically so interruption is recoverable.
-    if (cacheable && !cache["entries"].empty()) {
-        std::filesystem::create_directories(cache_path.parent_path(), error);
-        if (!error) {
-            const auto temporary = cache_path.string() + ".tmp";
-            std::ofstream output(temporary, std::ios::trunc);
-            output << cache.dump();
-            output.close();
-            if (output) {
-                std::filesystem::rename(temporary, cache_path, error);
-            }
-        }
-    }
-    return added;
-}
-
 bool ManualContentProvider::AddEntriesFromContainer(VirtualFile file, bool only_content,
-                                                    std::optional<u64> base_program_id,
-                                                    std::string source_path) {
-    const bool is_nsp = file && Common::ToLower(file->GetExtension()) == "nsp";
-    const auto nsp = is_nsp ? nullptr : OpenContainerAsNsp(file, Loader::FileType::Unknown);
-    if (!is_nsp && !nsp) {
+                                                    std::optional<u64> base_program_id) {
+    const auto nsp = OpenContainerAsNsp(file, Loader::FileType::Unknown);
+    if (!nsp) {
         return false;
     }
 
-    std::set<u64> title_ids;
-    const auto on_entry =
-        [this, &title_ids, &file](TitleType title_type, ContentRecordType content_type, u64 title_id,
-                           const VirtualFile& entry_file, u32 version,
-                           const std::string& version_string) {
-            title_ids.insert(title_id);
-            // A title found in two files (the same game in two folders): the last one scanned
-            // is used, as the Ryujinx Harbor's library does; HOME still gets one tile.
-            if (title_type == TitleType::Application && content_type == ContentRecordType::Meta &&
-                entries.contains({title_type, content_type, title_id})) {
-                LOG_INFO(Service_FS, "Library: {:016X} found in a second file ({}); that one is used",
-                         title_id, file->GetName());
-            }
+    // Reject solid NCZ (.nsz without -B): only block-compressed NCZ is supported.
+    if (!ContainerIsFullyBlockCompressed(nsp)) {
+        LOG_DEBUG(Service_FS, "Skipping solid-compressed container: {}", file->GetName());
+        return false;
+    }
+
+    return ForEachContainerEntry(
+        nsp, only_content, base_program_id,
+        [this](TitleType title_type, ContentRecordType content_type, u64 title_id,
+               const VirtualFile& entry_file, u32 version, const std::string& version_string) {
             if (title_type == TitleType::Update) {
                 AddEntryWithVersion(title_type, content_type, title_id, version, version_string,
                                     entry_file);
             } else {
                 AddEntry(title_type, content_type, title_id, entry_file);
             }
-        };
-    const bool added = is_nsp
-        ? ForEachCachedNSP(file, only_content, base_program_id, on_entry)
-        : ForEachContainerEntry(nsp, only_content, base_program_id, on_entry);
-    if (auto path = source_path.empty() ? HostPathOf(file) : std::move(source_path);
-        added && !path.empty()) {
-        sources[std::move(path)].insert(title_ids.begin(), title_ids.end());
-    }
-    return added;
+        });
 }
 
 void ManualContentProvider::ClearAllEntries() {
+    std::scoped_lock lock{mutex};
     entries.clear();
     multi_version_entries.clear();
-    sources.clear();
-}
-
-void ManualContentProvider::RemoveApplication(u64 application_id) {
-    std::erase_if(entries, [application_id](const auto& entry) {
-        return BelongsTo(std::get<2>(entry.first), application_id);
-    });
-    std::erase_if(multi_version_entries, [application_id](const ExternalUpdateEntry& entry) {
-        return BelongsTo(entry.title_id, application_id);
-    });
-    RemoveApplicationSources(sources, application_id);
 }
 
 void ManualContentProvider::Refresh() {}
@@ -1528,6 +1344,7 @@ VirtualFile ManualContentProvider::GetEntryUnparsed(u64 title_id, ContentRecordT
 }
 
 VirtualFile ManualContentProvider::GetEntryRaw(u64 title_id, ContentRecordType type) const {
+    std::scoped_lock lock{mutex};
     const auto iter =
         std::find_if(entries.begin(), entries.end(), [title_id, type](const auto& entry) {
             const auto content_type = std::get<1>(entry.first);
@@ -1551,6 +1368,7 @@ std::vector<ContentProviderEntry> ManualContentProvider::ListEntriesFilter(
     std::optional<u64> title_id) const {
     std::vector<ContentProviderEntry> out;
 
+    std::scoped_lock lock{mutex};
     for (const auto& entry : entries) {
         const auto [e_title_type, e_content_type, e_title_id] = entry.first;
         if ((title_type == std::nullopt || e_title_type == *title_type) &&
@@ -1568,6 +1386,7 @@ std::vector<ContentProviderEntry> ManualContentProvider::ListEntriesFilter(
 std::vector<ExternalUpdateEntry> ManualContentProvider::ListUpdateVersions(u64 title_id) const {
     std::vector<ExternalUpdateEntry> out;
 
+    std::scoped_lock lock{mutex};
     for (const auto& entry : multi_version_entries) {
         if (entry.title_id == title_id) {
             out.push_back(entry);
@@ -1582,6 +1401,7 @@ std::vector<ExternalUpdateEntry> ManualContentProvider::ListUpdateVersions(u64 t
 }
 
 VirtualFile ManualContentProvider::GetEntryForVersion(u64 title_id, ContentRecordType type, u32 version) const {
+    std::scoped_lock lock{mutex};
     for (const auto& entry : multi_version_entries) {
         if (entry.title_id == title_id && entry.version == version) {
             if (auto const p = entry.files[size_t(type)])
@@ -1592,51 +1412,49 @@ VirtualFile ManualContentProvider::GetEntryForVersion(u64 title_id, ContentRecor
 }
 
 ExternalContentProvider::ExternalContentProvider(std::vector<VirtualDir> load_directories)
-    : load_dirs(std::move(load_directories)) {
-    ExternalContentProvider::Refresh();
+    : load_dirs(std::move(load_directories)) {}
+
+void ExternalContentProvider::EnsureScanned() const {
+    if (scanned.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::scoped_lock lk{scan_mutex};
+    if (!scanned.load(std::memory_order_relaxed)) {
+        const_cast<ExternalContentProvider*>(this)->Refresh();
+    }
 }
 
 ExternalContentProvider::~ExternalContentProvider() = default;
 
 void ExternalContentProvider::AddDirectory(VirtualDir directory) {
     if (directory != nullptr) {
+        EnsureScanned();
+        std::scoped_lock lk{scan_mutex};
         load_dirs.push_back(std::move(directory));
         ScanDirectory(load_dirs.back());
     }
 }
 
 void ExternalContentProvider::ClearDirectories() {
+    std::scoped_lock lk{scan_mutex};
+    scanned.store(true, std::memory_order_release);
     load_dirs.clear();
     entries.clear();
     versions.clear();
     multi_version_entries.clear();
-    sources.clear();
-}
-
-void ExternalContentProvider::RemoveApplication(u64 application_id) {
-    // Common::unordered_map is boost's flat map, which has its own erase_if.
-    boost::unordered::erase_if(entries, [application_id](const auto& entry) {
-        return BelongsTo(std::get<0>(entry.first), application_id);
-    });
-    boost::unordered::erase_if(versions, [application_id](const auto& entry) {
-        return BelongsTo(entry.first, application_id);
-    });
-    std::erase_if(multi_version_entries, [application_id](const ExternalUpdateEntry& entry) {
-        return BelongsTo(entry.title_id, application_id);
-    });
-    RemoveApplicationSources(sources, application_id);
 }
 
 void ExternalContentProvider::Refresh() {
     entries.clear();
     versions.clear();
     multi_version_entries.clear();
-    sources.clear();
     for (const auto& dir : load_dirs) {
         if (dir != nullptr) {
             ScanDirectory(dir);
         }
     }
+    DuoExternalIndex::Index::Instance().Flush(); // Eden Duo
+    scanned.store(true, std::memory_order_release);
 }
 
 void ExternalContentProvider::ScanDirectory(const VirtualDir& dir) {
@@ -1653,8 +1471,9 @@ void ExternalContentProvider::ScanDirectory(const VirtualDir& dir) {
         }
 
         const auto extension = Common::ToLower(filename.substr(dot_pos + 1));
-
-        if (extension == "nsp") {
+        // .xcz is an XCI container, but its updates only work through the NSP/PFS0 path
+        // (DecompressNCZ), not ProcessXCI. So route .xcz here on purpose.
+        if (extension == "nsp" || extension == "nsz" || extension == "xcz") {
             ProcessNSP(file);
         } else if (extension == "xci") {
             ProcessXCI(file);
@@ -1667,42 +1486,62 @@ void ExternalContentProvider::ScanDirectory(const VirtualDir& dir) {
 }
 
 void ExternalContentProvider::ProcessNSP(const VirtualFile& file) {
-    const auto host_path = HostPathOf(file);
-    ForEachCachedNSP(file, true, std::nullopt,
-        [&](TitleType title_type, ContentRecordType content_type, u64 title_id,
-            const VirtualFile& entry, u32 version, const std::string& version_string) {
-            entries[{title_id, content_type, title_type}] = entry;
-            if (title_type == TitleType::Update) {
-                versions[title_id] = version;
-                UpsertExternalVersionEntry(multi_version_entries, title_id, version,
-                                           version_string, content_type, entry);
-            }
-            if (!host_path.empty()) {
-                sources[host_path].insert(title_id);
-            }
-        });
+    // Eden Duo: replay an unchanged container from the persistent index instead of decrypting
+    // and parsing it again (duo_external_content_index.h). Adds what
+    // AddExternalEntriesFromContainer adds.
+    const auto add = [this](const DuoExternalIndex::Record& record, const VirtualFile& entry_file) {
+        entries[{record.title_id, record.content_type, record.title_type}] = entry_file;
+        if (record.title_type == TitleType::Update) {
+            versions[record.title_id] = record.version;
+            UpsertExternalVersionEntry(multi_version_entries, record.title_id, record.version,
+                                       record.version_string, record.content_type, entry_file);
+        }
+    };
+    auto& index = DuoExternalIndex::Index::Instance();
+    if (index.Restore(file, add)) {
+        return;
+    }
+
+    const auto nsp = OpenContainerAsNsp(file, Loader::FileType::NSP);
+    if (!nsp) {
+        return;
+    }
+
+    // Reject solid NCZ (.nsz without -B): Eden only supports block-compressed NCZ.
+    if (!ContainerIsFullyBlockCompressed(nsp)) {
+        LOG_DEBUG(Service_FS, "Skipping solid-compressed container: {}", file->GetName());
+        return;
+    }
+
+    LOG_DEBUG(Service_FS, "Processing NSP file: {}", file->GetName());
+    std::vector<DuoExternalIndex::Record> records;
+    ForEachContainerEntry(nsp, true, std::nullopt,
+                          [&](TitleType title_type, ContentRecordType content_type, u64 title_id,
+                              const VirtualFile& entry_file, u32 version,
+                              const std::string& version_string) {
+                              records.push_back({title_id, title_type, content_type, version,
+                                                 version_string, entry_file->GetName()});
+                              add(records.back(), entry_file);
+                          });
+    index.Store(file, std::move(records));
 }
 
 void ExternalContentProvider::ProcessXCI(const VirtualFile& file) {
     const auto nsp = OpenContainerAsNsp(file, Loader::FileType::XCI);
     if (!nsp) {
-        LOG_WARNING(Service_FS, "External content: skipped {}: not a readable XCI",
-                    file->GetName());
         return;
     }
 
-    std::set<u64> title_ids;
-    AddExternalEntriesFromContainer(nsp, entries, versions, multi_version_entries, &title_ids);
-    if (auto path = HostPathOf(file); !path.empty() && !title_ids.empty()) {
-        sources[std::move(path)].insert(title_ids.begin(), title_ids.end());
-    }
+    AddExternalEntriesFromContainer(nsp, entries, versions, multi_version_entries);
 }
 
 bool ExternalContentProvider::HasEntry(u64 title_id, ContentRecordType type) const {
+    EnsureScanned();
     return GetEntryRaw(title_id, type) != nullptr;
 }
 
 std::optional<u32> ExternalContentProvider::GetEntryVersion(u64 title_id) const {
+    EnsureScanned();
     const auto it = versions.find(title_id);
     if (it != versions.end()) {
         return it->second;
@@ -1715,6 +1554,7 @@ VirtualFile ExternalContentProvider::GetEntryUnparsed(u64 title_id, ContentRecor
 }
 
 VirtualFile ExternalContentProvider::GetEntryRaw(u64 title_id, ContentRecordType type) const {
+    EnsureScanned();
     // Try to find in AOC (DLC) entries
     {
         const auto it = entries.find({title_id, type, TitleType::AOC});
@@ -1746,6 +1586,7 @@ std::unique_ptr<NCA> ExternalContentProvider::GetEntry(u64 title_id,
 std::vector<ContentProviderEntry> ExternalContentProvider::ListEntriesFilter(
     std::optional<TitleType> title_type, std::optional<ContentRecordType> record_type,
     std::optional<u64> title_id) const {
+    EnsureScanned();
     std::vector<ContentProviderEntry> out;
 
     for (const auto& [key, file] : entries) {
@@ -1764,6 +1605,7 @@ std::vector<ContentProviderEntry> ExternalContentProvider::ListEntriesFilter(
 }
 
 std::vector<ExternalUpdateEntry> ExternalContentProvider::ListUpdateVersions(u64 title_id) const {
+    EnsureScanned();
     std::vector<ExternalUpdateEntry> out;
 
     for (const auto& entry : multi_version_entries) {
@@ -1780,6 +1622,7 @@ std::vector<ExternalUpdateEntry> ExternalContentProvider::ListUpdateVersions(u64
 }
 
 VirtualFile ExternalContentProvider::GetEntryForVersion(u64 title_id, ContentRecordType type, u32 version) const {
+    EnsureScanned();
     for (const auto& entry : multi_version_entries)
         if (entry.title_id == title_id && entry.version == version)
             if (auto const p = entry.files[size_t(type)])

@@ -12,11 +12,9 @@
 #include "audio_core/adsp/apps/opus/shared_memory.h"
 #include "audio_core/audio_core.h"
 #include "audio_core/common/common.h"
-#include "audio_core/sink/sink_stream.h"
+#include "audio_core/host.h"
 #include "common/logging.h"
 #include "common/thread.h"
-#include "core/core.h"
-#include "core/core_timing.h"
 
 namespace AudioCore::ADSP::OpusDecoder {
 
@@ -37,7 +35,7 @@ bool IsValidMultiStreamStreamCounts(s32 total_stream_count, s32 stereo_stream_co
 }
 } // namespace
 
-OpusDecoder::OpusDecoder(Core::System& system_) : system{system_} {
+OpusDecoder::OpusDecoder(Host& system_) : system{system_} {
     init_thread = std::jthread([this](std::stop_token stop_token) { Init(stop_token); });
 }
 
@@ -80,7 +78,6 @@ void OpusDecoder::Init(std::stop_token stop_token) {
 
 void OpusDecoder::Main(std::stop_token stop_token) {
     Common::SetCurrentThreadName("DSP_OpusDecoder_Main");
-    ::AudioCore::Sink::SetAudioThreadPriority(Common::ThreadPriority::Normal);
 
     while (!stop_token.stop_requested()) {
         auto msg = Receive(Direction::DSP, stop_token);
@@ -126,7 +123,7 @@ void OpusDecoder::Main(std::stop_token stop_token) {
         } break;
 
         case DecodeInterleaved: {
-            auto start_time = system.CoreTiming().GetGlobalTimeUs();
+            auto start_time = system.GlobalTimeUs();
 
             auto buffer = shared_memory->host_send_data[0];
             auto input_data = shared_memory->host_send_data[1];
@@ -155,7 +152,7 @@ void OpusDecoder::Main(std::stop_token stop_token) {
                 }
             }
 
-            auto end_time = system.CoreTiming().GetGlobalTimeUs();
+            auto end_time = system.GlobalTimeUs();
             shared_memory->dsp_return_data[0] = error_code;
             shared_memory->dsp_return_data[1] = decoded_samples;
             shared_memory->dsp_return_data[2] = (end_time - start_time).count();
@@ -224,7 +221,7 @@ void OpusDecoder::Main(std::stop_token stop_token) {
         } break;
 
         case DecodeInterleavedForMultiStream: {
-            auto start_time = system.CoreTiming().GetGlobalTimeUs();
+            auto start_time = system.GlobalTimeUs();
 
             auto buffer = shared_memory->host_send_data[0];
             auto input_data = shared_memory->host_send_data[1];
@@ -253,7 +250,7 @@ void OpusDecoder::Main(std::stop_token stop_token) {
                 }
             }
 
-            auto end_time = system.CoreTiming().GetGlobalTimeUs();
+            auto end_time = system.GlobalTimeUs();
             shared_memory->dsp_return_data[0] = error_code;
             shared_memory->dsp_return_data[1] = decoded_samples;
             shared_memory->dsp_return_data[2] = (end_time - start_time).count();

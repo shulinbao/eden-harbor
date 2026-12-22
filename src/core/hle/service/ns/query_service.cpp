@@ -5,19 +5,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/logging.h"
-#include "common/redact.h"
 #include "common/uuid.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ns/query_service.h"
 #include "core/hle/service/service.h"
 #include "core/launch_timestamp_cache.h"
-#include "frontend_common/play_time_manager.h"
-#include "common/harbor_crash.h"
+#include "core/play_time_manager.h"
 
 namespace Service::NS {
 
-IQueryService::IQueryService(Core::System& system_) : ServiceFramework{system_, "pdm:qry"} {
-    HARBOR_CRUMB("pdm: pdm:qry created");
+IQueryService::IQueryService(Core::System& system_) : ServiceFramework{system_, "pdm:qry"},
+    play_time_manager{std::make_unique<PlayTime::PlayTimeManager>()} {
     // clang-format off
     static const FunctionInfo functions[] = {
         {0, nullptr, "QueryAppletEvent"},
@@ -46,7 +44,6 @@ IQueryService::IQueryService(Core::System& system_) : ServiceFramework{system_, 
         { 110, nullptr, "Cmd110" },
         { 118, nullptr, "Cmd118" },
         { 119, nullptr, "Cmd119" },
-        { 131, D<&IQueryService::Unknown131>, "Unknown131" }, // 23.5.0+
     };
     // clang-format on
 
@@ -64,7 +61,7 @@ Result IQueryService::QueryPlayStatisticsByApplicationIdAndUserAccountId(
     };
 
     LOG_WARNING(Service_NS, "(STUBBED) called. unknown={}. application_id={:016X}, account_id={}",
-                unknown, application_id, Common::Redact(account_id));
+                unknown, application_id, account_id.uuid.FormattedString());
     R_SUCCEED();
 }
 
@@ -81,16 +78,13 @@ Result IQueryService::QueryApplicationPlayStatisticsForSystem(
     Out<s32> out_entries, u8 flag,
     OutArray<ApplicationPlayStatistics, BufferAttr_HipcMapAlias> out_stats,
     InArray<u64, BufferAttr_HipcMapAlias> application_ids) {
-    // The frontend's PlayTimeManager owns the play time file; pdm reads what it last saved.
-    const auto play_times = PlayTime::PlayTimeManager::ReadSaved();
     const size_t count = std::min(out_stats.size(), application_ids.size());
     s32 written = 0;
     for (size_t i = 0; i < count; ++i) {
         const u64 app_id = application_ids[i];
         ApplicationPlayStatistics stats{};
         stats.application_id = app_id;
-        const auto it = play_times.find(app_id);
-        stats.play_time_ns = (it != play_times.end() ? it->second : 0) * 1'000'000'000ULL;
+        stats.play_time_ns = play_time_manager->GetPlayTime(app_id) * 1'000'000'000ULL;
         stats.launch_count = Core::LaunchTimestampCache::GetLaunchCount(app_id);
         out_stats[i] = stats;
         ++written;
@@ -106,15 +100,6 @@ Result IQueryService::QueryApplicationPlayStatisticsByUserAccountIdForSystem(
     InArray<u64, BufferAttr_HipcMapAlias> application_ids) {
     // well we don't do per-user tracking :>
     return QueryApplicationPlayStatisticsForSystem(out_entries, flag, out_stats, application_ids);
-}
-
-Result IQueryService::Unknown131(
-    Out<s32> out_entries, u8 flag,
-    OutArray<std::array<u8, 0x40>, BufferAttr_HipcMapAlias> out_stats,
-    InArray<u64, BufferAttr_HipcMapAlias> application_ids) {
-    LOG_WARNING(Service_NS, "(STUBBED) called, flag={}, count={}", flag, application_ids.size());
-    *out_entries = 0;
-    R_SUCCEED();
 }
 
 } // namespace Service::NS

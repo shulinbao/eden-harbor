@@ -49,7 +49,7 @@ bool SurfaceFlinger::ComposeDisplay(s32* out_swap_interval, f32* out_compose_spe
     return true;
 }
 
-void SurfaceFlinger::CreateLayer(s32 consumer_binder_id) {
+void SurfaceFlinger::CreateLayer(s32 consumer_binder_id, u64 vi_layer_id) {
     auto binder = std::static_pointer_cast<android::BufferQueueConsumer>(
         m_server.TryGetBinder(consumer_binder_id));
     if (!binder) {
@@ -59,8 +59,9 @@ void SurfaceFlinger::CreateLayer(s32 consumer_binder_id) {
     auto buffer_item_consumer = std::make_shared<android::BufferItemConsumer>(std::move(binder));
     buffer_item_consumer->Connect(false);
 
-    m_layers.layers.emplace_back(
-        std::make_shared<Layer>(std::move(buffer_item_consumer), consumer_binder_id));
+    auto layer = std::make_shared<Layer>(std::move(buffer_item_consumer), consumer_binder_id);
+    layer->layer_id = vi_layer_id;
+    m_layers.layers.emplace_back(std::move(layer));
 }
 
 void SurfaceFlinger::DestroyLayer(s32 consumer_binder_id) {

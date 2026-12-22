@@ -5,13 +5,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "audio_core/audio_core.h"
+#include "audio_core/host.h"
 #include "audio_core/sink/sink_details.h"
 #include "common/settings.h"
-#include "core/core.h"
 
 namespace AudioCore {
 
-AudioCore::AudioCore(Core::System& system) {
+AudioCore::AudioCore(Host& system) {
     audio_manager.emplace();
     CreateSinks();
     // Must be created after the sinks
@@ -45,20 +45,6 @@ Sink::Sink& AudioCore::GetOutputSink() {
 
 Sink::Sink& AudioCore::GetInputSink() {
     return *input_sink;
-}
-
-void AudioCore::SetSuspended(u64 aruid, bool suspended) {
-    std::scoped_lock l{suspended_mutex};
-    if (suspended) {
-        suspended_aruids.insert(aruid);
-    } else {
-        suspended_aruids.erase(aruid);
-    }
-}
-
-bool AudioCore::IsSuspended(u64 aruid) const {
-    std::scoped_lock l{suspended_mutex};
-    return suspended_aruids.contains(aruid);
 }
 
 ADSP::ADSP& AudioCore::ADSP() {

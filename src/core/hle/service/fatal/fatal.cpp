@@ -7,16 +7,11 @@
 #include <array>
 #include <cstring>
 #include <ctime>
-#include <fmt/chrono.h>
-#include "common/harbor_crash.h"
+#include <format>
 #include "common/logging.h"
-#include "common/redact.h"
 #include "common/scm_rev.h"
 #include "common/swap.h"
 #include "core/core.h"
-#include "core/hle/kernel/k_process.h"
-#include "core/hle/kernel/k_thread.h"
-#include "core/hle/service/erpt/erpt.h"
 #include "core/hle/service/fatal/fatal.h"
 #include "core/hle/service/fatal/fatal_p.h"
 #include "core/hle/service/fatal/fatal_u.h"
@@ -73,37 +68,37 @@ enum class FatalType : u32 {
 
 static void GenerateErrorReport(Core::System& system, Result error_code, const FatalInfo& info) {
     const auto title_id = system.GetApplicationProcessProgramID();
-    std::string crash_report = fmt::format(
+    std::string crash_report = std::format(
         "Eden {}-{} crash report\n"
         "Title ID:                        {:016x}\n"
         "Result:                          {:#x} ({:04}-{:04d})\n"
         "Set flags:                       {:#16X}\n"
         "Program entry point:             {:#16X}\n"
         "\n",
-        Common::g_scm_branch, Common::g_scm_desc, title_id, error_code.raw,
+        std::string_view{Common::g_scm_branch}, std::string_view{Common::g_scm_desc}, title_id, error_code.raw,
         2000 + static_cast<u32>(error_code.GetModule()),
         static_cast<u32>(error_code.GetDescription()), info.set_flags, info.program_entry_point);
     if (info.backtrace_size != 0x0) {
         crash_report += "Registers:\n";
         for (size_t i = 0; i < info.registers.size(); i++) {
             crash_report +=
-                fmt::format("    X[{:02d}]:                       {:016x}\n", i, info.registers[i]);
+                std::format("    X[{:02d}]:                       {:016x}\n", i, info.registers[i]);
         }
-        crash_report += fmt::format("    SP:                          {:016x}\n", info.sp);
-        crash_report += fmt::format("    PC:                          {:016x}\n", info.pc);
-        crash_report += fmt::format("    PSTATE:                      {:016x}\n", info.pstate);
-        crash_report += fmt::format("    AFSR0:                       {:016x}\n", info.afsr0);
-        crash_report += fmt::format("    AFSR1:                       {:016x}\n", info.afsr1);
-        crash_report += fmt::format("    ESR:                         {:016x}\n", info.esr);
-        crash_report += fmt::format("    FAR:                         {:016x}\n", info.far);
+        crash_report += std::format("    SP:                          {:016x}\n", info.sp);
+        crash_report += std::format("    PC:                          {:016x}\n", info.pc);
+        crash_report += std::format("    PSTATE:                      {:016x}\n", info.pstate);
+        crash_report += std::format("    AFSR0:                       {:016x}\n", info.afsr0);
+        crash_report += std::format("    AFSR1:                       {:016x}\n", info.afsr1);
+        crash_report += std::format("    ESR:                         {:016x}\n", info.esr);
+        crash_report += std::format("    FAR:                         {:016x}\n", info.far);
         crash_report += "\nBacktrace:\n";
         for (u32 i = 0; i < std::min<u32>(info.backtrace_size, 32); i++) {
             crash_report +=
-                fmt::format("    Backtrace[{:02d}]:               {:016x}\n", i, info.backtrace[i]);
+                std::format("    Backtrace[{:02d}]:               {:016x}\n", i, info.backtrace[i]);
         }
 
-        crash_report += fmt::format("Architecture:                    {}\n", info.ArchAsString());
-        crash_report += fmt::format("Unknown 10:                      {:#016x}\n", info.unk10);
+        crash_report += std::format("Architecture:                    {}\n", info.ArchAsString());
+        crash_report += std::format("Unknown 10:                      {:#016x}\n", info.unk10);
     }
 
     LOG_ERROR(Service_Fatal, "{}", crash_report);
@@ -114,56 +109,10 @@ static void GenerateErrorReport(Core::System& system, Result error_code, const F
         info.backtrace_size, info.ArchAsString(), info.unk10);
 }
 
-// Harbor: a guest fatal leaves a crash report for the next launch to offer (once the user has
-// agreed to keep them). Behaviour follows the Ryujinx Harbor (MIT-licensed Ryujinx base).
-static void RecordHarborCrashReport(Core::System& system, Result error_code, FatalType fatal_type,
-                                    const FatalInfo& info) {
-    if (!Common::HarborCrash::Recording()) {
-        return;
-    }
-    const auto code = fmt::format("{:04}-{:04d}", 2000 + static_cast<u32>(error_code.GetModule()),
-                                  static_cast<u32>(error_code.GetDescription()));
-    std::string details = fmt::format("Fatal policy: {}\n", static_cast<u32>(fatal_type));
-    if (info.backtrace_size != 0) {
-        details += fmt::format("Architecture: {}\nPC: {:016x}\nSP: {:016x}\nFAR: {:016x}\n"
-                               "ESR: {:016x}\nProgram entry point: {:016x}\nBacktrace:\n",
-                               info.ArchAsString(), u64{info.pc}, u64{info.sp}, u64{info.far},
-                               u64{info.esr}, u64{info.program_entry_point});
-        for (u32 i = 0; i < std::min<u32>(info.backtrace_size, 32); i++) {
-            details += fmt::format("    {:016x}\n", u64{info.backtrace[i]});
-        }
-    }
-    Common::HarborCrash::RecordGuestFatal(system.GetApplicationProcessProgramID(), code,
-                                          error_code.raw, details);
-}
-
-// Harbor: the fatal is filed as a Visible erpt report with FatalFlag set, so Settings > Support >
-// Error History lists it as a console's does. Firmware 23.0.1's fatal itself creates no report
-// (it only calls erpt:c 30); which module files a console's fatal is not established.
-static void FileFatalErrorReport(Core::System& system, Result error_code) {
-    const auto code = fmt::format("{:04}-{:04}", 2000 + static_cast<u32>(error_code.GetModule()),
-                                  static_cast<u32>(error_code.GetDescription()));
-    LOG_UNKNOWN_CONTRACT(Service_Fatal,
-                         "fatal {} filed as a visible erpt report with FatalFlag (the module "
-                         "that files it on a console is not established)",
-                         code);
-    Service::ERPT::Context error_info;
-    error_info.category = Service::ERPT::Category_ErrorInfo;
-    error_info.Set(118, true); // FatalFlag
-    std::vector<Service::ERPT::Context> additional;
-    if (const u64 program_id = system.GetApplicationProcessProgramID(); program_id != 0) {
-        additional.push_back(Service::ERPT::MakeApplicationInfo(system, program_id, 1));
-    }
-    Service::ERPT::CreateHostReport(system, Service::ERPT::ReportType_Visible, code, &error_info,
-                                    additional);
-}
-
 static void ThrowFatalError(Core::System& system, Result error_code, FatalType fatal_type,
                             const FatalInfo& info) {
     LOG_ERROR(Service_Fatal, "Threw fatal error type {} with error code {:#x}", fatal_type,
               error_code.raw);
-    RecordHarborCrashReport(system, error_code, fatal_type, info);
-    FileFatalErrorReport(system, error_code);
 
     switch (fatal_type) {
     case FatalType::ErrorReportAndScreen:
@@ -180,36 +129,12 @@ static void ThrowFatalError(Core::System& system, Result error_code, FatalType f
     }
 }
 
-// [OpenPak] A firmware system program that threw a fatal loses the thread that threw it, not the
-// program. A console halts entirely on a fatal (error screen until power-off), so there is no
-// console behaviour to copy: Harbor's rule is that one module's abort must not take HOME down.
-// Terminating the process closes every session its services serve, and each client then aborts on
-// the closed session (qlaunch: 2011-0301 after olsc died), which ended HOME. The thread that made
-// the call is paused instead: it is the one that would go on into the abort loop and spin at the
-// program's (higher) priority, starving the other modules on its core; the program's other
-// threads keep serving their sessions.
-static void ParkFatalFirmwareThread(Core::System& system, HLERequestContext& ctx) {
-    auto& thread = ctx.GetThread();
-    auto* const process = thread.GetOwnerProcess();
-    if (process == nullptr || (process->GetProgramId() & ~u64{0xFFFF}) != 0x0100000000000000ULL ||
-        process->IsApplication()) {
-        return;
-    }
-    const auto result = thread.SetActivity(system.Kernel(), Kernel::Svc::ThreadActivity::Paused);
-    LOG_ERROR(Service_Fatal,
-              "parking thread {} of firmware program {} ({:016x}) after its fatal (result {:#x}); "
-              "its sessions stay open",
-              thread.GetThreadId(), process->GetName(), process->GetProgramId(),
-              result.raw);
-}
-
 void Module::Interface::ThrowFatal(HLERequestContext& ctx) {
     LOG_ERROR(Service_Fatal, "called");
     IPC::RequestParser rp{ctx};
     const auto error_code = rp.Pop<Result>();
 
     ThrowFatalError(system, error_code, FatalType::ErrorScreen, {});
-    ParkFatalFirmwareThread(system, ctx);
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
 }
@@ -222,7 +147,6 @@ void Module::Interface::ThrowFatalWithPolicy(HLERequestContext& ctx) {
 
     ThrowFatalError(system, error_code, fatal_type,
                     {}); // No info is passed with ThrowFatalWithPolicy
-    ParkFatalFirmwareThread(system, ctx);
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
 }
@@ -239,7 +163,6 @@ void Module::Interface::ThrowFatalWithCpuContext(HLERequestContext& ctx) {
     std::memcpy(&info, fatal_info.data(), sizeof(FatalInfo));
 
     ThrowFatalError(system, error_code, fatal_type, info);
-    ParkFatalFirmwareThread(system, ctx);
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
 }

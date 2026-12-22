@@ -15,17 +15,11 @@ add_library(network STATIC
     room.h
     room_member.cpp
     room_member.h
-    verify_user.cpp
-    verify_user.h
 )
 
 create_target_directory_groups(network)
 
 target_link_libraries(network PRIVATE common enet::enet Boost::headers)
-if (ENABLE_WEB_SERVICE)
-    target_compile_definitions(network PRIVATE ENABLE_WEB_SERVICE)
-    target_link_libraries(network PRIVATE web_service)
-endif()
 
 # Solaris uses /lib/amd64/libsocket.so and /lib/amd64/libnsl.so
 if (SOLARIS)

@@ -767,7 +767,9 @@ void HostMemory::Unmap(size_t virtual_offset, size_t length, bool separate_heap)
 #if !(defined(__OPENORBIS__) || defined(__managarm__))
     ASSERT(virtual_offset % PageAlignment == 0);
     ASSERT(length % PageAlignment == 0);
-    ASSERT(virtual_offset + length <= virtual_size);
+    ASSERT_MSG(virtual_offset <= virtual_size && length <= virtual_size - virtual_offset,
+               "Unmap range: offset={:#x}, length={:#x}, limit={:#x}",
+               virtual_offset, length, virtual_size);
     if (length == 0 || !virtual_base || !impl) {
         return;
     }
@@ -791,64 +793,14 @@ void HostMemory::Protect(size_t virtual_offset, size_t length, MemoryPermission 
 }
 
 void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 fill_value) {
-    u8* const start = backing_base + physical_offset;
-#if defined(__linux__)
-    // A large zero clear punches a hole in the memfd backing instead of writing zeros: the range
-    // reads as zeros and stays off the host until the guest writes to it. A memset made every
-    // page resident at once, so a title that reserves gigabytes it uses little of (a 3 GiB BSS,
-    // a large heap) cost all of it in host memory from the start. Only a hole punch zeros the
-    // pages of a shared mapping; where it fails (a private backing) the range is written.
-    constexpr size_t MinHolePunchSize = 64 * 1024;
-    static const uintptr_t host_page_size = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
-    if (fill_value == 0 && length >= MinHolePunchSize) {
-        const uintptr_t begin = AlignUp(reinterpret_cast<uintptr_t>(start), host_page_size);
-        const uintptr_t end = AlignDown(reinterpret_cast<uintptr_t>(start + length), host_page_size);
-        if (end > begin &&
-            madvise(reinterpret_cast<void*>(begin), end - begin, MADV_REMOVE) == 0) {
-            std::memset(start, 0, begin - reinterpret_cast<uintptr_t>(start));
-            std::memset(reinterpret_cast<void*>(end), 0,
-                        reinterpret_cast<uintptr_t>(start + length) - end);
-            return;
-        }
-    }
-#endif
-    std::memset(start, fill_value, length);
-}
-
-void HostMemory::DecommitBackingRegion(size_t physical_offset, size_t length) {
-#if defined(__linux__)
-    static const uintptr_t host_page_size = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
-    if (!backing_base || length == 0) {
-        return;
-    }
-    const uintptr_t begin =
-        AlignUp(reinterpret_cast<uintptr_t>(backing_base + physical_offset), host_page_size);
-    const uintptr_t end =
-        AlignDown(reinterpret_cast<uintptr_t>(backing_base + physical_offset + length),
-                  host_page_size);
-    if (end <= begin) {
-        return;
-    }
-    // The backing is a shared memfd: punching the hole frees the pages. A private fallback
-    // buffer is freed by dropping the pages instead.
-    if (madvise(reinterpret_cast<void*>(begin), end - begin, MADV_REMOVE) != 0) {
-        madvise(reinterpret_cast<void*>(begin), end - begin, MADV_DONTNEED);
-    }
-#else
-    (void)physical_offset;
-    (void)length;
-#endif
+    std::memset(backing_base + physical_offset, fill_value, length);
 }
 
 void HostMemory::EnableDirectMappedAddress() {
 #if !(defined(__OPENORBIS__) || defined(__managarm__))
-    // Every NCE application launch calls this; only the first switches to absolute addresses.
-    // Adding the base again on each launch kept widening the bounds the asserts check and
-    // IsInVirtualRange reports.
-    if (impl && !direct_mapped) {
+    if (impl) {
         impl->EnableDirectMappedAddress();
         virtual_size += reinterpret_cast<uintptr_t>(virtual_base);
-        direct_mapped = true;
     }
 #endif
 }

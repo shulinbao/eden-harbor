@@ -16,17 +16,17 @@
 #undef _GNU_SOURCE
 #endif
 
-#ifdef _MSC_VER
-#pragma warning(push)
-#pragma warning(disable : 4505 5245)
-#endif
 #include "zstd.h"
 #define g_ZSTD_threading_useless_symbol g_ZSTD_zbic_threading_useless_symbol
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4505)
+#endif
 #include "zstd.c"
-#undef g_ZSTD_threading_useless_symbol
 #ifdef _MSC_VER
 #pragma warning(pop)
 #endif
+#undef g_ZSTD_threading_useless_symbol
 
 namespace Common::Compression {
 

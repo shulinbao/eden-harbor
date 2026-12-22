@@ -9,15 +9,12 @@
 
 #include <deque>
 #include <memory>
-#include <utility>
-#include <vector>
 #include "common/container/unordered_map.h"
 
-#include "core/device_memory_manager.h"
-#include "core/hle/service/nvdrv/nvdata.h"
+#include "video_core/host1x/device_memory_manager.h"
+#include "common/nvnflinger/nvdata.h"
 
 namespace Kernel {
-class KernelCore;
 class KProcess;
 }
 
@@ -57,15 +54,11 @@ struct Session {
 
 class Container {
 public:
-    explicit Container(Tegra::Host1x::Host1x& host1x, Kernel::KernelCore& kernel);
+    explicit Container(Tegra::Host1x::Host1x& host1x);
     ~Container();
 
     SessionId OpenSession(Kernel::KProcess* process);
     void CloseSession(SessionId id);
-
-    /// The device memory a session's process has mapped, when closing the session is its last
-    /// reference (the process is gone for nvservices); empty otherwise.
-    std::vector<std::pair<DAddr, u64>> GetRegionsReleasedOnClose(SessionId id);
 
     Session* GetSession(SessionId id);
 

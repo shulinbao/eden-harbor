@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -25,9 +28,6 @@ private:
     Result GetDisplayService(
         Out<SharedPointer<IApplicationDisplayService>> out_application_display_service,
         Policy policy);
-    Result GetDisplayServiceWithProxyNameExchange(
-        Out<SharedPointer<IApplicationDisplayService>> out_application_display_service,
-        Policy policy, u64 proxy_name);
 
 private:
     const std::shared_ptr<Container> m_container;

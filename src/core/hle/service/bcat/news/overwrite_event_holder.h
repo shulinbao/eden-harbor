@@ -1,11 +1,13 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
 
-#include <memory>
-
 #include "core/hle/service/cmif_types.h"
+#include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/service.h"
 
 namespace Core {
@@ -19,18 +21,16 @@ class KReadableEvent;
 
 namespace Service::News {
 
-class NewsShared;
-
 class IOverwriteEventHolder final : public ServiceFramework<IOverwriteEventHolder> {
 public:
-    // Both holders hand out an event of the shared news state, so one signal reaches every waiter.
-    explicit IOverwriteEventHolder(Core::System& system_, std::shared_ptr<NewsShared> shared_);
+    explicit IOverwriteEventHolder(Core::System& system_);
     ~IOverwriteEventHolder() override;
 
 private:
     Result Get(OutCopyHandle<Kernel::KReadableEvent> out_event);
 
-    std::shared_ptr<NewsShared> shared;
+    Kernel::KEvent* overwrite_event;
+    KernelHelpers::ServiceContext service_context;
 };
 
 } // namespace Service::News

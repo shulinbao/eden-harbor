@@ -5,8 +5,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/settings.h"
-#include "common/redact.h"
-#include "core/core.h"
 #include "core/hle/service/acc/profile_manager.h"
 #include "core/hle/service/am/applet_data_broker.h"
 #include "core/hle/service/am/applet_manager.h"
@@ -31,8 +29,7 @@ void EnableSingleUserPlay(const std::shared_ptr<LibraryAppletStorage>& impl) {
     impl->Write(DisplayOptionsOffset + ShowSkipButtonOffset, &enabled, sizeof(enabled));
 }
 
-void ReplaceEmptyUuidWithCurrentUser(Core::System& system,
-                                     const std::shared_ptr<LibraryAppletStorage>& impl) {
+void ReplaceEmptyUuidWithCurrentUser(const std::shared_ptr<LibraryAppletStorage>& impl) {
     Frontend::UiReturnArg return_arg{};
     impl->Read(0, &return_arg, sizeof(return_arg));
 
@@ -40,7 +37,7 @@ void ReplaceEmptyUuidWithCurrentUser(Core::System& system,
         return;
     }
 
-    const auto& profile_manager = system.GetProfileManager();
+    Service::Account::ProfileManager profile_manager;
     const auto current_user_idx = Settings::values.current_user.GetValue();
 
     if (auto uuid = profile_manager.GetUser(current_user_idx)) {
@@ -65,14 +62,14 @@ ILibraryAppletAccessor::ILibraryAppletAccessor(Core::System& system_,
         {20, D<&ILibraryAppletAccessor::RequestExit>, "RequestExit"},
         {25, D<&ILibraryAppletAccessor::Terminate>, "Terminate"},
         {30, D<&ILibraryAppletAccessor::GetResult>, "GetResult"},
-        {50, D<&ILibraryAppletAccessor::SetOutOfFocusApplicationSuspendingEnabled>, "SetOutOfFocusApplicationSuspendingEnabled"},
+        {50, nullptr, "SetOutOfFocusApplicationSuspendingEnabled"},
         {60, D<&ILibraryAppletAccessor::PresetLibraryAppletGpuTimeSliceZero>, "PresetLibraryAppletGpuTimeSliceZero"}, //10.0.0+
         {80, nullptr, "RequestForLibraryAppletToGetForeground"}, //19.0.0+
         {81, nullptr, "GetCurrentChildLibraryApplet"}, //19.0.0+
         {90, D<&ILibraryAppletAccessor::Unknown90>, "Unknown90"}, //20.0.0+
         {100, D<&ILibraryAppletAccessor::PushInData>, "PushInData"},
         {101, D<&ILibraryAppletAccessor::PopOutData>, "PopOutData"},
-        {102, D<&ILibraryAppletAccessor::PushExtraStorage>, "PushExtraStorage"},
+        {102, nullptr, "PushExtraStorage"},
         {103, D<&ILibraryAppletAccessor::PushInteractiveInData>, "PushInteractiveInData"},
         {104, D<&ILibraryAppletAccessor::PopInteractiveOutData>, "PopInteractiveOutData"},
         {105, D<&ILibraryAppletAccessor::GetPopOutDataEvent>, "GetPopOutDataEvent"},
@@ -86,23 +83,9 @@ ILibraryAppletAccessor::ILibraryAppletAccessor(Core::System& system_,
     // clang-format on
 
     RegisterHandlers(functions);
-
-    m_applet->accessor_count++;
 }
 
-ILibraryAppletAccessor::~ILibraryAppletAccessor() {
-    m_applet->accessor_count--;
-
-    // A completed applet's caller was waiting for this release to be told it is in front again.
-    bool completed;
-    {
-        std::scoped_lock lk{m_applet->lock};
-        completed = m_applet->is_completed;
-    }
-    if (completed) {
-        system.GetAppletManager().ReleaseForegroundHold(*m_applet);
-    }
-}
+ILibraryAppletAccessor::~ILibraryAppletAccessor() = default;
 
 Result ILibraryAppletAccessor::GetAppletStateChangedEvent(
     OutCopyHandle<Kernel::KReadableEvent> out_event) {
@@ -125,8 +108,7 @@ Result ILibraryAppletAccessor::GetResult() {
 }
 
 Result ILibraryAppletAccessor::PresetLibraryAppletGpuTimeSliceZero() {
-    // Accepted: this system has no GPU time slicing.
-    LOG_DEBUG(Service_AM, "called");
+    LOG_INFO(Service_AM, "(STUBBED) called");
     R_SUCCEED();
 }
 
@@ -155,7 +137,7 @@ Result ILibraryAppletAccessor::Terminate() {
 }
 
 Result ILibraryAppletAccessor::Unknown90() {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ILibraryAppletAccessor 90 Unknown90: answered success with no effect (the command is not documented)");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     R_SUCCEED();
 }
 
@@ -186,18 +168,16 @@ Result ILibraryAppletAccessor::PopOutData(Out<SharedPointer<IStorage>> out_stora
     if (auto caller_applet = m_applet->caller_applet.lock(); caller_applet) {
         std::scoped_lock lk{caller_applet->lock};
         const bool focus_state_changed = caller_applet->lifecycle_manager.UpdateRequestedFocusState();
-        const bool is_front_app = m_applet->frontend && caller_applet->lifecycle_manager.UsesFocusStateChanged();
+        const bool is_front_app = m_applet->frontend && caller_applet->lifecycle_manager.IsApplication();
         if (focus_state_changed) caller_applet->lifecycle_manager.SignalSystemEventIfNeeded(system.Kernel());
         else if (is_front_app) caller_applet->lifecycle_manager.RequestFocusStateChangedNotification(system.Kernel());
     }
 
-    // In a HOME session the firmware's PlayerSelect answers for itself (a cancel stays a cancel).
-    if (m_applet->applet_id == AppletId::ProfileSelect && *out_storage &&
-        !system.GetAppletManager().IsHomeSession()) {
+    if (m_applet->applet_id == AppletId::ProfileSelect && *out_storage) {
         auto impl = (*out_storage)->GetImpl();
 
         if (impl->GetSize() == sizeof(Frontend::UiReturnArg)) {
-            ReplaceEmptyUuidWithCurrentUser(system, impl);
+            ReplaceEmptyUuidWithCurrentUser(impl);
         }
     }
 
@@ -230,7 +210,7 @@ Result ILibraryAppletAccessor::GetPopInteractiveOutDataEvent(
 }
 
 Result ILibraryAppletAccessor::GetIndirectLayerConsumerHandle(Out<u64> out_handle) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ILibraryAppletAccessor 160 GetIndirectLayerConsumerHandle: answered 0xdeadbeef (indirect layers are not emulated)");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
 
     // We require a non-zero handle to be valid. Using 0xdeadbeef allows us to trace if this is
     // actually used anywhere
@@ -249,23 +229,8 @@ Result ILibraryAppletAccessor::GetLibraryAppletInfo(
 }
 
 Result ILibraryAppletAccessor::Unknown170(OutCopyHandle<Kernel::KReadableEvent> out_event) {
-    // qlaunch waits on it beside the state-changed event; it never signals.
-    LOG_UNKNOWN_CONTRACT(Service_AM,
-                         "ILibraryAppletAccessor 170; returning an event that never signals");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     *out_event = m_applet->unknown_event.GetHandle();
-    R_SUCCEED();
-}
-
-Result ILibraryAppletAccessor::SetOutOfFocusApplicationSuspendingEnabled(bool enabled) {
-    // switchbrew gives the shape only (an application caller).
-    LOG_WARNING(Service_AM, "unknown contract: ILibraryAppletAccessor 50 ({}); accepted, not applied",
-                enabled);
-    R_SUCCEED();
-}
-
-Result ILibraryAppletAccessor::PushExtraStorage(SharedPointer<IStorage> storage) {
-    LOG_DEBUG(Service_AM, "called");
-    m_broker->GetExtraStorage().Push(system.Kernel(), storage);
     R_SUCCEED();
 }
 

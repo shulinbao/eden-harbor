@@ -79,12 +79,6 @@ object GpuDriverHelper {
         initializeDriverParameters()
     }
 
-    private fun isDriverCompatible(metadata: GpuDriverMetadata, checkApi: Boolean = true): Boolean {
-        if (checkApi && metadata.minApi > Build.VERSION.SDK_INT) return false
-        val radv = metadata.libraryName == "vulkan.radeon.so"
-        return if (isXclipseGpu()) radv else !radv
-    }
-
     fun copyDriverToInternalStorage(driverUri: Uri): Boolean {
         // Ensure we have directories.
         initializeDirectories()
@@ -100,7 +94,7 @@ object GpuDriverHelper {
             return false
         }
 
-        if (!isDriverCompatible(metadata)) {
+        if (metadata.minApi > Build.VERSION.SDK_INT) {
             copiedFile.delete()
             return false
         }
@@ -129,7 +123,7 @@ object GpuDriverHelper {
             return false
         }
 
-        if (!isDriverCompatible(metadata)) {
+        if (metadata.minApi > Build.VERSION.SDK_INT) {
             copiedFile.delete()
             return false
         }
@@ -164,13 +158,6 @@ object GpuDriverHelper {
         val metadata = getMetadataFromZip(driver)
         if (metadata.name == null) {
             driver.delete()
-            return false
-        }
-
-        // Only the driver kind is checked here (RADV vs Turnip). The minimum Android version was
-        // checked when the package entered the store; checking it again would make choosing an
-        // installed driver fail, and Harbor restarts into a chosen driver only once this succeeds.
-        if (!isDriverCompatible(metadata, checkApi = false)) {
             return false
         }
 
@@ -219,20 +206,7 @@ object GpuDriverHelper {
         return GpuDriverMetadata()
     }
 
-    external fun isAdrenoGpu(): Boolean
-
-    private external fun supportsXclipseDriverLoading(hookLibPath: String): Boolean
-    private var xclipseSupported: Boolean? = null
-
-    fun isXclipseGpu(): Boolean {
-        if (Build.VERSION.SDK_INT < 34 || !Build.SUPPORTED_ABIS.contains("arm64-v8a") || isAdrenoGpu()) {
-            return false
-        }
-        val hookPath = hookLibPath ?: return false
-        return xclipseSupported ?: supportsXclipseDriverLoading(hookPath).also { xclipseSupported = it }
-    }
-
-    fun supportsCustomDriverLoading(): Boolean = isAdrenoGpu() || isXclipseGpu()
+    external fun supportsCustomDriverLoading(): Boolean
 
     external fun getSystemDriverInfo(
         surface: Surface = Surface(SurfaceTexture(true)),
@@ -243,6 +217,14 @@ object GpuDriverHelper {
         surface: Surface = Surface(SurfaceTexture(true)),
         hookLibPath: String
     ): String?
+
+    fun isAdrenoGpu(): Boolean {
+        return try {
+            supportsCustomDriverLoading()
+        } catch (e: Exception) {
+            false
+        }
+    }
 
     // Parse the custom driver metadata to retrieve the name.
     val installedCustomDriverData: GpuDriverMetadata

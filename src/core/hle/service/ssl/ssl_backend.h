@@ -13,7 +13,7 @@
 
 #include "common/common_types.h"
 
-#include "core/hle/result.h"
+#include "common/result.h"
 
 namespace Network {
 class SocketBase;
@@ -39,9 +39,9 @@ class SSLConnectionBackend {
 public:
     virtual ~SSLConnectionBackend() {}
     virtual void SetSocket(std::shared_ptr<Network::SocketBase> socket) = 0;
-    // Recorded only: the host verifies every connection whatever the guest asks (ssl_trust.h).
     virtual void SetVerifyOption(u32 option) = 0;
-    virtual Result DoHandshake() = 0;
+    // requested_alpn_protos: whatever the game asked for via SetNextAlpnProto.
+    virtual Result DoHandshake(std::span<const std::string> requested_alpn_protos) = 0;
     virtual Result Read(size_t* out_size, std::span<u8> data) = 0;
     virtual Result Peek(size_t* out_size, std::span<u8> data) = 0;
     virtual Result Write(size_t* out_size, std::span<const u8> data) = 0;
@@ -51,8 +51,6 @@ public:
     virtual int Pending() = 0;
     virtual Result SetRenegotiationMode(u32 mode) = 0;
     virtual Result GetRenegotiationMode(u32* mode) = 0;
-    // The length-prefixed protocol list the guest offers, applied before the handshake.
-    virtual void SetAlpnProtos(std::span<const u8> protos) {}
     // The protocol the server selected, empty when none.
     virtual std::vector<u8> GetNegotiatedAlpnProto() {
         return {};

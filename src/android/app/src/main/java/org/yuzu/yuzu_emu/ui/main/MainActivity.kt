@@ -106,7 +106,7 @@ class MainActivity : AppCompatActivity(), ThemeProvider {
             val firstTimeSetup = PreferenceManager.getDefaultSharedPreferences(applicationContext)
                 .getBoolean(Settings.PREF_FIRST_APP_LAUNCH, true)
             if (!firstTimeSetup) {
-                checkKeys()
+                checkKeys(startup = true)
             }
             checkedDecryption = true
         }
@@ -166,6 +166,7 @@ class MainActivity : AppCompatActivity(), ThemeProvider {
         if (!firstTimeSetup && NativeLibrary.isUpdateCheckerEnabled() && BooleanSetting.ENABLE_UPDATE_CHECKS.getBoolean()) {
              checkForUpdates()
         }
+        if (!firstTimeSetup) org.yuzu.yuzu_emu.duo.DuoUpdater.checkOnStart(this) // Eden Duo
         setInsets()
         applyFullscreenPreference()
     }
@@ -299,8 +300,11 @@ class MainActivity : AppCompatActivity(), ThemeProvider {
         dialog.show()
     }
 
-    private fun checkKeys() {
-        if (!NativeLibrary.areKeysPresent()) {
+    private fun checkKeys(startup: Boolean = false) {
+        // Eden Duo: at startup the filesystem was just built, so skip areKeysPresent's rebuild
+        // (it rescans every external update/DLC container on the UI thread).
+        val present = if (startup) NativeLibrary.areKeysLoaded() else NativeLibrary.areKeysPresent()
+        if (!present) {
             MessageDialogFragment.newInstance(
                 titleId = R.string.keys_missing,
                 descriptionId = R.string.keys_missing_description,
@@ -351,6 +355,12 @@ class MainActivity : AppCompatActivity(), ThemeProvider {
         ThemeHelper.setCorrectTheme(this)
         super.onResume()
         applyFullscreenPreference()
+        binding.root.post {
+            if (GameFolderOperations.consumeGameFoldersChanged()) {
+                gamesViewModel.syncFoldersFromNativeConfig()
+                gamesViewModel.reloadGames(directoriesChanged = true)
+            }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -412,8 +422,8 @@ class MainActivity : AppCompatActivity(), ThemeProvider {
         )
 
         val uriString = result.toString()
-        val folder = gamesViewModel.folders.value.firstOrNull { it.uriString == uriString }
-        if (folder != null) {
+        val alreadyAdded = NativeConfig.getGameDirs().any { it.uriString == uriString }
+        if (alreadyAdded) {
             Toast.makeText(
                 applicationContext,
                 R.string.folder_already_added,
@@ -433,10 +443,8 @@ class MainActivity : AppCompatActivity(), ThemeProvider {
         )
 
         val uriString = result.toString()
-        val folder = gamesViewModel.folders.value.firstOrNull {
-            it.uriString == uriString && it.type == org.yuzu.yuzu_emu.model.DirectoryType.EXTERNAL_CONTENT
-        }
-        if (folder != null) {
+        val alreadyAdded = NativeConfig.getExternalContentDirs().any { it == uriString }
+        if (alreadyAdded) {
             Toast.makeText(
                 applicationContext,
                 R.string.folder_already_added,

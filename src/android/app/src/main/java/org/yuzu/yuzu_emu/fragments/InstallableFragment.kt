@@ -82,6 +82,7 @@ class InstallableFragment : Fragment() {
         }
 
         val installables = listOf(
+            org.yuzu.yuzu_emu.duo.EmulatorImportEntry.installable(this),
             Installable(
                 R.string.user_data,
                 R.string.user_data_description,
@@ -163,6 +164,7 @@ class InstallableFragment : Fragment() {
                 requireContext(),
                 resources.getInteger(R.integer.grid_columns)
             )
+            .apply { org.yuzu.yuzu_emu.duo.EmulatorImportEntry.spanFirstRow(this) }
             adapter = InstallableAdapter(installables)
         }
 

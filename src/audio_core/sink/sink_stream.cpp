@@ -4,93 +4,27 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <algorithm>
 #include <array>
 #include <atomic>
-#include <cstdlib>
-#include <string_view>
 #include <memory>
 #include <span>
 #include <vector>
+#include <cmath>
 
 #include "audio_core/audio_core.h"
 #include "audio_core/common/common.h"
 #include "audio_core/sink/sink_stream.h"
 #include "common/common_types.h"
 #include "common/fixed_point.h"
-#include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
-#include "core/core.h"
-#include "core/core_timing.h"
-#include "common/harbor_crash.h"
+#include "audio_core/host.h"
 
 namespace AudioCore::Sink {
 
-namespace {
-std::atomic<f32> console_output_gain{1.0f};
-} // namespace
-
-void SetConsoleOutputGain(f32 gain) {
-    HARBOR_CRUMB_ONCE("audio: first SetConsoleOutputGain");
-    console_output_gain.store(std::clamp(gain, 0.0f, 1.0f), std::memory_order_relaxed);
-}
-
-f32 GetConsoleOutputGain() {
-    return console_output_gain.load(std::memory_order_relaxed);
-}
-
-void SetAudioThreadPriority(Common::ThreadPriority upstream_priority) {
-    static const bool upstream = [] {
-        const char* value = std::getenv("HARBOR_AUDIO_PRIORITY");
-        const bool keep = value != nullptr && std::string_view{value} == "upstream";
-        LOG_INFO(Audio_Sink, "audio: audio threads run at {} priority",
-                 keep ? "upstream" : "the audio");
-        return keep;
-    }();
-    Common::SetCurrentThreadPriority(upstream ? upstream_priority
-                                              : Common::ThreadPriority::Critical);
-}
-
-u32 RenderQueueBuffers() {
-    static const u32 buffers = [] {
-        constexpr u32 Default = 4;
-        u32 count = Default;
-        if (const char* value = std::getenv("HARBOR_AUDIO_QUEUE")) {
-            count = std::clamp<u32>(static_cast<u32>(std::strtoul(value, nullptr, 10)), 2, 16);
-        }
-        LOG_INFO(Audio_Sink, "audio: renderer queue {} buffers ({} ms)", count,
-                 count * TargetSampleCount * 1000 / TargetSampleRate);
-        return count;
-    }();
-    return buffers;
-}
-
-void SinkStream::ReportUnderruns() {
-    const auto now = std::chrono::steady_clock::now();
-    if (now < next_underrun_report) {
-        return;
-    }
-    next_underrun_report = now + std::chrono::seconds{5};
-    const u64 events = underrun_events.load(std::memory_order_relaxed);
-    const u64 frames = underrun_frames.load(std::memory_order_relaxed);
-    if (events != reported_underrun_events) {
-        LOG_WARNING(Audio_Sink,
-                    "audio: {} ran dry {} time(s) in the last 5 s ({} ms filled by holding the "
-                    "last sample), {} buffer(s) queued now",
-                    name, events - reported_underrun_events,
-                    (frames - reported_underrun_frames) * 1000 / TargetSampleRate,
-                    queued_buffers.load());
-    }
-    reported_underrun_events = events;
-    reported_underrun_frames = frames;
-}
-
 void SinkStream::AppendBuffer(SinkBuffer& buffer, std::span<s16> samples) {
-    HARBOR_CRUMB_ONCE("audio: first sink buffer appended");
     if (type == StreamType::In)
         return;
-    ReportUnderruns();
 
     constexpr s32 min = (std::numeric_limits<s16>::min)();
     constexpr s32 max = (std::numeric_limits<s16>::max)();
@@ -98,7 +32,7 @@ void SinkStream::AppendBuffer(SinkBuffer& buffer, std::span<s16> samples) {
     auto yuzu_volume = Settings::Volume();
     if (yuzu_volume > 1.0f)
         yuzu_volume = 0.6f + 20.0f * std::log10(yuzu_volume);
-    auto const volume = system_volume * device_volume * yuzu_volume * GetConsoleOutputGain();
+    auto const volume = system_volume * device_volume * yuzu_volume;
 
     if (system_channels > device_channels) {
         static constexpr std::array<f32, 4> tcoeff{1.0f, 0.596f, 0.354f, 0.707f};
@@ -224,7 +158,7 @@ void SinkStream::ProcessAudioIn(std::span<const s16> input_buffer, std::size_t n
     // update sample counts fuer audio-ins
     {
         std::scoped_lock lk{sample_count_lock};
-        last_sample_count_update_time = system.CoreTiming().GetGlobalTimeNs();
+        last_sample_count_update_time = system.GlobalTimeNs();
         min_played_sample_count = max_played_sample_count;
         max_played_sample_count += frames_written;
     }
@@ -254,11 +188,6 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
 
             if (!queue.TryPop(playing_buffer)) {
                 lk.unlock();
-                if (frames_written > 0 || last_callback_had_data) {
-                    underrun_events.fetch_add(1, std::memory_order_relaxed);
-                    underrun_frames.fetch_add(num_frames - frames_written,
-                                              std::memory_order_relaxed);
-                }
                 for (size_t i = frames_written; i < num_frames; i++)
                     std::memcpy(&output_buffer[i * frame_size], last_frame.data(), frame_size_bytes);
                 frames_written = num_frames;
@@ -283,11 +212,10 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
     }
 
     std::memcpy(last_frame.data(), &output_buffer[(frames_written - 1) * frame_size], frame_size_bytes);
-    last_callback_had_data = actual_frames_written == num_frames;
 
     {
         std::scoped_lock lk{sample_count_lock};
-        last_sample_count_update_time = system.CoreTiming().GetGlobalTimeNs();
+        last_sample_count_update_time = system.GlobalTimeNs();
         min_played_sample_count = max_played_sample_count;
         max_played_sample_count += actual_frames_written;
     }
@@ -295,7 +223,7 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
 
 u64 SinkStream::GetExpectedPlayedSampleCount() {
     std::scoped_lock lk{sample_count_lock};
-    auto cur_time{system.CoreTiming().GetGlobalTimeNs()};
+    auto cur_time{system.GlobalTimeNs()};
     auto time_delta{cur_time - last_sample_count_update_time};
     auto exp_played_sample_count{min_played_sample_count + (TargetSampleRate * time_delta) / std::chrono::seconds{1}};
 

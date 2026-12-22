@@ -7,6 +7,7 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/mods/mod_runtime.h"
 #include "core/debugger/debugger.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
@@ -130,6 +131,14 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                 // match, since ExitContext already saved the post-execution
                 // state.
                 interface->GetContext(thread->GetContext());
+            }
+            // DSMod: a mod-owned breakpoint is not a debugger event -- it redirects this
+            // thread into a guest call and resumes, so give the runtime first refusal.
+            if (breakpoint) {
+                if (auto* mods = system.ModRuntime();
+                    mods != nullptr && mods->OnGuestBreakpoint(*thread, *interface)) {
+                    continue;
+                }
             }
             if (system.DebuggerEnabled()) {
                 system.GetDebugger().NotifyThreadStopped(thread);

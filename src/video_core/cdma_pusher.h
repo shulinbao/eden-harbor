@@ -17,7 +17,7 @@
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/polyfill_thread.h"
-#include "core/memory.h"
+#include "common/guest_memory_access.h"
 #include "video_core/host1x/control.h"
 
 namespace Tegra {
@@ -72,7 +72,7 @@ struct ChCommand {
 };
 
 using ChCommandHeaderList =
-    Core::Memory::CpuGuestMemory<Tegra::ChCommandHeader, Core::Memory::GuestMemoryFlags::SafeRead>;
+    Core::Memory::GuestAccessMemory<Tegra::ChCommandHeader, Core::Memory::GuestMemoryFlags::SafeRead>;
 
 struct ThiRegisters {
     static constexpr std::size_t NUM_REGS = 0x20;
@@ -119,10 +119,6 @@ protected:
     explicit CDmaPusher(Host1x::Host1x& host1x, s32 id);
 
     virtual void ProcessMethod(u32 method, u32 arg) = 0;
-
-    /// Stops the worker after the method it is running; queued work is dropped, as for a closed
-    /// channel. Devices call it first in their destructors: the worker calls into them.
-    void StopThread();
 
 private:
     /// Invoke command class devices to execute the command based on the current state

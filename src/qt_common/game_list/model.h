@@ -10,7 +10,7 @@
 #include <QVector>
 
 #include "common/common_types.h"
-#include "frontend_common/play_time_manager.h"
+#include "core/play_time_manager.h"
 #include "qt_common/config/uisettings.h"
 
 namespace Core {
@@ -49,7 +49,7 @@ public:
     void AddEntry(const QList<QStandardItem*>& entry_items, GameListDir* parent);
     void DonePopulating(const QStringList& watch_list);
 
-    void PopulateAsync(QVector<UISettings::GameDir>& game_dirs, bool content_only = false);
+    void PopulateAsync(QVector<UISettings::GameDir>& game_dirs);
     void WorkerEvent();
 
     bool IsEmpty() const;
@@ -65,6 +65,7 @@ public:
     QFileSystemWatcher* GetWatcher() const;
 
     void SetFlat(bool flat);
+    bool IsFlat() const;
 
 signals:
     void ShowList(bool show);
@@ -80,7 +81,6 @@ private:
     void Repopulate();
 
     bool m_flat = false;
-    bool content_only_mode = false;
 
     std::shared_ptr<FileSys::VfsFilesystem> vfs;
     FileSys::ManualContentProvider* provider;

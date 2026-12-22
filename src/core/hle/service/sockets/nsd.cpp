@@ -4,11 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <algorithm>
-
-#include <fmt/format.h>
-
-#include "core/harbor_calibration/calibration.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/sockets/nsd.h"
 #include "core/hle/service/sockets/sfdnsres_redirect.h"
@@ -40,14 +35,14 @@ NSD::NSD(Core::System& system_, const char* name) : ServiceFramework{system_, na
         {5, nullptr, "GetSettingUrl"},
         {10, nullptr, "GetSettingName"},
         {11, &NSD::GetEnvironmentIdentifier, "GetEnvironmentIdentifier"},
-        {12, &NSD::GetDeviceId, "GetDeviceId"},
+        {12, nullptr, "GetDeviceId"},
         {13, nullptr, "DeleteSettings"},
         {14, nullptr, "ImportSettings"},
         {15, &NSD::SetChangeEnvironmentIdentifierDisabled, "SetChangeEnvironmentIdentifierDisabled"},
         {20, &NSD::Resolve, "Resolve"},
         {21, &NSD::ResolveEx, "ResolveEx"},
-        {30, &NSD::GetNasServiceSetting, "GetNasServiceSetting"},
-        {31, &NSD::GetNasServiceSettingEx, "GetNasServiceSettingEx"},
+        {30, nullptr, "GetNasServiceSetting"},
+        {31, nullptr, "GetNasServiceSettingEx"},
         {40, nullptr, "GetNasRequestFqdn"},
         {41, nullptr, "GetNasRequestFqdnEx"},
         {42, nullptr, "GetNasApiFqdn"},
@@ -70,8 +65,7 @@ NSD::NSD(Core::System& system_, const char* name) : ServiceFramework{system_, na
 }
 
 // The substitutions nsd makes: '%' becomes the environment and the account names map to their
-// BaaS hosts, except accounts.nintendo.com (sfdnsres_redirect.h). Behaviour follows the Ryujinx
-// Harbor (MIT-licensed Ryujinx base).
+// BaaS hosts (sfdnsres_redirect.h).
 static std::string ResolveImpl(const std::string& fqdn_in) {
     std::string resolved = Dns::NsdResolve(fqdn_in);
     LOG_DEBUG(Service, "called, {} -> {}", fqdn_in, resolved);
@@ -126,49 +120,10 @@ void NSD::ResolveEx(HLERequestContext& ctx) {
     rb.Push(ResultSuccess);
 }
 
-// 30 and 31: the Nintendo Account service a title names (an input string) gives a setting of
-// 0x108 bytes. A console that has no entry for the name answers with an error, and Stumble Guys
-// turned that into 2511-8191 on its first button press. Harbor has no per-title list, so the
-// setting is all zero and the name is logged, which is what the title needs to go on and what the
-// next step to learn is.
-static void WriteNasServiceSetting(HLERequestContext& ctx) {
-    const std::string name = Common::StringFromBuffer(ctx.ReadBuffer(0));
-    LOG_WARNING(Service,
-                "unknown contract: nsd GetNasServiceSetting name='{}' (buffer {} bytes); "
-                "answered with an empty setting",
-                name, ctx.GetWriteBufferSize());
-    std::array<u8, 0x108> setting{};
-    ctx.WriteBuffer(setting.data(), std::min(setting.size(), ctx.GetWriteBufferSize()));
-}
-
-void NSD::GetNasServiceSetting(HLERequestContext& ctx) {
-    WriteNasServiceSetting(ctx);
-    IPC::ResponseBuilder rb{ctx, 2};
-    rb.Push(ResultSuccess);
-}
-
-void NSD::GetNasServiceSettingEx(HLERequestContext& ctx) {
-    WriteNasServiceSetting(ctx);
-    IPC::ResponseBuilder rb{ctx, 4};
-    rb.Push(ResultSuccess);
-    rb.Push(ResultSuccess);
-}
-
 void NSD::GetEnvironmentIdentifier(HLERequestContext& ctx) {
     constexpr EnvironmentIdentifier lp1 = {
         .identifier = {'l', 'p', '1', '\0', '\0', '\0', '\0', '\0'}};
     ctx.WriteBuffer(lp1);
-
-    IPC::ResponseBuilder rb{ctx, 2};
-    rb.Push(ResultSuccess);
-}
-
-void NSD::GetDeviceId(HLERequestContext& ctx) {
-    // The device id as 16 hex digits, the form the device certificate names it in.
-    LOG_WARNING(Service, "unknown contract: nsd GetDeviceId (buffer {} bytes); 16 hex digits",
-                ctx.GetWriteBufferSize());
-    const std::string id = fmt::format("{:016X}", Harbor::Calibration::Get().DeviceId());
-    ctx.WriteBuffer(id.data(), std::min(id.size(), ctx.GetWriteBufferSize()));
 
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);

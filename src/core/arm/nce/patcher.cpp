@@ -10,7 +10,6 @@
 #include "core/arm/nce/guest_context.h"
 #include "core/arm/nce/instructions.h"
 #include "core/arm/nce/patcher.h"
-#include "core/arm/nce/patcher_reach.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/svc.h"
@@ -65,9 +64,9 @@ Patcher::Patcher(std::span<const u8> text) : c(m_patch_instructions), c_pre(m_pa
 
 Patcher::~Patcher() = default;
 
-bool Patcher::PatchText(std::span<const u8> program_image, size_t zero_size, const Kernel::CodeSet::Segment& code) {
+bool Patcher::PatchText(std::span<const u8> program_image, const Kernel::CodeSet::Segment& code) {
     // If we have patched modules but cannot reach the new module, then it needs its own patcher.
-    const size_t image_size = program_image.size() + zero_size;
+    const size_t image_size = program_image.size();
 
     // Check if we need split mode for large modules. A64 max takes 128MB
     // tests showed that, with update, some are larger. (In this case 208MB)
@@ -99,8 +98,6 @@ bool Patcher::PatchText(std::span<const u8> program_image, size_t zero_size, con
     const auto text_words =
         std::span<const u32>{reinterpret_cast<const u32*>(text.data()), text.size() / sizeof(u32)};
 
-    size_t unreachable_sites = 0;
-
     // Loop through instructions, patching as needed.
     for (u32 i = ModuleCodeIndex; i < static_cast<u32>(text_words.size()); i++) {
         const u32 inst = text_words[i];
@@ -109,19 +106,7 @@ bool Patcher::PatchText(std::span<const u8> program_image, size_t zero_size, con
             const uintptr_t this_offset = i * sizeof(u32);
             const uintptr_t next_offset = this_offset + sizeof(u32);
 
-            if (use_split) {
-                const auto site = ClassifySplitSite(this_offset, image_size);
-                if (site == SplitSite::Unreachable) {
-                    // Too far from both patch sections for a branch. Leave the instruction as it
-                    // is: in a module this large these are almost always data words in .text.
-                    if (unreachable_sites++ == 0) {
-                        LOG_WARNING(Core_ARM, "NCE: site {:#x} is out of branch range of the patch sections, "
-                                              "left unpatched (module image {} bytes)", this_offset, image_size);
-                    }
-                    return uintptr_t{0};
-                }
-                pre_buffer = site == SplitSite::Pre;
-            }
+            pre_buffer = use_split && (this_offset < MaxRelativeBranch);
 
             // Relocate to pre- or post-patch
             if (pre_buffer) {
@@ -138,9 +123,6 @@ bool Patcher::PatchText(std::span<const u8> program_image, size_t zero_size, con
         if (auto svc = SVC{inst}; svc.Verify()) {
             bool pre_buffer = false;
             auto ret = AddRelocations(pre_buffer);
-            if (ret == 0) {
-                continue;
-            }
             if (pre_buffer) {
                 WriteSvcTrampoline(ret, svc.GetValue(), c_pre, m_save_context_pre, m_load_context_pre);
             } else {
@@ -153,19 +135,11 @@ bool Patcher::PatchText(std::span<const u8> program_image, size_t zero_size, con
         // MRS Xn, TPIDRRO_EL0
         if (auto mrs = MRS{inst};
             mrs.Verify() && (mrs.GetSystemReg() == TpidrroEl0 || mrs.GetSystemReg() == TpidrEl0)) {
-            // MRS XZR, ... discards the value: leave it as is. The handler would use XZR as a load
-            // base, which oaknut rejects (Spelunky 2 crashed at load with "unexpected XZR").
-            if (mrs.GetRt() == 31) {
-                continue;
-            }
             const auto src_reg = mrs.GetSystemReg() == TpidrroEl0 ? oaknut::SystemReg::TPIDRRO_EL0
                                                                   : oaknut::SystemReg::TPIDR_EL0;
             const auto dest_reg = oaknut::XReg{static_cast<int>(mrs.GetRt())};
             bool pre_buffer = false;
             auto ret = AddRelocations(pre_buffer);
-            if (ret == 0) {
-                continue;
-            }
             if (pre_buffer) {
                 WriteMrsHandler(ret, dest_reg, src_reg, c_pre);
             } else {
@@ -176,14 +150,8 @@ bool Patcher::PatchText(std::span<const u8> program_image, size_t zero_size, con
 
         // MRS Xn, CNTPCT_EL0
         if (auto mrs = MRS{inst}; mrs.Verify() && mrs.GetSystemReg() == CntpctEl0) {
-            if (mrs.GetRt() == 31) {
-                continue;
-            }
             bool pre_buffer = false;
             auto ret = AddRelocations(pre_buffer);
-            if (ret == 0) {
-                continue;
-            }
             if (pre_buffer) {
                 WriteCntpctHandler(ret, oaknut::XReg{static_cast<int>(mrs.GetRt())}, c_pre);
             } else {
@@ -194,14 +162,8 @@ bool Patcher::PatchText(std::span<const u8> program_image, size_t zero_size, con
 
         // MRS Xn, CNTFRQ_EL0
         if (auto mrs = MRS{inst}; mrs.Verify() && mrs.GetSystemReg() == CntfrqEl0) {
-            if (mrs.GetRt() == 31) {
-                continue;
-            }
             bool pre_buffer = false;
             auto ret = AddRelocations(pre_buffer);
-            if (ret == 0) {
-                continue;
-            }
             if (pre_buffer) {
                 WriteCntfrqHandler(ret, oaknut::XReg{static_cast<int>(mrs.GetRt())}, c_pre);
             } else {
@@ -214,9 +176,6 @@ bool Patcher::PatchText(std::span<const u8> program_image, size_t zero_size, con
         if (auto msr = MSR{inst}; msr.Verify() && msr.GetSystemReg() == TpidrEl0) {
             bool pre_buffer = false;
             auto ret = AddRelocations(pre_buffer);
-            if (ret == 0) {
-                continue;
-            }
              if (pre_buffer) {
                 WriteMsrHandler(ret, oaknut::XReg{static_cast<int>(msr.GetRt())}, c_pre);
             } else {
@@ -228,10 +187,6 @@ bool Patcher::PatchText(std::span<const u8> program_image, size_t zero_size, con
         if (auto exclusive = Exclusive{inst}; exclusive.Verify()) {
             curr_patch->m_exclusives.push_back(i);
         }
-    }
-
-    if (unreachable_sites > 0) {
-        LOG_WARNING(Core_ARM, "NCE: {} site(s) left unpatched, out of branch range", unreachable_sites);
     }
 
     // Determine patching mode for the final relocation step
@@ -269,12 +224,11 @@ std::span<const u32> Patcher::RelocateRuntimeTls(
     return m_patch_instructions;
 }
 
-bool Patcher::RelocateAndCopy(Common::ProcessAddress load_base, const Kernel::CodeSet::Segment& code, std::vector<u8>& program_image, size_t zero_size, EntryTrampolines* out_trampolines) {
+bool Patcher::RelocateAndCopy(Common::ProcessAddress load_base, const Kernel::CodeSet::Segment& code, std::vector<u8>& program_image, EntryTrampolines* out_trampolines) {
     const size_t patch_size = GetSectionSize();
     const size_t pre_patch_size = GetPreSectionSize();
 
-    // The module's image size, its zero range (BSS) included; program_image holds all but that.
-    const size_t image_size = ((mode == PatchMode::Split) ? program_image.size() - pre_patch_size : program_image.size()) + zero_size;
+    const size_t image_size = (mode == PatchMode::Split) ? program_image.size() - pre_patch_size : program_image.size();
 
     // Retrieve text segment data.
     const auto text = std::span{program_image}.subspan(code.offset, code.size);
@@ -440,11 +394,8 @@ bool Patcher::RelocateAndCopy(Common::ProcessAddress load_base, const Kernel::Co
             std::memcpy(program_image.data() + current_size, m_patch_instructions.data(),
                         m_patch_instructions.size() * sizeof(u32));
         } else {
-            // The patch follows the image (its zero range included), which is where program_image
-            // ends: the zero range is not stored.
-            const size_t current_size = program_image.size();
-            program_image.resize(current_size + patch_size);
-            std::memcpy(program_image.data() + current_size, m_patch_instructions.data(),
+            program_image.resize(image_size + patch_size);
+            std::memcpy(program_image.data() + image_size, m_patch_instructions.data(),
                         m_patch_instructions.size() * sizeof(u32));
         }
         return true;

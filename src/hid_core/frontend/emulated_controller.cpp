@@ -201,23 +201,9 @@ void EmulatedController::LoadDevices() {
     LoadTASParams();
     LoadVirtualGamepadParams();
 
-    ControllerMotionDevices new_motion_devices;
-    OutputDevices new_output_devices;
-    std::ranges::transform(motion_params, new_motion_devices.begin(),
-                           Common::Input::CreateInputDevice);
-    std::ranges::transform(output_params, new_output_devices.begin(),
-                           Common::Input::CreateOutputDevice);
-
     std::ranges::transform(button_params, button_devices.begin(), Common::Input::CreateInputDevice);
     std::ranges::transform(stick_params, stick_devices.begin(), Common::Input::CreateInputDevice);
-    {
-        ControllerMotionDevices old_motion_devices;
-        {
-            std::scoped_lock lock{motion_device_mutex};
-            old_motion_devices.swap(motion_devices);
-            motion_devices.swap(new_motion_devices);
-        }
-    }
+    std::ranges::transform(motion_params, motion_devices.begin(), Common::Input::CreateInputDevice);
     std::ranges::transform(trigger_params, trigger_devices.begin(),
                            Common::Input::CreateInputDevice);
     std::ranges::transform(battery_params, battery_devices.begin(),
@@ -227,14 +213,8 @@ void EmulatedController::LoadDevices() {
     std::ranges::transform(ring_params, ring_analog_devices.begin(),
                            Common::Input::CreateInputDevice);
     std::ranges::transform(nfc_params, nfc_devices.begin(), Common::Input::CreateInputDevice);
-    {
-        OutputDevices old_output_devices;
-        {
-            std::scoped_lock lock{output_device_mutex};
-            old_output_devices.swap(output_devices);
-            output_devices.swap(new_output_devices);
-        }
-    }
+    std::ranges::transform(output_params, output_devices.begin(),
+                           Common::Input::CreateOutputDevice);
 
     // Initialize TAS devices
     std::ranges::transform(tas_button_params, tas_button_devices.begin(),
@@ -426,31 +406,28 @@ void EmulatedController::ReloadInput() {
         color_devices[index]->ForceUpdate();
     }
 
-    {
-        std::scoped_lock lock{motion_device_mutex};
-        for (std::size_t index = 0; index < motion_devices.size(); ++index) {
-            if (!motion_devices[index]) {
-                continue;
-            }
-            motion_devices[index]->SetCallback({
-                .on_change =
-                    [this, index](const Common::Input::CallbackStatus& callback) {
-                        SetMotion(callback, index);
-                    },
-            });
-
-            // Restore motion state
-            auto& emulated_motion = controller.motion_values[index].emulated;
-            auto& motion = controller.motion_state[index];
-            emulated_motion.ResetRotations();
-            emulated_motion.ResetQuaternion();
-            motion.accel = emulated_motion.GetAcceleration();
-            motion.gyro = emulated_motion.GetGyroscope();
-            motion.rotation = emulated_motion.GetRotations();
-            motion.euler = emulated_motion.GetEulerAngles();
-            motion.orientation = emulated_motion.GetOrientation();
-            motion.is_at_rest = !emulated_motion.IsMoving(motion_sensitivity);
+    for (std::size_t index = 0; index < motion_devices.size(); ++index) {
+        if (!motion_devices[index]) {
+            continue;
         }
+        motion_devices[index]->SetCallback({
+            .on_change =
+                [this, index](const Common::Input::CallbackStatus& callback) {
+                    SetMotion(callback, index);
+                },
+        });
+
+        // Restore motion state
+        auto& emulated_motion = controller.motion_values[index].emulated;
+        auto& motion = controller.motion_state[index];
+        emulated_motion.ResetRotations();
+        emulated_motion.ResetQuaternion();
+        motion.accel = emulated_motion.GetAcceleration();
+        motion.gyro = emulated_motion.GetGyroscope();
+        motion.rotation = emulated_motion.GetRotations();
+        motion.euler = emulated_motion.GetEulerAngles();
+        motion.orientation = emulated_motion.GetOrientation();
+        motion.is_at_rest = !emulated_motion.IsMoving(motion_sensitivity);
     }
 
     for (std::size_t index = 0; index < camera_devices.size(); ++index) {
@@ -559,12 +536,8 @@ void EmulatedController::UnloadInput() {
     for (auto& stick : stick_devices) {
         stick.reset();
     }
-    {
-        ControllerMotionDevices old_motion_devices;
-        {
-            std::scoped_lock lock{motion_device_mutex};
-            old_motion_devices.swap(motion_devices);
-        }
+    for (auto& motion : motion_devices) {
+        motion.reset();
     }
     for (auto& trigger : trigger_devices) {
         trigger.reset();
@@ -575,12 +548,8 @@ void EmulatedController::UnloadInput() {
     for (auto& color : color_devices) {
         color.reset();
     }
-    {
-        OutputDevices old_output_devices;
-        {
-            std::scoped_lock lock{output_device_mutex};
-            old_output_devices.swap(output_devices);
-        }
+    for (auto& output : output_devices) {
+        output.reset();
     }
     for (auto& button : tas_button_devices) {
         button.reset();
@@ -761,36 +730,28 @@ Common::ParamPackage EmulatedController::GetMotionParam(std::size_t index) const
     return motion_params[index];
 }
 
-void EmulatedController::SetButtonParam(std::size_t index, Common::ParamPackage param,
-                                        bool reload) {
+void EmulatedController::SetButtonParam(std::size_t index, Common::ParamPackage param) {
     if (index >= button_params.size()) {
         return;
     }
     button_params[index] = std::move(param);
-    if (reload) {
-        ReloadInput();
-    }
+    ReloadInput();
 }
 
-void EmulatedController::SetStickParam(std::size_t index, Common::ParamPackage param, bool reload) {
+void EmulatedController::SetStickParam(std::size_t index, Common::ParamPackage param) {
     if (index >= stick_params.size()) {
         return;
     }
     stick_params[index] = std::move(param);
-    if (reload) {
-        ReloadInput();
-    }
+    ReloadInput();
 }
 
-void EmulatedController::SetMotionParam(std::size_t index, Common::ParamPackage param,
-                                        bool reload) {
+void EmulatedController::SetMotionParam(std::size_t index, Common::ParamPackage param) {
     if (index >= motion_params.size()) {
         return;
     }
     motion_params[index] = std::move(param);
-    if (reload) {
-        ReloadInput();
-    }
+    ReloadInput();
 }
 
 void EmulatedController::StartMotionCalibration() {
@@ -1268,7 +1229,6 @@ bool EmulatedController::SetVibration(u32 slot, Core::HID::VibrationGcErmCommand
 }
 
 bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationValue& vibration) {
-    std::scoped_lock lock{output_device_mutex};
     if (!is_initialized) {
         return false;
     }
@@ -1330,9 +1290,7 @@ bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationV
     };
 
     // Send vibrations to Android's input overlay
-    if (output_devices[4]) {
-        output_devices[4]->SetVibration(status);
-    }
+    output_devices[4]->SetVibration(status);
 
     return output_devices[index]->SetVibration(status) == Common::Input::DriverResult::Success;
 }
@@ -1345,7 +1303,6 @@ VibrationValue EmulatedController::GetActualVibrationValue(DeviceIndex device_in
 }
 
 bool EmulatedController::IsVibrationEnabled(std::size_t device_index) {
-    std::scoped_lock lock{output_device_mutex};
     const auto player_index = Service::HID::NpadIdTypeToIndex(npad_id_type);
     const auto& player = Settings::values.players.GetValue()[player_index];
 
@@ -1372,7 +1329,6 @@ Common::Input::DriverResult EmulatedController::SetPollingMode(
     EmulatedDeviceIndex device_index, Common::Input::PollingMode polling_mode) {
     LOG_INFO(Service_HID, "Set polling mode {}, device_index={}", polling_mode, device_index);
 
-    std::scoped_lock lock{output_device_mutex};
     if (!is_initialized) {
         return Common::Input::DriverResult::InvalidHandle;
     }
@@ -1380,9 +1336,6 @@ Common::Input::DriverResult EmulatedController::SetPollingMode(
     auto& left_output_device = output_devices[static_cast<std::size_t>(DeviceIndex::Left)];
     auto& right_output_device = output_devices[static_cast<std::size_t>(DeviceIndex::Right)];
     auto& nfc_output_device = output_devices[3];
-    if (!left_output_device || !right_output_device || !nfc_output_device) {
-        return Common::Input::DriverResult::InvalidHandle;
-    }
 
     if (device_index == EmulatedDeviceIndex::LeftIndex) {
         controller.left_polling_mode = polling_mode;
@@ -1425,16 +1378,12 @@ bool EmulatedController::SetCameraFormat(
     Core::IrSensor::ImageTransferProcessorFormat camera_format) {
     LOG_INFO(Service_HID, "Set camera format {}", camera_format);
 
-    std::scoped_lock lock{output_device_mutex};
     if (!is_initialized) {
         return false;
     }
 
     auto& right_output_device = output_devices[static_cast<std::size_t>(DeviceIndex::Right)];
     auto& camera_output_device = output_devices[2];
-    if (!right_output_device || !camera_output_device) {
-        return false;
-    }
 
     if (right_output_device->SetCameraFormat(static_cast<Common::Input::CameraFormat>(
             camera_format)) == Common::Input::DriverResult::Success) {
@@ -1456,15 +1405,12 @@ void EmulatedController::SetRingParam(Common::ParamPackage param) {
 }
 
 bool EmulatedController::HasNfc() const {
-    std::scoped_lock lock{output_device_mutex};
+
     if (!is_initialized) {
         return false;
     }
 
     const auto& nfc_output_device = output_devices[3];
-    if (!nfc_output_device) {
-        return false;
-    }
 
     switch (npad_type) {
     case NpadStyleIndex::JoyconRight:
@@ -1501,16 +1447,12 @@ bool EmulatedController::RemoveNfcHandle() {
 }
 
 bool EmulatedController::StartNfcPolling() {
-    std::scoped_lock lock{output_device_mutex};
     if (!is_initialized) {
         return false;
     }
 
     auto& nfc_output_device = output_devices[static_cast<std::size_t>(DeviceIndex::Right)];
     auto& nfc_virtual_output_device = output_devices[3];
-    if (!nfc_output_device || !nfc_virtual_output_device) {
-        return false;
-    }
 
     const auto device_result = nfc_output_device->StartNfcPolling();
     const auto virtual_device_result = nfc_virtual_output_device->StartNfcPolling();
@@ -1520,16 +1462,12 @@ bool EmulatedController::StartNfcPolling() {
 }
 
 bool EmulatedController::StopNfcPolling() {
-    std::scoped_lock lock{output_device_mutex};
     if (!is_initialized) {
         return false;
     }
 
     auto& nfc_output_device = output_devices[static_cast<std::size_t>(DeviceIndex::Right)];
     auto& nfc_virtual_output_device = output_devices[3];
-    if (!nfc_output_device || !nfc_virtual_output_device) {
-        return false;
-    }
 
     const auto device_result = nfc_output_device->StopNfcPolling();
     const auto virtual_device_result = nfc_virtual_output_device->StopNfcPolling();
@@ -1539,16 +1477,12 @@ bool EmulatedController::StopNfcPolling() {
 }
 
 bool EmulatedController::ReadAmiiboData(std::vector<u8>& data) {
-    std::scoped_lock lock{output_device_mutex};
     if (!is_initialized) {
         return false;
     }
 
     auto& nfc_output_device = output_devices[static_cast<std::size_t>(DeviceIndex::Right)];
     auto& nfc_virtual_output_device = output_devices[3];
-    if (!nfc_output_device || !nfc_virtual_output_device) {
-        return false;
-    }
 
     if (nfc_output_device->ReadAmiiboData(data) == Common::Input::NfcState::Success) {
         return true;
@@ -1559,16 +1493,12 @@ bool EmulatedController::ReadAmiiboData(std::vector<u8>& data) {
 
 bool EmulatedController::ReadMifareData(const Common::Input::MifareRequest& request,
                                         Common::Input::MifareRequest& out_data) {
-    std::scoped_lock lock{output_device_mutex};
     if (!is_initialized) {
         return false;
     }
 
     auto& nfc_output_device = output_devices[static_cast<std::size_t>(DeviceIndex::Right)];
     auto& nfc_virtual_output_device = output_devices[3];
-    if (!nfc_output_device || !nfc_virtual_output_device) {
-        return false;
-    }
 
     if (nfc_output_device->ReadMifareData(request, out_data) == Common::Input::NfcState::Success) {
         return true;
@@ -1579,16 +1509,12 @@ bool EmulatedController::ReadMifareData(const Common::Input::MifareRequest& requ
 }
 
 bool EmulatedController::WriteMifareData(const Common::Input::MifareRequest& request) {
-    std::scoped_lock lock{output_device_mutex};
     if (!is_initialized) {
         return false;
     }
 
     auto& nfc_output_device = output_devices[static_cast<std::size_t>(DeviceIndex::Right)];
     auto& nfc_virtual_output_device = output_devices[3];
-    if (!nfc_output_device || !nfc_virtual_output_device) {
-        return false;
-    }
 
     if (nfc_output_device->WriteMifareData(request) == Common::Input::NfcState::Success) {
         return true;
@@ -1598,16 +1524,12 @@ bool EmulatedController::WriteMifareData(const Common::Input::MifareRequest& req
 }
 
 bool EmulatedController::WriteNfc(const std::vector<u8>& data) {
-    std::scoped_lock lock{output_device_mutex};
     if (!is_initialized) {
         return false;
     }
 
     auto& nfc_output_device = output_devices[static_cast<std::size_t>(DeviceIndex::Right)];
     auto& nfc_virtual_output_device = output_devices[3];
-    if (!nfc_output_device || !nfc_virtual_output_device) {
-        return false;
-    }
 
     if (nfc_output_device->SupportsNfc() != Common::Input::NfcState::NotSupported) {
         return nfc_output_device->WriteNfcData(data) == Common::Input::NfcState::Success;
@@ -1617,7 +1539,6 @@ bool EmulatedController::WriteNfc(const std::vector<u8>& data) {
 }
 
 void EmulatedController::SetLedPattern() {
-    std::scoped_lock lock{output_device_mutex};
     if (!is_initialized) {
         return;
     }
@@ -1968,7 +1889,6 @@ void EmulatedController::StatusUpdate() {
     turbo_button_state = (turbo_button_state + 1) % (TURBO_BUTTON_DELAY * 2);
 
     // Some drivers like key motion need constant refreshing
-    std::scoped_lock lock{motion_device_mutex};
     for (std::size_t index = 0; index < motion_devices.size(); ++index) {
         const auto& raw_status = controller.motion_values[index].raw_status;
         auto& device = motion_devices[index];

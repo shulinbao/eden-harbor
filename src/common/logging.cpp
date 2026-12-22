@@ -7,7 +7,9 @@
 #include <atomic>
 #include <chrono>
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
+#include <format>
 #include <regex>
 #include <thread>
 
@@ -22,7 +24,7 @@
 #endif
 
 #include <boost/algorithm/string/replace.hpp>
-#include <fmt/ranges.h>
+#include <format>
 
 #include "common/fs/file.h"
 #include "common/fs/fs.h"
@@ -32,7 +34,6 @@
 #include "common/polyfill_thread.h"
 #include "common/thread.h"
 
-#include "common/harbor_crash.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/string_util.h"
@@ -87,11 +88,15 @@ const char* GetLevelName(Level log_level) {
 // Some IDEs prefer <file>:<line> instead, so let's just do that :)
 std::string FormatLogMessage(const Entry& entry) noexcept {
     if (!entry.filename) return "";
+
     auto const time_seconds = uint32_t(entry.timestamp.count() / 1000000);
     auto const time_fractional = uint32_t(entry.timestamp.count() % 1000000);
     auto const class_name = GetLogClassName(entry.log_class);
     auto const level_name = GetLevelName(entry.log_level);
-    return fmt::format("[{:4d}.{:06d}] {} <{}> {}:{}:{}: {}\n", time_seconds, time_fractional, class_name, level_name, entry.filename, entry.line_num, entry.function, entry.message);
+    return std::format("[{:4d}.{:06d}] {} <{}> {}:{}:{}: {}\n", time_seconds, time_fractional,
+                       class_name, level_name, entry.filename, entry.line_num,
+                       entry.function ? entry.function : "",
+                       entry.message ? entry.message : "");
 }
 
 template <typename It>
@@ -156,10 +161,10 @@ struct Backend {
     virtual void Flush() noexcept = 0;
 };
 
-/// @brief Formatting specifier (to use with printf) of the equivalent fmt::format() expression
+/// @brief Formatting specifier (to use with printf) of the equivalent std::format() expression
 #define CCB_PRINTF_FMT "[%4d.%06d] %s <%s> %s:%u:%s: %s"
 
-/// @brief Instead of using fmt::format() just use the system's formatting capabilities directly
+/// @brief Instead of using std::format() just use the system's formatting capabilities directly
 struct DirectFormatArgs {
     const char *class_name;
     const char *level_name;
@@ -200,7 +205,9 @@ struct ColorConsoleBackend final : public Backend {
             }());
             SetConsoleTextAttribute(console_handle, color);
             auto const df = GetDirectFormatArgs(entry);
-            std::fprintf(stdout, CCB_PRINTF_FMT "\n", df.time_seconds, df.time_fractional, df.class_name, df.level_name, entry.filename, entry.line_num, entry.function, entry.message);
+            std::fprintf(stdout, CCB_PRINTF_FMT "\n", df.time_seconds, df.time_fractional, df.class_name,
+                         df.level_name, entry.filename ? entry.filename : "", entry.line_num,
+                         entry.function ? entry.function : "", entry.message ? entry.message : "");
         }
     }
     void Flush() noexcept override {}
@@ -225,10 +232,14 @@ struct ColorConsoleBackend final : public Backend {
             auto const df = GetDirectFormatArgs(entry);
             // more restrictive, because take for example this simple prelude:
             // [  50.872256] Config <Info> common/settings.cpp:142:LogSettings:
-            char buffer[256];
-            auto result = fmt::format_to_n(buffer, sizeof(buffer) - 1, "\x1b{}[{:4d}.{:06d}] {} <{}> {}:{}:{}: ", color_str, df.time_seconds, df.time_fractional, df.class_name, df.level_name, entry.filename, entry.line_num, entry.function, entry.message);
-            std::fwrite(buffer, 1, (std::min)(sizeof(buffer) - 1, result.size), stdout);
-            std::fwrite(entry.message, 1, entry.message_len, stdout);
+
+            auto result = std::format("\x1b{}[{:4d}.{:06d}] {} <{}> {}:{}:{}: ", color_str, df.time_seconds,
+                                      df.time_fractional, df.class_name, df.level_name,
+                                      entry.filename ? entry.filename : "", entry.line_num,
+                                      entry.function ? entry.function : "");
+            std::fwrite(result.data(), 1, result.size(), stdout);
+            if (entry.message && entry.message_len)
+                std::fwrite(entry.message, 1, entry.message_len, stdout);
             std::fwrite("\x1b[0m\n", 1, sizeof("\x1b[0m\n"), stdout);
         }
     }
@@ -240,23 +251,13 @@ struct ColorConsoleBackend final : public Backend {
 #ifndef __OPENORBIS__
 /// @brief Backend that writes to a file passed into the constructor
 struct FileBackend final : public Backend {
-    explicit FileBackend(const std::filesystem::path filename) noexcept : path{filename} {
-        // Harbor: keep the logs of the last runs, not just one (a phone session is often
-        // restarted a few times before anyone reads its log): eden_log.txt.old.txt is the previous
-        // run, eden_log.txt.old.1.txt ... .old.5.txt the ones before it.
+    explicit FileBackend(const std::filesystem::path filename) noexcept {
+        auto old_filename = filename;
+        old_filename += ".old.txt";
         // Existence checks are done within the functions themselves.
         // We don't particularly care if these succeed or not.
-        constexpr int kept_older = 5;
-        const auto old_name = [&filename](int n) {
-            auto name = filename;
-            name += n == 0 ? std::string{".old.txt"} : fmt::format(".old.{}.txt", n);
-            return name;
-        };
-        void(FS::RemoveFile(old_name(kept_older)));
-        for (int n = kept_older - 1; n >= 0; --n) {
-            void(FS::RenameFile(old_name(n), old_name(n + 1)));
-        }
-        void(FS::RenameFile(filename, old_name(0)));
+        void(FS::RemoveFile(old_filename));
+        void(FS::RenameFile(filename, old_filename));
         file.emplace(filename, FS::FileAccessMode::Write, FS::FileType::TextFile);
     }
     ~FileBackend() noexcept override = default;
@@ -290,19 +291,14 @@ struct FileBackend final : public Backend {
             file->Flush();
 
         using namespace Common::Literals;
-        // Rotate instead of going blind: at the limit the file becomes eden_log.1.txt (the
-        // previous one is dropped) and a fresh eden_log.txt takes the newest output.
+        // Prevent logs from exceeding a set maximum size in the event that log entries are spammed.
         const auto write_limit = Settings::values.extended_logging.GetValue() ? 1_GiB : 100_MiB;
-        if (bytes_written > write_limit) {
-            file->Flush();
-            file.reset();
-            auto rotated = path;
-            rotated.replace_extension(".1.txt");
-            void(FS::RemoveFile(rotated));
-            void(FS::RenameFile(path, rotated));
-            file.emplace(path, FS::FileAccessMode::Write, FS::FileType::TextFile);
-            bytes_written = 0;
-        } else if (entry.log_level >= Level::Error) {
+        const bool write_limit_exceeded = bytes_written > write_limit;
+        if (entry.log_level >= Level::Error || write_limit_exceeded) {
+            // Stop writing after the write limit is exceeded.
+            // Don't close the file so we can print a stacktrace if necessary
+            if (write_limit_exceeded)
+                enabled = false;
             file->Flush();
         }
     }
@@ -311,7 +307,6 @@ struct FileBackend final : public Backend {
         file->Flush();
     }
 private:
-    std::filesystem::path path;
     std::optional<FS::IOFile> file;
     std::size_t bytes_written = 0;
     bool enabled = true;
@@ -340,10 +335,7 @@ struct LogcatBackend : public Backend {
             case Level::Info: return ANDROID_LOG_INFO;
             case Level::Warning: return ANDROID_LOG_WARN;
             case Level::Error: return ANDROID_LOG_ERROR;
-            // Not ANDROID_LOG_FATAL: liblog makes the first FATAL line the process's abort
-            // message, so one soft (non-fatal) assert would stand in a later tombstone for the
-            // real reason, as an old host_memory assert hid an uncaught VK_ERROR_DEVICE_LOST.
-            case Level::Critical: return ANDROID_LOG_ERROR;
+            case Level::Critical: return ANDROID_LOG_FATAL;
             case Level::Count:
             case Level::Trace: return ANDROID_LOG_VERBOSE;
             }
@@ -415,7 +407,7 @@ void Initialize() {
         LOG_WARNING(Log, "Reinitializing logging backend");
     } else {
         logging_instance.emplace();
-        logging_instance->filter.ParseFilterString(Settings::values.log_filter.GetValue());
+        logging_instance->filter.ParseFilterString("*:Debug");
 #ifndef __OPENORBIS__
         using namespace Common::FS;
         const auto& log_dir = GetEdenPath(EdenPath::LogDir);
@@ -423,8 +415,6 @@ void Initialize() {
         logging_instance->file_backend.emplace(log_dir / LOG_FILE);
 #endif
     }
-    // Harbor: what the crash-report set-up noted before the logger existed.
-    Common::HarborCrash::LoggerReady();
 }
 
 void Start() {
@@ -440,19 +430,24 @@ void SetGlobalFilter(const Filter& filter) {
         logging_instance->filter = filter;
 }
 
+bool IsMessageEnabled(Class log_class, Level log_level) {
+    return logging_instance && logging_instance->filter.CheckMessage(log_class, log_level);
+}
+
 void SetColorConsoleBackendEnabled(bool enabled) {
     if (logging_instance)
         logging_instance->color_console_backend.enabled = enabled;
 }
 
-void FmtLogMessageImpl(Class log_class, Level log_level, const char* filename, unsigned int line_num, const char* function, fmt::string_view format, const fmt::format_args& args) {
+void FmtLogMessageImpl(Class log_class, Level log_level, const char* filename, unsigned int line_num, const char* function, std::string_view format, const std::format_args& args) {
     if (logging_instance && logging_instance->filter.CheckMessage(log_class, log_level)) {
         auto const flush = ::Settings::values.log_flush_line.GetValue();
-        char buffer[BUFSIZ];
-        auto result = fmt::vformat_to_n(buffer, sizeof(buffer) - 1, format, args);
+
+        std::string msg = std::vformat(format, args);
+
         Entry e{
-            .message = nullptr,
-            .message_len = 0,
+            .message = msg.c_str(),
+            .message_len = msg.size(),
             .timestamp = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - logging_instance->time_origin),
             .log_class = log_class,
             .log_level = log_level,
@@ -460,30 +455,11 @@ void FmtLogMessageImpl(Class log_class, Level log_level, const char* filename, u
             .function = function,
             .line_num = line_num,
         };
-        // Harbor: the last lines go with a crash report (only once the user has agreed).
-        const auto keep_for_crash_report = [](const Entry& entry) {
-            if (Common::HarborCrash::Recording())
-                Common::HarborCrash::OnLogLine(FormatLogMessage(entry));
-        };
-        if (result.size <= sizeof(buffer) - 1) {
-            buffer[(std::min)(result.size, sizeof(buffer) - 1)] = '\0';
-            e.message = buffer;
-            e.message_len = (std::min)(result.size, sizeof(buffer) - 1);
-            keep_for_crash_report(e);
-            logging_instance->ForEachBackend([=](Backend& backend) {
-                backend.Write(e);
-                if (flush) backend.Flush();
-            });
-        } else {
-            std::string s = fmt::vformat(format, args);
-            e.message = s.c_str();
-            e.message_len = s.size();
-            keep_for_crash_report(e);
-            logging_instance->ForEachBackend([=](Backend& backend) {
-                backend.Write(e);
-                if (flush) backend.Flush();
-            });
-        }
+
+        logging_instance->ForEachBackend([&](Backend& backend) {
+            backend.Write(e);
+            if (flush) backend.Flush();
+        });
     }
 }
 } // namespace Common::Log

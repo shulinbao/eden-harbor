@@ -38,13 +38,11 @@ add_library(input_common STATIC
 )
 
 if (MSVC)
-    if (ENABLE_WERROR)
-        target_compile_options(input_common PRIVATE
-            /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-            /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
-            /we4800 # Implicit conversion from 'type' to bool. Possible information loss
-        )
-    endif()
+    target_compile_options(input_common PRIVATE
+        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
+        /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
+        /we4800 # Implicit conversion from 'type' to bool. Possible information loss
+    )
 else()
     target_compile_options(input_common PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wconversion>)
 endif()
@@ -95,4 +93,9 @@ if (ENABLE_LIBUSB)
 endif()
 
 create_target_directory_groups(input_common)
-target_link_libraries(input_common PUBLIC hid_core PRIVATE common Boost::headers)
+target_link_libraries(input_common PRIVATE common)
+if (BOOST_NO_HEADERS)
+    target_link_libraries(input_common PRIVATE Boost::asio Boost::crc)
+else()
+    target_link_libraries(input_common PRIVATE Boost::headers)
+endif()

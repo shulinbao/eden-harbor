@@ -30,7 +30,7 @@
 #include "core/hle/kernel/slab_helpers.h"
 #include "core/hle/kernel/svc_common.h"
 #include "core/hle/kernel/svc_types.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 
 namespace Common {
 class Fiber;
@@ -238,12 +238,6 @@ public:
      */
     KProcessAddress GetTlsAddress() const {
         return m_tls_address;
-    }
-
-    // [OpenPak] A dummy thread that sends a request on a guest process's behalf gets a thread
-    // local region of that process as its message buffer (core/openpak/guest_client.cpp).
-    void SetTlsAddressForHostClient(KProcessAddress address) {
-        m_tls_address = address;
     }
 
     /*

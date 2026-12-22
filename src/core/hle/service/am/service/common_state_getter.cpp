@@ -5,12 +5,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/settings.h"
-#include "common/redact.h"
 #include "core/hle/service/am/am_results.h"
-#include "core/core.h"
 #include "core/hle/service/am/applet.h"
-#include "core/hle/service/am/applet_manager.h"
-#include "core/hle/service/am/window_system.h"
 #include "core/hle/service/am/service/common_state_getter.h"
 #include "core/hle/service/am/service/lock_accessor.h"
 #include "core/hle/service/am/service/storage.h"
@@ -21,18 +17,6 @@
 #include "core/hle/service/vi/vi_types.h"
 
 namespace Service::AM {
-
-namespace {
-// In a HOME session readers and writers of one button share its reader/writer lock.
-std::shared_ptr<LockState> SharedLockState(Core::System& system, u32 button_type) {
-    if (!system.GetAppletManager().IsHomeSession()) {
-        return nullptr;
-    }
-    auto* const window_system = system.GetAppletManager().GetWindowSystem();
-    return window_system ? window_system->GetLockState(button_type) : nullptr;
-}
-} // namespace
-
 
 ICommonStateGetter::ICommonStateGetter(Core::System& system_, std::shared_ptr<Applet> applet)
     : ServiceFramework{system_, "ICommonStateGetter"}, m_applet{std::move(applet)} {
@@ -52,13 +36,13 @@ ICommonStateGetter::ICommonStateGetter(Core::System& system_, std::shared_ptr<Ap
         {11, D<&ICommonStateGetter::ReleaseSleepLock>, "ReleaseSleepLock"},
         {12, D<&ICommonStateGetter::ReleaseSleepLockTransiently>, "ReleaseSleepLockTransiently"},
         {13, D<&ICommonStateGetter::GetAcquiredSleepLockEvent>, "GetAcquiredSleepLockEvent"},
-        {14, D<&ICommonStateGetter::GetWakeupCount>, "GetWakeupCount"}, //11.0.0+
-        {15, D<&ICommonStateGetter::GetSleepSequenceIdleEvent>, "GetSleepSequenceIdleEvent"}, //19.0.0+
+        {14, nullptr, "GetWakeupCount"}, //11.0.0+
+        {15, nullptr, "Unknown15"}, //19.0.0+
         {20, D<&ICommonStateGetter::PushToGeneralChannel>, "PushToGeneralChannel"},
         {30, D<&ICommonStateGetter::GetHomeButtonReaderLockAccessor>, "GetHomeButtonReaderLockAccessor"},
         {31, D<&ICommonStateGetter::GetReaderLockAccessorEx>, "GetReaderLockAccessorEx"}, //2.0.0+
         {32, D<&ICommonStateGetter::GetWriterLockAccessorEx>, "GetWriterLockAccessorEx"}, //7.0.0+
-        {40, D<&ICommonStateGetter::GetCradleFwVersion>, "GetCradleFwVersion"}, //2.0.0+
+        {40, nullptr, "GetCradleFwVersion"}, //2.0.0+
         {50, D<&ICommonStateGetter::IsVrModeEnabled>, "IsVrModeEnabled"}, //3.0.0+
         {51, D<&ICommonStateGetter::SetVrModeEnabled>, "SetVrModeEnabled"}, //3.0.0+
         {52, D<&ICommonStateGetter::SetLcdBacklighOffEnabled>, "SetLcdBacklighOffEnabled"}, //4.0.0+
@@ -86,10 +70,10 @@ ICommonStateGetter::ICommonStateGetter(Core::System& system_, std::shared_ptr<Ap
         {300, D<&ICommonStateGetter::GetSettingsPlatformRegion>, "GetSettingsPlatformRegion"},
         {400, nullptr, "ActivateMigrationService"},
         {401, nullptr, "DeactivateMigrationService"},
-        {500, D<&ICommonStateGetter::DisableSleepTillShutdown>, "DisableSleepTillShutdown"},
-        {501, D<&ICommonStateGetter::SuppressDisablingSleepTemporarily>, "SuppressDisablingSleepTemporarily"},
-        {502, D<&ICommonStateGetter::IsSleepEnabled>, "IsSleepEnabled"},
-        {503, D<&ICommonStateGetter::IsDisablingSleepSuppressed>, "IsDisablingSleepSuppressed"},
+        {500, nullptr, "DisableSleepTillShutdown"},
+        {501, nullptr, "SuppressDisablingSleepTemporarily"},
+        {502, nullptr, "IsSleepEnabled"},
+        {503, nullptr, "IsDisablingSleepSuppressed"},
         {600, nullptr, "SetHidInputMagnificationForApplication"}, //20.0.0+
         {610, D<&ICommonStateGetter::Unknown610>, "Unknown610"}, //21.0.0+
         {611, D<&ICommonStateGetter::Unknown611>, "Unknown611"}, //22.0.0+
@@ -138,114 +122,46 @@ Result ICommonStateGetter::GetCurrentFocusState(Out<FocusState> out_focus_state)
     R_SUCCEED();
 }
 
-// The sleep lock holds a sleep sequence back until the applet answers its RequestToPrepareSleep
-// with a release (sleep_sequence.cpp). Without a window system (no am session) it is granted at once.
 Result ICommonStateGetter::RequestToAcquireSleepLock() {
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
 
-    if (auto* window_system = system.GetAppletManager().GetWindowSystem()) {
-        window_system->RequestToAcquireSleepLock(*m_applet);
-        R_SUCCEED();
-    }
-    {
-        std::scoped_lock lk{m_applet->lock};
-        m_applet->sleep_lock_enabled = true;
-    }
+    // Sleep lock is acquired immediately.
     m_applet->sleep_lock_event.Signal(system.Kernel());
     R_SUCCEED();
 }
 
 Result ICommonStateGetter::ReleaseSleepLock() {
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
 
-    if (auto* window_system = system.GetAppletManager().GetWindowSystem()) {
-        R_RETURN(window_system->ReleaseSleepLock(*m_applet));
-    }
-    {
-        std::scoped_lock lk{m_applet->lock};
-        m_applet->sleep_lock_enabled = false;
-    }
     m_applet->sleep_lock_event.Clear(system.Kernel());
     R_SUCCEED();
 }
 
 Result ICommonStateGetter::ReleaseSleepLockTransiently() {
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
 
-    if (auto* window_system = system.GetAppletManager().GetWindowSystem()) {
-        R_RETURN(window_system->ReleaseSleepLockTransiently(*m_applet));
-    }
+    m_applet->sleep_lock_event.Clear(system.Kernel());
     R_SUCCEED();
 }
 
 Result ICommonStateGetter::GetAcquiredSleepLockEvent(
     OutCopyHandle<Kernel::KReadableEvent> out_event) {
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "called");
     *out_event = m_applet->sleep_lock_event.GetHandle();
-    R_SUCCEED();
-}
-
-Result ICommonStateGetter::GetWakeupCount(Out<u64> out_count) {
-    auto* window_system = system.GetAppletManager().GetWindowSystem();
-    *out_count = window_system ? window_system->GetWakeupCount() : 0;
-    LOG_DEBUG(Service_AM, "called, count={}", *out_count);
-    R_SUCCEED();
-}
-
-// Signalled while no sleep or shutdown sequence runs (the 23.0.1 am's power-state event at
-// +0xA0; overlayDisp waits on it).
-Result ICommonStateGetter::GetSleepSequenceIdleEvent(
-    OutCopyHandle<Kernel::KReadableEvent> out_event) {
-    LOG_DEBUG(Service_AM, "called");
-    auto* window_system = system.GetAppletManager().GetWindowSystem();
-    R_UNLESS(window_system != nullptr, AM::ResultNotImplemented);
-    *out_event = window_system->GetSleepSequenceIdleEvent();
-    R_SUCCEED();
-}
-
-Result ICommonStateGetter::DisableSleepTillShutdown() {
-    LOG_INFO(Service_AM, "called");
-    if (auto* window_system = system.GetAppletManager().GetWindowSystem()) {
-        window_system->DisableSleepTillShutdown();
-    }
-    R_SUCCEED();
-}
-
-Result ICommonStateGetter::SuppressDisablingSleepTemporarily(s64 duration_ns) {
-    LOG_INFO(Service_AM, "called, duration_ns={}", duration_ns);
-    if (auto* window_system = system.GetAppletManager().GetWindowSystem()) {
-        R_RETURN(window_system->SuppressDisablingSleepTemporarily(duration_ns));
-    }
-    R_SUCCEED();
-}
-
-Result ICommonStateGetter::IsSleepEnabled(Out<bool> out_is_enabled) {
-    auto* window_system = system.GetAppletManager().GetWindowSystem();
-    *out_is_enabled = window_system == nullptr || window_system->IsSleepEnabled();
-    LOG_DEBUG(Service_AM, "called, enabled={}", *out_is_enabled);
-    R_SUCCEED();
-}
-
-Result ICommonStateGetter::IsDisablingSleepSuppressed(Out<bool> out_is_suppressed) {
-    auto* window_system = system.GetAppletManager().GetWindowSystem();
-    *out_is_suppressed = window_system != nullptr && window_system->IsDisablingSleepSuppressed();
-    LOG_DEBUG(Service_AM, "called, suppressed={}", *out_is_suppressed);
     R_SUCCEED();
 }
 
 Result ICommonStateGetter::GetReaderLockAccessorEx(
     Out<SharedPointer<ILockAccessor>> out_lock_accessor, u32 button_type) {
     LOG_INFO(Service_AM, "called, button_type={}", button_type);
-    *out_lock_accessor = std::make_shared<ILockAccessor>(
-        system, SharedLockState(system, button_type), LockKind::Reader);
+    *out_lock_accessor = std::make_shared<ILockAccessor>(system);
     R_SUCCEED();
 }
 
 Result ICommonStateGetter::GetWriterLockAccessorEx(
     Out<SharedPointer<ILockAccessor>> out_lock_accessor, u32 button_type) {
     LOG_INFO(Service_AM, "called, button_type={}", button_type);
-    *out_lock_accessor =
-        std::make_shared<ILockAccessor>(system, SharedLockState(system, button_type));
+    *out_lock_accessor = std::make_shared<ILockAccessor>(system);
     R_SUCCEED();
 }
 
@@ -304,20 +220,20 @@ Result ICommonStateGetter::SetVrModeEnabled(bool is_vr_mode_enabled) {
 }
 
 Result ICommonStateGetter::SetLcdBacklighOffEnabled(bool is_lcd_backlight_off_enabled) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICommonStateGetter 52 SetLcdBacklighOffEnabled: not emulated: the backlight is not switched; enabled={}", is_lcd_backlight_off_enabled);
+    LOG_WARNING(Service_AM, "(STUBBED) called. is_lcd_backlight_off_enabled={}",
+                is_lcd_backlight_off_enabled);
     R_SUCCEED();
 }
 
 Result ICommonStateGetter::BeginVrModeEx() {
-    // VR mode is kept per applet and answered by IsVrModeEnabled.
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     std::scoped_lock lk{m_applet->lock};
     m_applet->vr_mode_enabled = true;
     R_SUCCEED();
 }
 
 Result ICommonStateGetter::EndVrModeEx() {
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     std::scoped_lock lk{m_applet->lock};
     m_applet->vr_mode_enabled = false;
     R_SUCCEED();
@@ -355,7 +271,7 @@ void ICommonStateGetter::SetCpuBoostMode(HLERequestContext& ctx) {
 }
 
 Result ICommonStateGetter::GetBuiltInDisplayType(Out<s32> out_display_type) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICommonStateGetter 68 GetBuiltInDisplayType: answered 0 (the values are not established)");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     *out_display_type = 0;
     R_SUCCEED();
 }
@@ -399,14 +315,13 @@ Result ICommonStateGetter::PerformSystemButtonPressingIfInFocus(SystemButtonType
 }
 
 Result ICommonStateGetter::EnableStartupLogoDisappearedMessage() {
-    // The startup logo is gone at once here, so the message comes at once.
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     m_applet->lifecycle_manager.PushUnorderedMessage(system.Kernel(), AppletMessage::StartupLogoDisappeared);
     R_SUCCEED();
 }
 
 Result ICommonStateGetter::GetOperationModeSystemInfo(Out<u32> out_operation_mode_system_info) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICommonStateGetter 200 GetOperationModeSystemInfo: answered 0 (the meaning is not established)");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     *out_operation_mode_system_info = 0;
     R_SUCCEED();
 }
@@ -435,7 +350,7 @@ Result ICommonStateGetter::GetSettingsPlatformRegion(
 }
 
 Result ICommonStateGetter::SetRequestExitToLibraryAppletAtExecuteNextProgramEnabled() {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICommonStateGetter 900 SetRequestExitToLibraryAppletAtExecuteNextProgramEnabled: kept per applet, not acted on at ExecuteProgram");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
 
     std::scoped_lock lk{m_applet->lock};
     m_applet->request_exit_to_library_applet_at_execute_next_program_enabled = true;
@@ -451,8 +366,7 @@ Result ICommonStateGetter::PushToGeneralChannel(SharedPointer<IStorage> storage)
 
 Result ICommonStateGetter::GetHomeButtonReaderLockAccessor(Out<SharedPointer<ILockAccessor>> out_lock_accessor) {
     LOG_DEBUG(Service_AM, "called");
-    *out_lock_accessor =
-        std::make_shared<ILockAccessor>(system, SharedLockState(system, 0), LockKind::Reader);
+    *out_lock_accessor = std::make_shared<ILockAccessor>(system);
     R_SUCCEED();
 }
 
@@ -460,36 +374,17 @@ Result ICommonStateGetter::SetHandlingHomeButtonShortPressedEnabled(bool enabled
     LOG_DEBUG(Service_AM, "called, enabled={} applet_id={}", enabled, m_applet->applet_id);
 
     std::scoped_lock lk{m_applet->lock};
-    if (system.GetAppletManager().IsHomeSession()) {
-        // The applet takes the HOME short press itself while it holds the foreground.
-        m_applet->handles_home_button_short_press = enabled;
-    } else {
-        m_applet->home_button_short_pressed_blocked = !enabled;
-    }
+    m_applet->home_button_short_pressed_blocked = !enabled;
     R_SUCCEED();
 }
 
-Result ICommonStateGetter::GetCradleFwVersion(Out<u32> out_pdc_h, Out<u32> out_pdc_a,
-                                              Out<u32> out_mcu, Out<u32> out_dp2hdmi) {
-    // What a console answers with no dock attached is not public: zeros, as the Ryujinx Harbor.
-    LOG_WARNING(Service_AM, "unknown contract: ICommonStateGetter 40 GetCradleFwVersion -> zeros");
-    *out_pdc_h = 0;
-    *out_pdc_a = 0;
-    *out_mcu = 0;
-    *out_dp2hdmi = 0;
+Result ICommonStateGetter::Unknown610(u64 unk) {
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     R_SUCCEED();
 }
 
-Result ICommonStateGetter::Unknown610(u32 argument) {
-    // qlaunch sends 0, then 611 with 1; answered with no output, as the Ryujinx Harbor does.
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICommonStateGetter 610 argument={:#x}; returning success",
-                         argument);
-    R_SUCCEED();
-}
-
-Result ICommonStateGetter::Unknown611(u32 argument) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICommonStateGetter 611 argument={:#x}; returning success",
-                         argument);
+Result ICommonStateGetter::Unknown611(u8 unk) {
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     R_SUCCEED();
 }
 
@@ -508,14 +403,14 @@ Result ICommonStateGetter::EndVrMode3d() {
 }
 
 Result ICommonStateGetter::IsVrModeEnabled3d(Out<bool> out_is_vr_mode_enabled_3d) {
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     std::scoped_lock lk{m_applet->lock};
     *out_is_vr_mode_enabled_3d = m_applet->vr_mode_enabled_3d;
     R_SUCCEED();
 }
 
 Result ICommonStateGetter::GetVrLaboGoggleViewport(Out<s32> out_x, Out<s32> out_y, Out<s32> out_width, Out<s32> out_height) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICommonStateGetter 1003 GetVrLaboGoggleViewport: answered the full 1280x720 screen (not established)");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     *out_x = 0;
     *out_y = 0;
     *out_width = 1280;
@@ -524,14 +419,14 @@ Result ICommonStateGetter::GetVrLaboGoggleViewport(Out<s32> out_x, Out<s32> out_
 }
 
 Result ICommonStateGetter::GetPanelPhysicalSizeForSpecificTitle(Out<f32> out_width, Out<f32> out_height) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICommonStateGetter 1004 GetPanelPhysicalSizeForSpecificTitle: answered 137.25 x 77.2 mm (not established)");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     *out_width = 137250.0f / 1000.0f;
     *out_height = 77200.0f / 1000.0f;
     R_SUCCEED();
 }
 
 Result ICommonStateGetter::GetPanelResolutionForSpecificTitle(Out<s32> out_width, Out<s32> out_height) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICommonStateGetter 1005 GetPanelResolutionForSpecificTitle: answered 1280x720 (not established)");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     *out_width = 1280;
     *out_height = 720;
     R_SUCCEED();

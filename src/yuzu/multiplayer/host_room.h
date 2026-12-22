@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: Copyright 2017 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
@@ -10,7 +10,6 @@
 #include <QSortFilterProxyModel>
 #include <QStandardItemModel>
 #include <QVariant>
-#include "network/network.h"
 #include "yuzu/multiplayer/chat_room.h"
 #include "yuzu/multiplayer/validation.h"
 
@@ -23,20 +22,17 @@ class System;
 class AnnounceMultiplayerSession;
 } // namespace Core
 
+class GameListModel;
 class ConnectionError;
 class ComboBoxProxyModel;
 
 class ChatMessage;
 
-namespace Network::VerifyUser {
-class Backend;
-};
-
 class HostRoomWindow : public QDialog {
     Q_OBJECT
 
 public:
-    explicit HostRoomWindow(QWidget* parent, QStandardItemModel* list,
+    explicit HostRoomWindow(QWidget* parent, GameListModel* list,
                             std::shared_ptr<Core::AnnounceMultiplayerSession> session,
                             Core::System& system_);
     ~HostRoomWindow();
@@ -45,7 +41,7 @@ public:
      * Updates the dialog with a new game list model.
      * This model should be the original model of the game list.
      */
-    void UpdateGameList(QStandardItemModel* list);
+    void UpdateGameList(GameListModel* list);
     void RetranslateUi();
 
 signals:
@@ -53,7 +49,6 @@ signals:
 
 private:
     void Host();
-    std::unique_ptr<Network::VerifyUser::Backend> CreateVerifyBackend(bool use_validation) const;
 
     std::unique_ptr<Ui::HostRoom> ui;
     std::weak_ptr<Core::AnnounceMultiplayerSession> announce_multiplayer_session;

@@ -44,12 +44,38 @@
 #include "core/hle/kernel/k_worker_task_manager.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/sm/sm.h"
 #include "core/memory.h"
+#include "core/hle/service/hid/resources/npad/dsmod_pad_gate.h"
+#include "video_core/gpu.h"
 
 namespace Kernel {
+
+struct KernelCore::SlabHeapContainer {
+    KSlabHeap<KClientSession> client_session;
+    KSlabHeap<KEvent> event;
+    KSlabHeap<KPort> port;
+    KSlabHeap<KProcess> process;
+    KSlabHeap<KResourceLimit> resource_limit;
+    KSlabHeap<KSession> session;
+    KSlabHeap<KLightSession> light_session;
+    KSlabHeap<KSharedMemory> shared_memory;
+    KSlabHeap<KSharedMemoryInfo> shared_memory_info;
+    KSlabHeap<KThread> thread;
+    KSlabHeap<KTransferMemory> transfer_memory;
+    KSlabHeap<KCodeMemory> code_memory;
+    KSlabHeap<KDeviceAddressSpace> device_address_space;
+    KSlabHeap<KPageBuffer> page_buffer;
+    KSlabHeap<KThreadLocalPage> thread_local_page;
+    KSlabHeap<KObjectName> object_name;
+    KSlabHeap<KSessionRequest> session_request;
+    KSlabHeap<KSecureSystemResource> secure_system_resource;
+    KSlabHeap<KThread::LockWithPriorityInheritanceInfo> lock_info;
+    KSlabHeap<KEventInfo> event_info;
+    KSlabHeap<KDebug> debug;
+};
 
 // Can only be used by a single implementation PER THREAD
 struct ThreadLocalData {
@@ -89,6 +115,9 @@ struct KernelCore::Impl {
     }
 
     void Initialize(KernelCore& kernel) {
+        if (system.ModRuntime() == nullptr) {
+            Core::HID::DSModPadGate::BlockForContextChange(false);
+        }
         hardware_timer.emplace(kernel);
         hardware_timer->Initialize();
 
@@ -120,24 +149,13 @@ struct KernelCore::Impl {
     }
 
     void TerminateAllProcesses() {
-        // The applet manager calls RemoveProcess while its service thread exits.
-        // Transfer the list's open references before waiting for that thread, so
-        // removal can proceed without closing the same reference twice.
-        std::vector<KProcess*> pending;
-        for (;;) {
-            {
-                std::scoped_lock lk{process_list_lock};
-                if (process_list.empty()) {
-                    return;
-                }
-                pending.swap(process_list);
-            }
-            for (auto* process : pending) {
-                process->Terminate(system.Kernel());
-                process->Close(system.Kernel());
-            }
-            pending.clear();
+        std::scoped_lock lk{process_list_lock};
+        for (auto& process : process_list) {
+            process->Terminate(system.Kernel());
+            process->Close(system.Kernel());
+            process = nullptr;
         }
+        process_list.clear();
     }
 
     void Shutdown(KernelCore& kernel) {
@@ -148,9 +166,9 @@ struct KernelCore::Impl {
 
         CloseServices();
 
-        if (application_process) {
-            application_process->Close(system.Kernel());
-            application_process = nullptr;
+        SetApplicationProcess(kernel, nullptr);
+        if (system.ModRuntime() == nullptr) {
+            Core::HID::DSModPadGate::BlockForContextChange(false);
         }
 
         next_object_id = 0;
@@ -217,19 +235,6 @@ struct KernelCore::Impl {
     }
 
     void CloseServices() {
-        // Stop the host threads that would otherwise keep calling into a kernel being torn down.
-        std::vector<std::function<void()>> stops;
-        {
-            std::scoped_lock lk{host_thread_stop_lock};
-            for (auto& [id, stop] : host_thread_stops) {
-                stops.push_back(std::move(stop));
-            }
-            host_thread_stops.clear();
-        }
-        for (auto& stop : stops) {
-            stop();
-        }
-
         // Ensures all servers gracefully shutdown.
         std::scoped_lock lk{server_lock};
         server_managers.clear();
@@ -275,7 +280,7 @@ struct KernelCore::Impl {
         system_resource_limit->Reserve(kernel, LimitableResource::PhysicalMemoryMax, kernel_size);
 
         // Reserve secure applet memory, introduced in firmware 5.0.0
-        constexpr u64 secure_applet_memory_size{KSystemControl::SecureAppletMemorySize};
+        constexpr u64 secure_applet_memory_size{4_MiB};
         ASSERT(system_resource_limit->Reserve(kernel, LimitableResource::PhysicalMemoryMax, secure_applet_memory_size));
     }
 
@@ -328,9 +333,7 @@ struct KernelCore::Impl {
 
         // Setup the slab managers.
         KDynamicPageManager* const app_dynamic_page_manager = nullptr;
-        KDynamicPageManager* const sys_dynamic_page_manager =
-            /*KTargetSystem::IsDynamicResourceLimitsEnabled()*/ true
-            ? std::addressof(*resource_manager_page_manager) : nullptr;
+        KDynamicPageManager* const sys_dynamic_page_manager = std::addressof(*resource_manager_page_manager);
         app_memory_block_manager.emplace();
         sys_memory_block_manager.emplace();
         app_block_info_manager.emplace();
@@ -375,17 +378,28 @@ struct KernelCore::Impl {
     }
 
     void SetApplicationProcess(KernelCore& kernel, KProcess* process) {
-        if (application_process == process)
-            return;
-
-        KProcess* const previous = application_process;
-        application_process = process;
-
-        if (application_process != nullptr)
-            application_process->Open(kernel);
-
-        if (previous != nullptr)
+        KProcess* previous;
+        {
+            std::scoped_lock lock{application_process_lock};
+            if (application_process == process) {
+                return;
+            }
+            if (process != nullptr) {
+                process->Open(kernel);
+            }
+            // Block HID before publishing a new application identity. The old runtime clears
+            // this only after releasing its synthetic inputs; navigation cannot override it.
+            if (application_process != nullptr && system.ModRuntime() != nullptr &&
+                system.GPU().DSModAux().companion_context_active.load(std::memory_order_acquire)) {
+                Core::HID::DSModPadGate::BlockForContextChange(true);
+            }
+            previous = std::exchange(application_process, process);
+            ++application_process_epoch;
+        }
+        // Closing may destroy the process and reenter kernel bookkeeping.
+        if (previous != nullptr) {
             previous->Close(kernel);
+        }
     }
 
     /// Sets the host thread ID for the caller.
@@ -484,9 +498,7 @@ struct KernelCore::Impl {
         constexpr KVirtualAddress kernel_region_start =
             Common::AlignDown(GetInteger(code_start_virt_addr), KernelRegionAlign);
         size_t kernel_region_size = KernelRegionSize;
-        if (!(kernel_region_start + KernelRegionSize - 1 <= KernelVirtualAddressSpaceLast)) {
-            kernel_region_size = KernelVirtualAddressSpaceEnd - GetInteger(kernel_region_start);
-        }
+
         ASSERT(memory_layout->GetVirtualMemoryRegionTree().Insert(
             GetInteger(kernel_region_start), kernel_region_size, KMemoryRegionType_Kernel));
 
@@ -802,7 +814,9 @@ struct KernelCore::Impl {
     // Lists all processes that exist in the current session.
     std::mutex process_list_lock;
     std::vector<KProcess*> process_list;
+    std::mutex application_process_lock;
     KProcess* application_process{};
+    u64 application_process_epoch{};
     std::optional<Kernel::GlobalSchedulerContext> global_scheduler_context;
     std::optional<Kernel::KHardwareTimer> hardware_timer;
 
@@ -822,10 +836,6 @@ struct KernelCore::Impl {
 
     std::mutex server_lock;
     std::vector<std::unique_ptr<Service::ServerManager>> server_managers;
-
-    std::mutex host_thread_stop_lock;
-    std::vector<std::pair<u64, std::function<void()>>> host_thread_stops;
-    u64 next_host_thread_stop_id{1};
 
     std::array<std::optional<Kernel::PhysicalCore>, Core::Hardware::NUM_CPU_CORES> cores;
 
@@ -895,18 +905,6 @@ void KernelCore::CloseServices() {
     impl->CloseServices();
 }
 
-u64 KernelCore::AddHostThreadStop(std::function<void()> stop) {
-    std::scoped_lock lk{impl->host_thread_stop_lock};
-    const u64 id = impl->next_host_thread_stop_id++;
-    impl->host_thread_stops.emplace_back(id, std::move(stop));
-    return id;
-}
-
-void KernelCore::RemoveHostThreadStop(u64 id) {
-    std::scoped_lock lk{impl->host_thread_stop_lock};
-    std::erase_if(impl->host_thread_stops, [id](const auto& entry) { return entry.first == id; });
-}
-
 const KResourceLimit* KernelCore::GetSystemResourceLimit() const {
     return impl->system_resource_limit;
 }
@@ -934,11 +932,32 @@ void KernelCore::SetApplicationProcess(KProcess* process) {
 }
 
 KProcess* KernelCore::ApplicationProcess() {
+    std::scoped_lock lock{impl->application_process_lock};
     return impl->application_process;
 }
 
 const KProcess* KernelCore::ApplicationProcess() const {
+    std::scoped_lock lock{impl->application_process_lock};
     return impl->application_process;
+}
+
+KScopedAutoObject<KProcess> KernelCore::RetainApplicationProcess(u64* owner_epoch) {
+    std::scoped_lock lock{impl->application_process_lock};
+    if (owner_epoch != nullptr) {
+        *owner_epoch = impl->application_process_epoch;
+    }
+    return {*this, impl->application_process};
+}
+
+bool KernelCore::IsApplicationProcess(const KProcess* process) const {
+    std::scoped_lock lock{impl->application_process_lock};
+    return process != nullptr && impl->application_process == process;
+}
+
+bool KernelCore::IsApplicationProcess(const KProcess* process, u64 owner_epoch) const {
+    std::scoped_lock lock{impl->application_process_lock};
+    return process != nullptr && impl->application_process == process &&
+           impl->application_process_epoch == owner_epoch;
 }
 
 KScopedAutoObject<KProcess> KernelCore::GetProcessByProcessId(u64 process_id) {
@@ -1111,11 +1130,6 @@ static std::jthread RunHostThreadFunc(KernelCore& kernel, KProcess* process, std
         // This will free the process if it is the last reference.
         thread->Close(kernel);
     });
-}
-
-std::jthread KernelCore::RunOnHostThreadOfProcess(KProcess* process, std::string&& thread_name,
-                                                  std::function<void()> func) {
-    return RunHostThreadFunc(*this, process, std::move(thread_name), std::move(func));
 }
 
 std::jthread KernelCore::RunOnHostCoreProcess(std::string&& process_name,
@@ -1354,30 +1368,6 @@ Core::System& KernelCore::System() {
 const Core::System& KernelCore::System() const {
     return impl->system;
 }
-
-struct KernelCore::SlabHeapContainer {
-    KSlabHeap<KClientSession> client_session;
-    KSlabHeap<KEvent> event;
-    KSlabHeap<KPort> port;
-    KSlabHeap<KProcess> process;
-    KSlabHeap<KResourceLimit> resource_limit;
-    KSlabHeap<KSession> session;
-    KSlabHeap<KLightSession> light_session;
-    KSlabHeap<KSharedMemory> shared_memory;
-    KSlabHeap<KSharedMemoryInfo> shared_memory_info;
-    KSlabHeap<KThread> thread;
-    KSlabHeap<KTransferMemory> transfer_memory;
-    KSlabHeap<KCodeMemory> code_memory;
-    KSlabHeap<KDeviceAddressSpace> device_address_space;
-    KSlabHeap<KPageBuffer> page_buffer;
-    KSlabHeap<KThreadLocalPage> thread_local_page;
-    KSlabHeap<KObjectName> object_name;
-    KSlabHeap<KSessionRequest> session_request;
-    KSlabHeap<KSecureSystemResource> secure_system_resource;
-    KSlabHeap<KThread::LockWithPriorityInheritanceInfo> lock_info;
-    KSlabHeap<KEventInfo> event_info;
-    KSlabHeap<KDebug> debug;
-};
 
 template <typename T>
 KSlabHeap<T>& KernelCore::SlabHeap() {

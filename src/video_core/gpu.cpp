@@ -8,21 +8,16 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <functional>
 #include <list>
 #include <memory>
 #include <utility>
-#include <vector>
 
 #include "common/assert.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
-#include "core/core.h"
-#include "core/core_timing.h"
-#include "core/frontend/emu_window.h"
-#include "core/frontend/graphics_context.h"
-#include "core/hle/service/nvdrv/nvdata.h"
-#include "core/perf_stats.h"
+#include "common/frontend/emu_window.h"
+#include "common/frontend/graphics_context.h"
+#include "common/nvnflinger/nvdata.h"
 #include "video_core/cdma_pusher.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/control/scheduler.h"
@@ -32,8 +27,10 @@
 #include "video_core/engines/kepler_memory.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/maxwell_dma.h"
+#include "video_core/dsmod/texture_readback.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_thread.h"
+#include "video_core/host.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/syncpoint_manager.h"
 #include "video_core/memory_manager.h"
@@ -56,7 +53,7 @@ constexpr u64 GpuClockMultiplier(Settings::GpuClock clock) {
 } // Anonymous namespace
 
 struct GPU::Impl {
-    explicit Impl(Core::System& system_, bool is_async_, bool use_nvdec_)
+    explicit Impl(VideoCore::Host& system_, bool is_async_, bool use_nvdec_)
         : system{system_}
         , gpu_thread{system_}
         , use_nvdec{use_nvdec_}
@@ -64,26 +61,30 @@ struct GPU::Impl {
         , is_async{is_async_}
     {}
 
-    ~Impl() = default;
+    ~Impl() {
+        // The renderer must go before the channels and the scheduler (declared after it):
+        // ~RasterizerVulkan submits its last work, which marks the dirty flags of the bound
+        // channel's Maxwell3D state.
+        renderer.reset();
+    }
 
     std::shared_ptr<Control::ChannelState> CreateChannel(s32 channel_id) {
         auto channel_state = std::make_shared<Tegra::Control::ChannelState>(channel_id);
-        {
-            std::scoped_lock lk{channels_mutex};
-            channels.emplace(channel_id, channel_state);
-        }
+        channels.emplace(channel_id, channel_state);
         scheduler.DeclareChannel(channel_state);
         return channel_state;
     }
 
     void BindChannel(s32 channel_id) {
         if (bound_channel != channel_id) {
-            std::scoped_lock lk{channels_mutex};
             auto it = channels.find(channel_id);
             ASSERT(it != channels.end());
             bound_channel = channel_id;
             current_channel = it->second.get();
             renderer->ReadRasterizer()->BindChannel(*current_channel);
+            if (!pending_release.empty()) {
+                ReleasePendingChannels();
+            }
         }
     }
 
@@ -92,84 +93,55 @@ struct GPU::Impl {
     }
 
     void InitChannel(Control::ChannelState& to_init, u64 program_id) {
-        // The rasterizer's channel tables belong to the GPU thread, which may be drawing another
-        // process's channel right now (HOME and an application share the GPU).
-        RunOnGpuThread(
-            [this, &to_init, program_id] {
-                to_init.Init(system, program_id);
-                to_init.BindRasterizer(renderer->ReadRasterizer());
-                renderer->ReadRasterizer()->InitializeChannel(to_init);
-            },
-            true);
+        to_init.Init(system, program_id);
+        to_init.BindRasterizer(renderer->ReadRasterizer());
+        renderer->ReadRasterizer()->InitializeChannel(to_init);
     }
 
     void InitAddressSpace(Tegra::MemoryManager& memory_manager) {
         memory_manager.BindRasterizer(renderer->ReadRasterizer());
     }
 
-    /// Closes a channel the way the GPU closes one whose process exited: its queued command
-    /// lists are dropped, the one running finishes, and the rasterizer forgets the channel. On
-    /// return the GPU thread no longer touches the channel or its address space.
     void ReleaseChannel(Control::ChannelState& to_release) {
-        const s32 channel_id = to_release.bind_id;
-        scheduler.RemoveChannel(channel_id);
-        RunOnGpuThread([this, channel_id, &to_release] {
-            auto* const rasterizer = renderer->ReadRasterizer();
-            if (to_release.initialized) {
-                rasterizer->ReleaseChannel(channel_id);
-            }
-            std::scoped_lock lk{channels_mutex};
-            channels.erase(channel_id);
-            if (bound_channel != channel_id) {
-                return;
-            }
-            // Keep a live channel bound, as the caches expect one once any channel exists.
-            bound_channel = -1;
-            current_channel = nullptr;
-            for (auto& [other_id, other] : channels) {
-                if (other->initialized) {
-                    bound_channel = other_id;
-                    current_channel = other.get();
-                    rasterizer->BindChannel(*current_channel);
-                    break;
-                }
-            }
-        });
-    }
-
-    /// Drops the rasterizer's state for a GPU address space that is being destroyed.
-    void ReleaseAddressSpace(Tegra::MemoryManager& memory_manager) {
-        RunOnGpuThread([this, as_id = memory_manager.GetID()] {
-            renderer->ReadRasterizer()->ReleaseAddressSpace(as_id);
-        });
-    }
-
-    /// Drops every cache entry (images, buffers, shaders, queries) over device memory that is
-    /// about to be unmapped for good because its process exited.
-    void ReleaseRegions(std::vector<std::pair<DAddr, u64>> regions) {
-        RunOnGpuThread([this, regions = std::move(regions)] {
-            auto* const rasterizer = renderer->ReadRasterizer();
-            for (const auto& [addr, size] : regions) {
-                rasterizer->ReleaseRegion(addr, size);
-            }
-        });
-    }
-
-    /// Runs func on the GPU thread between command lists, after everything queued before it, and
-    /// waits for it, so state the GPU thread owns changes in order with the command lists (sync
-    /// requests would not do: they also run at every draw, inside a list). Once the GPU thread
-    /// has stopped (emulation shutdown) func runs inline when run_if_stopped is set, else not at
-    /// all (the renderer goes with everything it holds).
-    template <typename Func>
-    void RunOnGpuThread(Func&& func, bool run_if_stopped = false) {
-        if (!gpu_thread_started.load(std::memory_order_acquire) ||
-            shutting_down.load(std::memory_order_acquire)) {
-            if (run_if_stopped) {
-                func();
-            }
+        // (At shutdown the GPU thread has stopped and everything goes anyway)
+        if (shutting_down) {
             return;
         }
-        gpu_thread.RunInQueueOrder(std::function<void()>(std::forward<Func>(func)), is_async);
+        gpu_thread.ReleaseChannel(to_release.bind_id, is_async);
+    }
+
+    /// The guest closed the channel: the caches drop their per-channel state (the texture cache's
+    /// descriptor tables are up to 64 MiB a channel; before, a program that opens channels again
+    /// kept every one of them). On the GPU thread, after the commands the channel submitted. The
+    /// caches keep the channel while it is the current one (the guest's unmaps after closing it
+    /// still go through it): it goes once another channel is bound.
+    void ReleaseChannelOnGPUThread(s32 channel_id) {
+        if (!channels.contains(channel_id)) {
+            return;
+        }
+        scheduler.RemoveChannel(channel_id);
+        pending_release.push_back(channel_id);
+        ReleasePendingChannels();
+    }
+
+    void ReleasePendingChannels() {
+        std::erase_if(pending_release, [this](s32 channel_id) {
+            if (channel_id == bound_channel) {
+                return false;
+            }
+            const auto it = channels.find(channel_id);
+            if (it == channels.end()) {
+                return true;
+            }
+            std::shared_ptr<Control::ChannelState> released = std::move(it->second);
+            channels.erase(it);
+            if (released->initialized) {
+                renderer->ReadRasterizer()->ReleaseChannel(channel_id);
+            }
+            // Kept, with its memory manager: the caches still list its address space by pointer
+            released_channels.push_back(std::move(released));
+            return true;
+        });
     }
 
     /// Binds a renderer to the GPU.
@@ -238,12 +210,12 @@ struct GPU::Impl {
     }
 
     [[nodiscard]] u64 GetTicks() const {
-        const u64 gpu_tick = system.CoreTiming().GetGPUTicks();
+        const u64 gpu_tick = system.GPUTicks();
         return gpu_tick / GpuClockMultiplier(Settings::values.gpu_clock.GetValue());
     }
 
     void RendererFrameEndNotify() {
-        system.GetPerfStats().EndGameFrame();
+        system.EndGameFrame();
     }
 
     /// Performs any additional setup necessary in order to begin GPU emulation.
@@ -252,10 +224,10 @@ struct GPU::Impl {
     void Start() {
         Settings::UpdateGPUAccuracy();
         gpu_thread.StartThread(*renderer, renderer->Context(), scheduler);
-        gpu_thread_started.store(true, std::memory_order_release);
     }
 
     void NotifyShutdown() {
+        shutting_down = true;
         gpu_thread.NotifyShutdown();
         std::unique_lock lk{sync_mutex};
         shutting_down.store(true, std::memory_order::relaxed);
@@ -300,25 +272,16 @@ struct GPU::Impl {
     }
 
     /// Notify rasterizer that any caches of the specified region should be invalidated
-    void InvalidateRegion(DAddr addr, u64 size, bool preserve_gpu_writes) {
-        if (preserve_gpu_writes && (Settings::IsGPULevelHigh() ||
-                                    Settings::values.nce_invalidation_gpu_readback.GetValue())) {
-            VideoCore::RasterizerInterface* rasterizer = renderer->ReadRasterizer();
-            if (rasterizer->MustFlushRegion(addr, size)) {
-                const u64 fence = RequestSyncOperation([rasterizer, addr, size] {
-                    rasterizer->FlushRegion(addr, size);
-                    rasterizer->OnCacheInvalidation(addr, size);
-                });
-                gpu_thread.TickGPU(is_async);
-                WaitForSyncOperation(fence);
-                return;
-            }
-        }
+    void InvalidateRegion(DAddr addr, u64 size) {
         gpu_thread.InvalidateRegion(addr, size);
     }
 
     bool OnCPUWrite(DAddr addr, u64 size) {
         return renderer->ReadRasterizer()->OnCPUWrite(addr, size);
+    }
+
+    bool MustFlushRegion(DAddr addr, u64 size) {
+        return renderer->ReadRasterizer()->MustFlushRegion(addr, size);
     }
 
     /// Notify rasterizer that any caches of the specified region should be flushed and invalidated
@@ -378,6 +341,27 @@ struct GPU::Impl {
         WaitForSyncOperation(fence);
     }
 
+    bool DSModTextureReadbackAvailable() const {
+        return is_async && renderer && !shutting_down.load(std::memory_order_relaxed) &&
+               renderer->ReadRasterizer()->DSModSupportsTextureReadback();
+    }
+
+    bool DSModRequestTextureReadback(const VideoCore::DSMod::ReadbackRequest& request,
+                                     VideoCore::DSMod::ReadbackCallback&& callback) {
+        if (!DSModTextureReadbackAvailable()) {
+            return false;
+        }
+        (void)RequestSyncOperation([this, request, callback = std::move(callback)]() mutable {
+            if (!renderer->ReadRasterizer()->DSModReadbackTexture(request, callback)) {
+                VideoCore::DSMod::ReadbackResult result;
+                result.status = VideoCore::DSMod::ReadbackStatus::Unsupported;
+                callback(std::move(result));
+            }
+        });
+        gpu_thread.TickGPU(is_async);
+        return true;
+    }
+
     std::vector<u8> GetAppletCaptureBuffer() {
         std::vector<u8> out;
 
@@ -389,13 +373,14 @@ struct GPU::Impl {
         return out;
     }
 
-    Core::System& system;
+    VideoCore::Host& system;
 
     // Destruction of thread must be done before all (non trivial)
     // previous members has been destroyed
     VideoCommon::GPUThread::ThreadManager gpu_thread;
 
     std::unique_ptr<VideoCore::RendererBase> renderer;
+    VideoCore::DSMod::AuxRouting dsmod_aux;
     const bool use_nvdec;
 
     s32 new_channel_id{1};
@@ -403,7 +388,6 @@ struct GPU::Impl {
     VideoCore::ShaderNotify shader_notify;
     /// When true, we are about to shut down emulation session, so terminate outstanding tasks
     std::atomic_bool shutting_down{};
-    std::atomic_bool gpu_thread_started{};
 
     std::array<std::atomic<u32>, Service::Nvidia::MaxSyncPoints> syncpoints{};
 
@@ -426,10 +410,12 @@ struct GPU::Impl {
 
     Tegra::Control::Scheduler scheduler;
     ::Common::unordered_map<s32, std::shared_ptr<Tegra::Control::ChannelState>> channels;
-    /// Channels are created on the nvdrv thread and bound and released on the GPU thread.
-    std::mutex channels_mutex;
-    Tegra::Control::ChannelState* current_channel{};
+    Tegra::Control::ChannelState* current_channel;
     s32 bound_channel{-1};
+    /// Closed channels the caches still hold as the current one (see ReleaseChannelOnGPUThread)
+    std::vector<s32> pending_release;
+    /// Channels the guest closed (see ReleaseChannelOnGPUThread)
+    std::vector<std::shared_ptr<Control::ChannelState>> released_channels;
 
     std::deque<size_t> free_swap_counters;
     std::deque<size_t> request_swap_counters;
@@ -437,15 +423,11 @@ struct GPU::Impl {
     u64 pending_composite_fence{};
 };
 
-GPU::GPU(Core::System& system, bool is_async, bool use_nvdec)
+GPU::GPU(VideoCore::Host& system, bool is_async, bool use_nvdec)
     : impl{std::make_unique<Impl>(system, is_async, use_nvdec)}
 {}
 
 GPU::~GPU() = default;
-
-void GPU::StopConsoleForHostFailure(std::string reason) {
-    impl->system.StopForHostFailure(std::move(reason));
-}
 
 std::shared_ptr<Control::ChannelState> GPU::AllocateChannel() {
     return impl->AllocateChannel();
@@ -463,16 +445,12 @@ void GPU::ReleaseChannel(Control::ChannelState& to_release) {
     impl->ReleaseChannel(to_release);
 }
 
+void GPU::ReleaseChannelOnGPUThread(s32 channel_id) {
+    impl->ReleaseChannelOnGPUThread(channel_id);
+}
+
 void GPU::InitAddressSpace(Tegra::MemoryManager& memory_manager) {
     impl->InitAddressSpace(memory_manager);
-}
-
-void GPU::ReleaseAddressSpace(Tegra::MemoryManager& memory_manager) {
-    impl->ReleaseAddressSpace(memory_manager);
-}
-
-void GPU::ReleaseRegions(std::vector<std::pair<DAddr, u64>> regions) {
-    impl->ReleaseRegions(std::move(regions));
 }
 
 void GPU::BindRenderer(std::unique_ptr<VideoCore::RendererBase> renderer) {
@@ -545,6 +523,20 @@ const Tegra::DmaPusher& GPU::DmaPusher() const {
 
 VideoCore::RendererBase& GPU::Renderer() {
     return *impl->renderer;
+}
+
+VideoCore::DSMod::AuxRouting& GPU::DSModAux() {
+    return impl->dsmod_aux;
+}
+
+bool GPU::DSModTextureReadbackAvailable() const {
+    return impl->DSModTextureReadbackAvailable();
+}
+
+bool GPU::DSModRequestTextureReadback(
+    const VideoCore::DSMod::ReadbackRequest& request,
+    std::function<void(VideoCore::DSMod::ReadbackResult&&)> callback) {
+    return impl->DSModRequestTextureReadback(request, std::move(callback));
 }
 
 const VideoCore::RendererBase& GPU::Renderer() const {
@@ -620,12 +612,16 @@ void GPU::FlushRegion(DAddr addr, u64 size) {
     impl->FlushRegion(addr, size);
 }
 
-void GPU::InvalidateRegion(DAddr addr, u64 size, bool preserve_gpu_writes) {
-    impl->InvalidateRegion(addr, size, preserve_gpu_writes);
+void GPU::InvalidateRegion(DAddr addr, u64 size) {
+    impl->InvalidateRegion(addr, size);
 }
 
 bool GPU::OnCPUWrite(DAddr addr, u64 size) {
     return impl->OnCPUWrite(addr, size);
+}
+
+bool GPU::MustFlushRegion(DAddr addr, u64 size) {
+    return impl->MustFlushRegion(addr, size);
 }
 
 void GPU::FlushAndInvalidateRegion(DAddr addr, u64 size) {

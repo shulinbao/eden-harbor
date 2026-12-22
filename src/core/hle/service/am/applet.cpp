@@ -4,16 +4,15 @@
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator
 // Project// SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "audio_core/audio_core.h"
 #include "core/core.h"
 #include "core/hle/service/am/applet.h"
 #include "core/hle/service/am/applet_manager.h"
 
 namespace Service::AM {
 
-Applet::Applet(Core::System& system_, std::unique_ptr<Process> process_, bool is_application)
-    : system(system_), context(system_, "Applet"), lifecycle_manager(system_, context, is_application),
-      process(std::move(process_)), hid_registration(system_, *process), overlay_event(context),
+Applet::Applet(Core::System& system, std::unique_ptr<Process> process_, bool is_application)
+    : context(system, "Applet"), lifecycle_manager(system, context, is_application),
+      process(std::move(process_)), hid_registration(system, *process), overlay_event(context),
       gpu_error_detected_event(context), friend_invitation_storage_channel_event(context),
       notification_storage_channel_event(context), health_warning_disappeared_system_event(context),
       unknown_event(context), acquired_sleep_lock_event(context), pop_from_general_channel_event(context),
@@ -35,9 +34,7 @@ void Applet::UpdateSuspensionStateLocked(bool force_message) {
     const bool prev_activity_runnable = is_activity_runnable;
     const bool was_changed = curr_activity_runnable != prev_activity_runnable;
 
-    if (was_changed && process_exiting) {
-        // Nothing to pause or resume: the process is ending.
-    } else if (was_changed) {
+    if (was_changed) {
         if (curr_activity_runnable) {
             process->Suspend(false);
         } else {
@@ -46,13 +43,6 @@ void Applet::UpdateSuspensionStateLocked(bool force_message) {
         }
 
         is_activity_runnable = curr_activity_runnable;
-
-        // A paused title's audio renderers stop mixing too (else its last voices keep playing).
-        if (lifecycle_manager.IsApplication() && system.GetAppletManager().IsHomeSession()) {
-            system.AudioCore().SetSuspended(aruid.pid, !curr_activity_runnable);
-            LOG_INFO(Service_AM, "am: application pid {} {}", aruid.pid,
-                     curr_activity_runnable ? "resumed" : "suspended");
-        }
     }
 
     if (lifecycle_manager.GetForcedSuspend()) {
@@ -67,12 +57,9 @@ void Applet::UpdateSuspensionStateLocked(bool force_message) {
 }
 
 void Applet::SetInteractibleLocked(bool pad_interactible, bool touch_interactible) {
-    // The first state is always applied: hid keeps an aruid without input until told otherwise.
-    if (input_state_applied && is_pad_interactible == pad_interactible &&
-        is_touch_interactible == touch_interactible) {
+    if (is_pad_interactible == pad_interactible && is_touch_interactible == touch_interactible) {
         return;
     }
-    input_state_applied = true;
 
     is_pad_interactible = pad_interactible;
     is_touch_interactible = touch_interactible;
@@ -81,8 +68,8 @@ void Applet::SetInteractibleLocked(bool pad_interactible, bool touch_interactibl
     const bool pad_enabled = pad_interactible && !exit_requested;
     const bool touch_enabled = touch_interactible && !exit_requested;
 
-    LOG_INFO(Service_AM, "am: input pid {} (applet {}) pad={} touch={}", aruid.pid,
-             static_cast<u32>(applet_id), pad_enabled, touch_enabled);
+    LOG_DEBUG(Service_AM, "applet={} pad={} touch={} exit_requested={}",
+              static_cast<u32>(applet_id), pad_enabled, touch_enabled, exit_requested);
 
     hid_registration.EnableAppletToGetInput(pad_enabled, touch_enabled);
 }

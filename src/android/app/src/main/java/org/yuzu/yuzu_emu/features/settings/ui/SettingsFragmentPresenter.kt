@@ -10,6 +10,7 @@ import org.yuzu.yuzu_emu.NativeLibrary
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.YuzuApplication
 import org.yuzu.yuzu_emu.activities.EmulationActivity
+import org.yuzu.yuzu_emu.dialogs.OpenPakAccountDialog
 import org.yuzu.yuzu_emu.features.input.NativeInput
 import org.yuzu.yuzu_emu.features.input.model.AnalogDirection
 import org.yuzu.yuzu_emu.features.input.model.NativeAnalog
@@ -37,6 +38,7 @@ import org.yuzu.yuzu_emu.utils.FullscreenHelper
 import androidx.core.content.edit
 import androidx.fragment.app.FragmentActivity
 import org.yuzu.yuzu_emu.fragments.MessageDialogFragment
+import org.yuzu.yuzu_emu.overlay.OverlayColorActivity
 
 class SettingsFragmentPresenter(
     private val settingsViewModel: SettingsViewModel,
@@ -176,6 +178,7 @@ class SettingsFragmentPresenter(
             MenuTag.SECTION_PERFORMANCE_STATS -> addPerformanceOverlaySettings(sl)
             MenuTag.SECTION_SOC_OVERLAY -> addSocOverlaySettings(sl)
             MenuTag.SECTION_INPUT_OVERLAY -> addInputOverlaySettings(sl)
+            MenuTag.SECTION_OVERLAY_COLOR -> addOverlayColorSettings(sl)
             MenuTag.SECTION_AUDIO -> addAudioSettings(sl)
             MenuTag.SECTION_INPUT -> addInputSettings(sl)
             MenuTag.SECTION_INPUT_PLAYER_ONE -> addInputPlayer(sl, 0)
@@ -472,8 +475,25 @@ class SettingsFragmentPresenter(
                     menuKey = MenuTag.SECTION_APPLETS
                 )
             )
-            // Harbor: no custom data paths. They are raw storage paths, which need "All files
-            // access"; Harbor keeps its data in its own app storage and reads only picked folders.
+            if (!NativeConfig.isPerGameConfigLoaded()) {
+                add(
+                    SubmenuSetting(
+                        titleId = R.string.preferences_custom_paths,
+                        descriptionId = R.string.preferences_custom_paths_description,
+                        iconId = R.drawable.ic_folder_open,
+                        menuKey = MenuTag.SECTION_CUSTOM_PATHS
+                    )
+                )
+            }
+            add(
+                RunnableSetting(
+                    titleString = "OpenPak account",
+                    descriptionString = "Sign in to link your Nintendo account",
+                    isRunnable = true
+                ) {
+                    activity?.let { OpenPakAccountDialog.show(it) }
+                }
+            )
             add(
                 RunnableSetting(
                     titleId = R.string.reset_to_default,
@@ -502,6 +522,7 @@ class SettingsFragmentPresenter(
             add(IntSetting.FAST_CPU_TIME.key)
             add(IntSetting.FAST_GPU_TIME.key)
             add(BooleanSetting.CORE_SYNC_CORE_SPEED.key)
+            add(BooleanSetting.ENABLE_CHEATS_BY_DEFAULT.key)
 
             add(IntSetting.MEMORY_LAYOUT.key)
             add(BooleanSetting.USE_CUSTOM_CPU_TICKS.key)
@@ -509,7 +530,6 @@ class SettingsFragmentPresenter(
 
             if (!NativeConfig.isPerGameConfigLoaded()) {
                 add(HeaderSetting(R.string.network))
-                add(StringSetting.WEB_TOKEN.key)
                 add(StringSetting.WEB_USERNAME.key)
             }
         }
@@ -546,7 +566,6 @@ class SettingsFragmentPresenter(
             add(HeaderSetting(R.string.hacks))
 
             add(BooleanSetting.SKIP_CPU_INNER_INVALIDATION.key)
-            add(BooleanSetting.NCE_INVALIDATION_GPU_READBACK.key)
             add(BooleanSetting.FIX_BLOOM_EFFECTS.key)
             add(BooleanSetting.EMULATE_BGR565.key)
             add(BooleanSetting.RENDERER_ASYNCHRONOUS_SHADERS.key)
@@ -566,6 +585,8 @@ class SettingsFragmentPresenter(
             add(IntSetting.RENDERER_ASPECT_RATIO.key)
             add(IntSetting.VERTICAL_ALIGNMENT.key)
             add(BooleanSetting.PICTURE_IN_PICTURE.key)
+
+            org.yuzu.yuzu_emu.duo.SecondScreenSettings.addTo(this, settingsViewModel.game, context)
         }
     }
 
@@ -595,6 +616,13 @@ class SettingsFragmentPresenter(
             add(IntSetting.OVERLAY_GRID_SIZE.key)
             add(
                 LaunchableSetting(
+                    titleId = R.string.overlay_color_customize,
+                    descriptionId = R.string.overlay_color_customize_summary,
+                    launchIntent = { host -> OverlayColorActivity.createIntent(host) }
+                )
+            )
+            add(
+                LaunchableSetting(
                     titleId = R.string.edit_overlay_layout,
                     descriptionId = R.string.edit_overlay_layout_description,
                     launchIntent = { context ->
@@ -607,6 +635,16 @@ class SettingsFragmentPresenter(
             add(IntSetting.INPUT_OVERLAY_AUTO_HIDE.key)
             add(BooleanSetting.HIDE_OVERLAY_ON_CONTROLLER_INPUT.key)
         }
+    }
+
+    private fun addOverlayColorSettings(sl: ArrayList<SettingsItem>) {
+        sl.add(
+            LaunchableSetting(
+                titleId = R.string.overlay_color_customize,
+                descriptionId = R.string.overlay_color_customize_summary,
+                launchIntent = { host -> OverlayColorActivity.createIntent(host) }
+            )
+        )
     }
 
     private fun addSocOverlaySettings(sl: ArrayList<SettingsItem>) {
@@ -1342,6 +1380,7 @@ class SettingsFragmentPresenter(
             if (NativeLibrary.isUpdateCheckerEnabled()) {
                 add(BooleanSetting.ENABLE_UPDATE_CHECKS.key)
             }
+            org.yuzu.yuzu_emu.duo.DuoUpdater.addTo(this, activity) // Eden Duo's own releases
 
             add(BooleanSetting.ENABLE_QUICK_SETTINGS.key)
             add(BooleanSetting.INVERT_CONFIRM_BACK_CONTROLLER_BUTTONS.key)
@@ -1513,7 +1552,6 @@ class SettingsFragmentPresenter(
             add(IntSetting.RENDERER_BACKEND.key)
             add(BooleanSetting.RENDERER_DEBUG.key)
             add(BooleanSetting.RENDERER_PATCH_OLD_QCOM_DRIVERS.key)
-            add(BooleanSetting.RENDERER_TURNIP_GEOMETRY_SUBGROUP_EMULATION.key)
             add(BooleanSetting.BUFFER_REORDER_DISABLE.key)
 
             add(HeaderSetting(R.string.cpu))

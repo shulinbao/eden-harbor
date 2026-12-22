@@ -7,6 +7,12 @@
 add_library(yuzu-android SHARED
     emu_window/emu_window.cpp
     emu_window/emu_window.h
+    applets/software_keyboard.cpp
+    applets/software_keyboard.h
+    applets/web_browser.cpp
+    applets/web_browser.h
+    multiplayer/multiplayer.cpp
+    multiplayer/multiplayer.h
     native.cpp
     native.h
     native_config.cpp
@@ -18,31 +24,29 @@ add_library(yuzu-android SHARED
     android_config.h
     native_input.cpp
     native_post_processing.cpp
-    harbor_console_android.cpp
-    harbor_menu_android.cpp
-    harbor_setup_android.cpp
-    harbor_setup_android.h
-    harbor_crash_android.cpp
 )
 
 set_property(TARGET yuzu-android PROPERTY IMPORTED_LOCATION ${FFmpeg_LIBRARY_DIR})
 
 target_link_libraries(yuzu-android PRIVATE audio_core common core input_common frontend_common video_core)
-# Harbor's setup wizard (Borealis) runs in this library, on Eden's own SDL3.
-target_link_libraries(yuzu-android PRIVATE harbor_setup)
+if (ENABLE_WEB_SERVICE)
+    target_link_libraries(yuzu-android PRIVATE web_service)
+endif()
 target_link_libraries(yuzu-android PRIVATE android camera2ndk EGL glad jnigraphics log GLESv2)
 if (ARCHITECTURE_arm64)
     target_link_libraries(yuzu-android PRIVATE adrenotools)
 endif()
 
-target_link_libraries(yuzu-android PRIVATE ${FFmpeg_LIBRARIES} OpenSSL::SSL)
-# cpp-jwt only exists when the web service or the update checker is built
-if (ENABLE_WEB_SERVICE OR ENABLE_UPDATE_CHECKER)
-    target_link_libraries(yuzu-android PRIVATE cpp-jwt::cpp-jwt)
-endif()
+target_link_libraries(yuzu-android PRIVATE ${FFmpeg_LIBRARIES} OpenSSL::SSL jacinth::jacinth)
 if (ENABLE_UPDATE_CHECKER)
     target_compile_definitions(yuzu-android PUBLIC ENABLE_UPDATE_CHECKER)
 endif()
+
+# Eden Duo: dual-screen session hooks and JNI entry points. Developer builds read EDEN_DSMOD_*
+# switches from <user dir>/dsmod_env.txt (dsmod_native.cpp).
+target_sources(yuzu-android PRIVATE dsmod_native.cpp dsmod_native.h)
+target_compile_definitions(yuzu-android PRIVATE
+    EDEN_DSMOD_BUILD_DEV_TOOLS=$<BOOL:${EDEN_DSMOD_BUILD_DEV_TOOLS}>)
 
 set(CPACK_PACKAGE_EXECUTABLES ${CPACK_PACKAGE_EXECUTABLES} yuzu-android)
 

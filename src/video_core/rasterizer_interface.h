@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -11,6 +14,7 @@
 #include "common/polyfill_thread.h"
 #include "common/settings.h"
 #include "video_core/cache_types.h"
+#include "video_core/dsmod/texture_readback.h"
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/gpu.h"
 #include "video_core/query_cache/types.h"
@@ -168,18 +172,24 @@ public:
 
     virtual void ReleaseChannel(s32 channel_id) {}
 
-    /// Forget a GPU address space that is being destroyed; its channels are already released.
-    virtual void ReleaseAddressSpace(size_t as_id) {}
-
-    /// Drop every cache entry over device memory that is about to be unmapped for good because
-    /// its process exited (images, buffers, shaders, queries).
-    virtual void ReleaseRegion(DAddr addr, u64 size) {}
-
     /// Register the address as a Transform Feedback Object
     virtual void RegisterTransformFeedback(GPUVAddr tfb_object_addr) {}
 
     /// Returns true when the rasterizer has Draw Transform Feedback capabilities
     virtual bool HasDrawTransformFeedback() {
+        return false;
+    }
+
+    /// Eden Duo (runtime 24): whether DSModReadbackTexture can read guest textures back.
+    [[nodiscard]] virtual bool DSModSupportsTextureReadback() const {
+        return false;
+    }
+
+    /// Eden Duo: on the GPU thread, start a bounded CPU copy of one guest texture
+    /// (video_core/dsmod/texture_readback.h). True = taken: `callback` runs exactly once, now or
+    /// when the copy lands. False = this renderer cannot do it; `callback` is left untouched.
+    virtual bool DSModReadbackTexture(const DSMod::ReadbackRequest& request,
+                                      DSMod::ReadbackCallback& callback) {
         return false;
     }
 };

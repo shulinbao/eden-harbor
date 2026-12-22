@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -7,7 +10,6 @@
 #pragma once
 
 #include <array>
-#include <condition_variable>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -20,7 +22,7 @@
 
 #include "common/logging.h"
 #include "common/socket_types.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 #include "core/hle/service/ldn/ldn_results.h"
 #include "core/hle/service/ldn/ldn_types.h"
 #include "network/network.h"
@@ -28,7 +30,6 @@
 namespace Service::LDN {
 
 class LANDiscovery;
-class LocalWirelessTransport;
 
 class LanStation {
 public:
@@ -82,14 +83,11 @@ public:
     Result Initialize(LanEventFunc lan_event_ = empty_func, bool listening = true);
     Result Finalize();
 
-    void ReceivePacket(const Network::LDNPacket& packet, bool from_room = true);
-    Ipv4Address GetLocalAddress() const;
+    void ReceivePacket(const Network::LDNPacket& packet);
 
 protected:
     friend class LanStation;
 
-    Result DestroyNetworkLocked();
-    Result DisconnectLocked();
     void InitNetworkInfo();
     void InitNodeStateChange();
 
@@ -120,11 +118,7 @@ protected:
     static constexpr Ssid fake_ssid{"YuzuFakeSsidForLdn"};
 
     bool inited{};
-    mutable std::mutex packet_mutex;
-    std::condition_variable connection_changed;
-    std::unique_ptr<LocalWirelessTransport> local_transport;
-    bool use_room{};
-    bool connection_pending{};
+    std::mutex packet_mutex;
     std::array<LanStation, StationCountMax> stations;
     std::array<NodeLatestUpdate, NodeCountMax> node_changes{};
     std::array<u8, NodeCountMax> node_last_states{};

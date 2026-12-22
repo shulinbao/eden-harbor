@@ -20,6 +20,7 @@ add_library(qt_common STATIC
     util/path.h util/path.cpp
     util/game.h util/game.cpp
     util/meta.h util/meta.cpp
+    util/net.h util/net.cpp
     util/content.h util/content.cpp
     util/rom.h util/rom.cpp
     util/applet.h util/applet.cpp
@@ -42,10 +43,6 @@ add_library(qt_common STATIC
     render/context.h
     render/emu_thread.h render/emu_thread.cpp)
 
-if (UNIX)
-    target_sources(qt_common PRIVATE gui_settings.cpp gui_settings.h)
-endif()
-
 create_target_directory_groups(qt_common)
 
 if (USE_DISCORD_PRESENCE)
@@ -53,11 +50,7 @@ if (USE_DISCORD_PRESENCE)
         discord/discord_impl.cpp
         discord/discord_impl.h
     )
-    target_link_libraries(qt_common PUBLIC DiscordRPC::discord-rpc httplib::httplib)
-
-    if (YUZU_USE_BUNDLED_OPENSSL)
-        target_link_libraries(qt_common PUBLIC OpenSSL::SSL OpenSSL::Crypto)
-    endif()
+    target_link_libraries(qt_common PUBLIC DiscordRPC::discord-rpc)
 
     target_compile_definitions(qt_common PUBLIC USE_DISCORD_PRESENCE)
 endif()
@@ -85,8 +78,8 @@ target_compile_definitions(qt_common PUBLIC
 )
 
 target_link_libraries(qt_common PRIVATE core Qt6::Core Qt6::Concurrent SimpleIni::SimpleIni QuaZip::QuaZip)
-target_link_libraries(qt_common PUBLIC frozen::frozen-headers Vulkan::Headers)
-target_link_libraries(qt_common PRIVATE gamemode::headers frontend_common)
+target_link_libraries(qt_common PUBLIC Vulkan::Headers)
+target_link_libraries(qt_common PRIVATE gamemode::headers frontend_common OpenSSL::SSL OpenSSL::Crypto)
 
 if (ENABLE_OPENGL)
     target_compile_definitions(qt_common PUBLIC HAS_OPENGL)

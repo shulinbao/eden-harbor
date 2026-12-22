@@ -38,11 +38,29 @@
         android:icon="@drawable/ic_two_users"
         android:title="@string/multiplayer" />
 
+    <!-- Eden Duo: hide / show the second-screen companion -->
+    <item
+        android:id="@+id/menu_toggle_companion"
+        android:icon="@drawable/ic_dual_screen"
+        android:title="@string/companion_toggle_hide" />
+
+    <!-- Eden Duo 1.4.0: the freeform layout editor (Simulated only; visibility set in
+         DualScreenFragmentHost.onResume) -->
+    <item
+        android:id="@+id/menu_edit_dual_screen_layout"
+        android:icon="@drawable/ic_dual_screen"
+        android:title="@string/dual_screen_layout_editor_title"
+        android:visible="false" />
+
     <item
         android:id="@+id/menu_load_amiibo"
         android:icon="@drawable/ic_nfc"
         android:title="@string/load_amiibo" />
 
+    <item
+        android:id="@+id/menu_cheats"
+        android:icon="@drawable/ic_code"
+        android:title="@string/cheats" />
 
     <item
         android:id="@+id/menu_overlay_controls"

@@ -52,6 +52,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.findNavController
 import androidx.navigation.fragment.NavHostFragment
 import androidx.navigation.fragment.navArgs
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowLayoutInfo
@@ -69,13 +70,9 @@ import org.yuzu.yuzu_emu.HomeNavigationDirections
 import org.yuzu.yuzu_emu.NativeLibrary
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.activities.EmulationActivity
-import org.yuzu.yuzu_emu.harbor.HarborConsole
-import org.yuzu.yuzu_emu.harbor.HarborNative
-import org.yuzu.yuzu_emu.harbor.HarborScreenActivity
-import org.yuzu.yuzu_emu.harbor.HarborScreenView
-import org.yuzu.yuzu_emu.harbor.HarborPanelInput
-import org.yuzu.yuzu_emu.harbor.HarborTheme
+import org.yuzu.yuzu_emu.adapters.RuntimeCheatAdapter
 import org.yuzu.yuzu_emu.databinding.DialogOverlayAdjustBinding
+import org.yuzu.yuzu_emu.databinding.DialogListBinding
 import org.yuzu.yuzu_emu.databinding.FragmentEmulationBinding
 import org.yuzu.yuzu_emu.dialogs.QuickSettings
 import org.yuzu.yuzu_emu.features.input.NativeInput
@@ -84,6 +81,8 @@ import org.yuzu.yuzu_emu.features.settings.model.IntSetting
 import org.yuzu.yuzu_emu.features.settings.model.Settings
 import org.yuzu.yuzu_emu.features.settings.model.Settings.EmulationOrientation
 import org.yuzu.yuzu_emu.features.settings.model.Settings.EmulationVerticalAlignment
+import org.yuzu.yuzu_emu.overlay.OverlayColorActivity
+import org.yuzu.yuzu_emu.overlay.OverlayColors
 import org.yuzu.yuzu_emu.features.settings.model.ShortSetting
 import org.yuzu.yuzu_emu.features.settings.utils.SettingsFile
 import org.yuzu.yuzu_emu.model.DriverViewModel
@@ -97,6 +96,7 @@ import org.yuzu.yuzu_emu.utils.GameHelper
 import org.yuzu.yuzu_emu.utils.GameIconUtils
 import org.yuzu.yuzu_emu.utils.GpuDriverHelper
 import org.yuzu.yuzu_emu.utils.InputHandler
+import org.yuzu.yuzu_emu.utils.IntentGameSetupRules
 import org.yuzu.yuzu_emu.utils.Log
 import org.yuzu.yuzu_emu.utils.LosslessScalingHelper
 import org.yuzu.yuzu_emu.utils.NativeConfig
@@ -112,6 +112,11 @@ import java.nio.ByteBuffer
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.or
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import kotlinx.coroutines.flow.combine
+import org.yuzu.yuzu_emu.utils.GameMetadata
 
 class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     private lateinit var emulationState: EmulationState
@@ -138,7 +143,36 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     private val driverViewModel: DriverViewModel by activityViewModels()
 
     private var isInFoldableLayout = false
+    private var startupAnimationDrawable: AnimatedImageDrawable? = null
     private var emulationStarted = false
+
+    // Eden Duo Stage 2/4: dual-screen geometry push, controls-band sizing, companion-pane touch
+    // and the restart/first-run/eject/simulated-stays dialogs (DualScreenFragmentHost); dualScreen
+    // (below) feeds its hooks back here directly instead of one lambda per reaction.
+    private val dualScreenHost: org.yuzu.yuzu_emu.duo.DualScreenFragmentHost = org.yuzu.yuzu_emu.duo.DualScreenFragmentHost(
+        this,
+        { _binding },
+        { dualScreen },
+        { hasPhysicalControllerConnected },
+        this::isInFoldableLayout,
+        { this::emulationState.isInitialized && emulationState.isRunning },
+        ::pauseEmulationAndCaptureFrame,
+        ::resumeEmulationFromUi,
+        ::clearPausedFrame,
+        { emulationState.stop() },
+        { emulationViewModel.setIsEmulationStopping(true) },
+        { game?.takeIf { shouldUseCustom } }
+    )
+
+    // Eden Duo: second screen and No Companion (DualScreenEmulationController).
+    private val dualScreen: org.yuzu.yuzu_emu.duo.DualScreenEmulationController = org.yuzu.yuzu_emu.duo.DualScreenEmulationController(
+        this,
+        { emulationActivity },
+        { game?.programId },
+        { game?.programId?.takeIf { !(game == args.game && !args.custom) } },
+        { emulationViewModel.emulationStarted.value },
+        dualScreenHost
+    )
 
     private lateinit var gpuModel: String
     private lateinit var fwVersion: String
@@ -149,6 +183,9 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     private var isCustomSettingsIntent = false
     private var isStoppingForRomSwap = false
     private var deferGameSetupUntilStopCompletes = false
+
+    // Eden Duo: resolves an intent-launched Game off the UI thread (see resolveIntentGameAsync).
+    private var intentGameResolveJob: Job? = null
 
     private var perfStatsRunnable: Runnable? = null
     private var socRunnable: Runnable? = null
@@ -162,6 +199,13 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     var shouldUseCustom = false
     private var isQuickSettingsMenuOpen = false
     private val quickSettings = QuickSettings(this)
+
+    private val overlayColorLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            if (_binding != null) {
+                binding.surfaceInputOverlay.refreshControls()
+            }
+        }
 
     private val loadAmiiboLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -244,23 +288,108 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         if (intent.action == CustomSettingsHandler.CUSTOM_CONFIG_ACTION) {
             handleEmuReadyIntent(intent)
             return
-        } else if (intentUri != null) {
-            intentGame = if (Game.extensions.contains(FileUtil.getExtension(intentUri))) {
-                GameHelper.getGame(requireActivity().intent.data!!, false)
-            } else {
-                null
-            }
+        } else if (intentUri != null && Game.extensions.contains(FileUtil.getExtension(intentUri))) {
+            // Eden Duo: a frontend/shortcut can start EmulationActivity directly with this URI
+            // while the app's library scan never ran (cold launch, no prior background scan to
+            // prime the native side). GameHelper.getGame() reads native game metadata and, the
+            // first time since boot, lazily walks every linked update/DLC container
+            // (ExternalContentProvider::EnsureScanned) - calling it here inline used to run that
+            // scan on this thread and freeze the UI (hundreds of dropped frames on a library with
+            // many containers). Resolve it off the UI thread instead; the loading card is already
+            // the fragment's default view state, so nothing else needs to change meanwhile.
+            resolveIntentGameAsync(intentUri)
+            return
         }
 
+        continueGameSetupAfterIntentResolved()
+    }
+
+    /**
+     * Eden Duo: off-main-thread counterpart of the synchronous `GameHelper.getGame(uri, false)`
+     * call this used to make directly in [onCreate]. Tied to the fragment's own lifecycleScope
+     * (not the view's, since this starts before the view exists) so it is cancelled automatically
+     * - no further work, no leaked callback - if the fragment is destroyed before it finishes.
+     */
+    private fun resolveIntentGameAsync(uri: Uri) {
+        intentGameResolveJob = lifecycleScope.launch {
+            val resolvedGame = withContext(Dispatchers.IO) {
+                runCatching { GameHelper.getGame(uri, false) }
+                    .onFailure {
+                        Log.error("[EmulationFragment] Failed to resolve intent game: ${it.message}")
+                    }
+                    .getOrNull()
+            }
+
+            // isAdded: destroyed while we were off the UI thread (lifecycleScope would already
+            // have cancelled us by then, but this is the same belt-and-suspenders check the rest
+            // of this file uses). hasNewerEmulationFragment: a ROM swap replaced this fragment
+            // with a fresh one during the wait; let that one own game setup instead.
+            if (!isAdded || hasNewerEmulationFragment()) {
+                return@launch
+            }
+
+            intentGame = resolvedGame
+            continueGameSetupAfterIntentResolved()
+        }.also { job ->
+            job.invokeOnCompletion {
+                if (intentGameResolveJob == job) {
+                    intentGameResolveJob = null
+                }
+            }
+        }
+    }
+
+    /**
+     * Eden Duo: the tail end of [onCreate]'s game setup. For the library-launch path this still
+     * runs synchronously from [onCreate], before the view exists, exactly like before this fix.
+     * [resolveIntentGameAsync] also reaches it, later and on the main thread, once an
+     * intent-launched Game has been resolved off the UI thread.
+     */
+    private fun continueGameSetupAfterIntentResolved() {
         if (emulationViewModel.isEmulationStopping.value) {
             deferGameSetupUntilStopCompletes = true
             if (game == null) {
-                game = args.game ?: intentGame
+                game = IntentGameSetupRules.deferredGame(game, args.game, intentGame)
             }
             return
         }
 
         finishGameSetup()
+
+        // Eden Duo: an intent launch's `game` was unknown while onStart may already have shown
+        // the second-screen window on the second-panel default; close it now if No Companion
+        // actually hides it for this game (see DualScreenEmulationController.onGameResolved).
+        if (intentGame != null) {
+            dualScreen.onGameResolved()
+        }
+
+        // Eden Duo: onViewCreated() may already have run - and skipped view setup, since `game`
+        // was still null at the time - while intentGame was resolving asynchronously above.
+        // Finish it here instead, the same way the existing EmuReady intent path already does.
+        if (_binding != null) {
+            completeViewSetup()
+            completeViewSetupCatchUpSurface()
+        }
+    }
+
+    /**
+     * Eden Duo: [completeViewSetup] just registered the SurfaceHolder callback above, but for an
+     * async intent resolution the SurfaceView may have turned valid well before that call -
+     * Android does not replay surfaceCreated/surfaceChanged for an already-valid surface on a
+     * late addCallback. Start emulation here instead when that happened; a no-op in the ordinary
+     * case where the surface isn't ready yet, since surfaceChanged will fire normally once it is.
+     */
+    private fun completeViewSetupCatchUpSurface() {
+        val root = _binding?.root ?: return
+        root.post {
+            if (emulationStarted) {
+                return@post
+            }
+            _binding?.surfaceEmulation?.holder?.surface?.takeIf { it.isValid }?.let { surface ->
+                startEmulationForNewlyValidSurface(surface)
+                updatePausedFrameVisibility()
+            }
+        }
     }
 
     /**
@@ -294,22 +423,16 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             return
         }
 
+        dualScreen.onGameConfigLoading()
         try {
             when {
                 // Game launched via intent (check for existing custom config)
                 intentGame != null -> {
                     game?.let { gameInstance ->
-                        runCatching { GameHelper.restoreContentForGame(gameInstance) }
-                            .onFailure {
-                                Log.warning(
-                                    "[EmulationFragment] Failed to restore content for intent launch: ${it.message}"
-                                )
-                            }
-
+                        // Update/DLC are registered on the emulation thread right before boot
+                        // (GameHelper.onEmulationStarting), not here on the UI thread.
                         val customConfigFile = SettingsFile.getCustomSettingsFile(gameInstance)
-                        // Harbor console mode: settings are console-wide (HOME and every title
-                        // launched from it), so HOME's own per-game file is never loaded.
-                        if (customConfigFile.exists() && !HarborConsole.active) {
+                        if (customConfigFile.exists()) {
                             shouldUseCustom = true
                             Log.info(
                                 "[EmulationFragment] Found existing custom settings for ${gameInstance.title}, loading them"
@@ -355,6 +478,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                 throw fallbackException
             }
         }
+        dualScreen.onGameConfigLoaded(game.takeIf { shouldUseCustom })
         try {
             if (GpuDriverHelper.isAdrenoGpu()) {
                 val programIdHex = game!!.programIdHex
@@ -368,7 +492,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             Log.warning("[EmulationFragment] Failed to load Freedreno config: ${e.message}")
         }
 
-        emulationState = EmulationState(game!!.path) {
+        emulationState = EmulationState(game!!.path, game!!.programId) {
             return@EmulationState driverViewModel.isInteractionAllowed.value &&
                 !isStoppingForRomSwap
         }
@@ -391,10 +515,11 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                         getString(R.string.searching_for_game),
                         Toast.LENGTH_SHORT
                     ).show()
-                    val foundGame = CustomSettingsHandler.findGameByTitleId(
-                        titleId,
-                        requireContext()
-                    )
+                    // A cache miss scans the whole library, keep it off the main thread
+                    val appContext = requireContext().applicationContext
+                    val foundGame = withContext(Dispatchers.IO) {
+                        CustomSettingsHandler.findGameByTitleId(titleId, appContext)
+                    }
                     if (foundGame == null) {
                         Log.error("[EmulationFragment] Game not found for title ID: $titleId")
                         Toast.makeText(
@@ -494,6 +619,8 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                         withContext(Dispatchers.Main) {
                             try {
                                 finishGameSetup()
+                                // Same late resolution as the plain intent path above.
+                                dualScreen.onGameResolved()
                                 Log.info(
                                     "[EmulationFragment] Game setup complete for intent launch"
                                 )
@@ -669,26 +796,57 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         )
     }
 
-    /** Stops the session the way the in-game menu's Exit does; the activity closes when it has stopped. */
-    fun requestExit() {
-        clearPausedFrame()
-        if (this::emulationState.isInitialized) {
-            emulationState.stop()
-        } else {
-            NativeLibrary.stopEmulation()
-        }
-        NativeConfig.reloadGlobalConfig()
-        emulationViewModel.setIsEmulationStopping(true)
-        _binding?.let {
-            it.drawerLayout.close()
-            it.inGameMenu.requestFocus()
-        }
-    }
-
     private fun finishOverlayGamelessEditMode() {
         binding.surfaceInputOverlay.setIsInEditMode(false)
         NativeConfig.saveGlobalConfig()
         requireActivity().finish()
+    }
+
+    private fun loadBootAssets(gamePath: String) {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val logoBytes = runCatching { GameMetadata.getLogo(gamePath) }.getOrNull()
+            val bannerBytes = runCatching { GameMetadata.getBanner(gamePath) }.getOrNull()
+
+            val logoBitmap = if (logoBytes != null && logoBytes.isNotEmpty()) {
+                BitmapFactory.decodeByteArray(logoBytes, 0, logoBytes.size)
+            } else {
+                null
+            }
+
+            val animDrawable = if (bannerBytes != null && bannerBytes.isNotEmpty()) {
+                runCatching {
+                    val source = ImageDecoder.createSource(ByteBuffer.wrap(bannerBytes))
+                    ImageDecoder.decodeDrawable(source)
+                }.getOrNull()
+            } else {
+                null
+            }
+
+            withContext(Dispatchers.Main) {
+                if (_binding == null) return@withContext
+
+                // Nintendo Logo
+                if (logoBitmap != null) {
+                    binding.loadingNintendoLogo.setImageBitmap(logoBitmap)
+                    binding.loadingNintendoLogo.visibility = View.VISIBLE
+                } else {
+                    binding.loadingNintendoLogo.visibility = View.GONE
+                }
+
+                // Switch Animation
+                if (animDrawable != null) {
+                    binding.loadingSwitchAnimation.setImageDrawable(animDrawable)
+                    binding.loadingSwitchAnimation.visibility = View.VISIBLE
+                    if (animDrawable is AnimatedImageDrawable) {
+                        startupAnimationDrawable = animDrawable
+                        animDrawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                        animDrawable.start()
+                    }
+                } else {
+                    binding.loadingSwitchAnimation.visibility = View.GONE
+                }
+            }
+        }
     }
 
     private fun completeViewSetup() {
@@ -700,23 +858,14 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         gpuModel = GpuDriverHelper.hookLibPath?.let { GpuDriverHelper.getGpuModel(hookLibPath = it).toString() } ?: "Unknown"
         fwVersion = NativeLibrary.firmwareVersion()
 
-        val buildVersion = NativeLibrary.getBuildVersion()
-        buildId = buildVersion.split("-").getOrNull(0) ?: ""
+        // Eden Duo: a release is named by its version in the overlay (DuoBuildLabel).
+        buildId = org.yuzu.yuzu_emu.duo.DuoBuildLabel.overlay(
+            org.yuzu.yuzu_emu.BuildConfig.VERSION_NAME,
+            NativeLibrary.getBuildVersion()
+        )
         driverInUse = driverViewModel.selectedDriverVersion.value
 
-        if (HarborConsole.active) {
-            // The console's touch controls are on (a controller hides them while it is connected,
-            // a touch brings them back), and the stats text shows only with the menu's Show FPS:
-            // whatever an earlier session or Eden's defaults saved.
-            BooleanSetting.SHOW_INPUT_OVERLAY.setBoolean(!HarborConsole.padHidden)
-            BooleanSetting.SHOW_PERFORMANCE_OVERLAY.setBoolean(HarborConsole.showFps)
-        }
         updateQuickOverlayMenuEntry(BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean())
-        if (HarborConsole.active) {
-            binding.harborMenuButton.setOnClickListener {
-                (activity as? EmulationActivity)?.let { HarborConsole.showMenu(it, "on-screen button") }
-            }
-        }
         onPhysicalControllerStateChanged(InputHandler.androidControllers.isNotEmpty())
 
         binding.surfaceEmulation.holder.addCallback(this)
@@ -737,15 +886,14 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             }
 
             override fun onDrawerOpened(drawerView: View) {
-                if (HarborConsole.active) {
-                    binding.drawerLayout.closeDrawers()
-                    return
-                }
                 binding.drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
                 binding.inGameMenu.requestFocus()
                 emulationViewModel.setDrawerOpen(true)
                 updateQuickOverlayMenuEntry(BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean())
+                updateCompanionMenuEntry() // Eden Duo
                 if (drawerView == binding.inGameMenu) {
+                    // The application changes when e.g. qlaunch launches a game.
+                    updateCheatsMenuEntry()
                     binding.drawerLayout.closeDrawer(binding.quickSettingsSheet)
                 } else if (drawerView == binding.quickSettingsSheet) {
                     binding.drawerLayout.closeDrawer(binding.inGameMenu)
@@ -753,9 +901,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             }
 
             override fun onDrawerClosed(drawerView: View) {
-                binding.drawerLayout.setDrawerLockMode(
-                    if (HarborConsole.active) DrawerLayout.LOCK_MODE_LOCKED_CLOSED else IntSetting.LOCK_DRAWER.getInt()
-                )
+                binding.drawerLayout.setDrawerLockMode(IntSetting.LOCK_DRAWER.getInt())
                 emulationViewModel.setDrawerOpen(false)
             }
 
@@ -776,6 +922,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
         binding.inGameMenu.menu.findItem(R.id.menu_quick_settings)?.isVisible =
             BooleanSetting.ENABLE_QUICK_SETTINGS.getBoolean()
+        binding.inGameMenu.menu.findItem(R.id.menu_cheats)?.isVisible = false
 
         binding.pausedIcon.setOnClickListener {
             if (this::emulationState.isInitialized && emulationState.isPaused) {
@@ -857,7 +1004,27 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     true
                 }
 
+                // Eden Duo: hide / show the second-screen companion (CompanionToggle).
+                R.id.menu_toggle_companion -> {
+                    org.yuzu.yuzu_emu.duo.CompanionToggle.toggle(requireContext())
+                    updateCompanionMenuEntry()
+                    true
+                }
+
+                // Eden Duo 1.4.0: the freeform layout editor (DualScreenFragmentHost).
+                R.id.menu_edit_dual_screen_layout -> {
+                    binding.drawerLayout.close()
+                    dualScreenHost.startEditingLayout()
+                    true
+                }
+
                 R.id.menu_load_amiibo -> handleLoadAmiiboSelection()
+
+                R.id.menu_cheats -> {
+                    binding.drawerLayout.closeDrawer(binding.inGameMenu)
+                    showRuntimeCheatDialog()
+                    true
+                }
 
                 R.id.menu_controls -> {
                     val action = HomeNavigationDirections.actionGlobalSettingsActivity(
@@ -901,7 +1068,12 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                 }
 
                 R.id.menu_exit -> {
-                    requestExit()
+                    clearPausedFrame()
+                    emulationState.stop()
+                    NativeConfig.reloadGlobalConfig()
+                    emulationViewModel.setIsEmulationStopping(true)
+                    binding.drawerLayout.close()
+                    binding.inGameMenu.requestFocus()
                     true
                 }
 
@@ -947,11 +1119,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             requireActivity(),
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (HarborConsole.active) {
-                        // Harbor's console mode: Android back opens the Harbor menu, not Eden's drawer.
-                        (activity as? EmulationActivity)?.let { HarborConsole.showMenu(it, "Android back") }
-                        return
-                    }
                     if (!NativeLibrary.isRunning()) {
                         return
                     }
@@ -960,16 +1127,13 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             }
         )
 
+        game?.let { loadBootAssets(it.path) }
+
         game?.let {
             GameIconUtils.loadGameIcon(it, binding.loadingImage)
             binding.loadingTitle.text = it.title
         } ?: run {
             binding.loadingTitle.text = ""
-        }
-        if (HarborConsole.active) {
-            // Harbor: HOME loads behind a Harbor page (Borealis), not Eden's loading card.
-            binding.loadingIndicator.visibility = View.GONE
-            harborShowLoading(getString(R.string.harbor_loading_home))
         }
         binding.loadingTitle.isSelected = true
         binding.loadingText.isSelected = true
@@ -998,24 +1162,28 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         emulationViewModel.shaderMessage.collect(viewLifecycleOwner) {
             if (it.isNotEmpty()) {
                 binding.loadingText.text = it
-                if (harborLoading != null) {
-                    harborShowLoading(it)
-                }
             }
         }
 
-        emulationViewModel.emulationStarted.collect(viewLifecycleOwner) {
-            if (it) {
-                binding.drawerLayout.setDrawerLockMode(
-                    if (HarborConsole.active) DrawerLayout.LOCK_MODE_LOCKED_CLOSED else IntSetting.LOCK_DRAWER.getInt()
-                )
+        combine(emulationViewModel.emulationStarted,
+            emulationViewModel.areShadersBuilt
+        ) { started, shadersBuilt -> started && shadersBuilt }.collect(viewLifecycleOwner)
+        { isReady ->
+            if (isReady) {
+                binding.drawerLayout.setDrawerLockMode(IntSetting.LOCK_DRAWER.getInt())
                 ViewUtils.showView(binding.surfaceInputOverlay)
+                binding.loadingText.setText(R.string.loading)
+                binding.loadingProgressIndicator.isIndeterminate = true
                 ViewUtils.hideView(binding.loadingIndicator)
-                // Harbor: the loading page stays until HOME has drawn (harborLoadingWatch): Eden
-                // says "started" about three seconds before the console's first picture.
+                startupAnimationDrawable?.stop()
+                startupAnimationDrawable = null
+                ViewUtils.hideView(binding.loadingNintendoLogo)
+                ViewUtils.hideView(binding.loadingSwitchAnimation)
 
                 emulationState.updateSurface()
+                dualScreen.onEmulationStarted()
 
+                updateCheatsMenuEntry()
                 updateShowStatsOverlay()
                 updateSocOverlay()
 
@@ -1041,29 +1209,24 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
         emulationViewModel.isEmulationStopping.collect(viewLifecycleOwner) {
             if (it) {
+                binding.inGameMenu.menu.findItem(R.id.menu_cheats)?.isVisible = false
                 binding.loadingText.setText(R.string.shutting_down)
-                if (HarborConsole.active) {
-                    harborShowLoading(getString(R.string.harbor_stopping))
-                } else {
-                    ViewUtils.showView(binding.loadingIndicator)
-                }
+                ViewUtils.showView(binding.loadingIndicator)
                 ViewUtils.hideView(binding.inputContainer)
                 ViewUtils.hideView(binding.showStatsOverlayText)
+                ViewUtils.hideView(binding.showSocOverlayText)
             } else if (deferGameSetupUntilStopCompletes) {
                 if (!isAdded) {
                     return@collect
                 }
                 deferGameSetupUntilStopCompletes = false
                 finishGameSetup()
+                if (intentGame != null) {
+                    dualScreen.onGameResolved()
+                }
             }
         }
         emulationViewModel.drawerOpen.collect(viewLifecycleOwner) {
-            if (it && HarborConsole.active) {
-                // Harbor: Eden's in-game menu (its settings, controls, rooms) never opens; the
-                // Harbor menu is the console's.
-                emulationViewModel.setDrawerOpen(false)
-                return@collect
-            }
             if (it) {
                 binding.drawerLayout.open()
                 binding.inGameMenu.requestFocus()
@@ -1073,16 +1236,16 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
         emulationViewModel.programChanged.collect(viewLifecycleOwner) {
             if (it != 0) {
+                dualScreen.onProgramChanged()
                 emulationViewModel.setEmulationStarted(false)
+                emulationViewModel.setAreShadersBuilt(false)
                 binding.drawerLayout.close()
                 binding.drawerLayout
                     .setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
                 ViewUtils.hideView(binding.surfaceInputOverlay)
-                if (HarborConsole.active) {
-                    harborShowLoading(getString(R.string.harbor_loading_home))
-                } else {
-                    ViewUtils.showView(binding.loadingIndicator)
-                }
+                ViewUtils.showView(binding.loadingIndicator)
+
+                game?.let { loadBootAssets(it.path) }
             }
         }
 
@@ -1136,10 +1299,8 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             val shouldShowOverlay = if (args.overlayGamelessEditMode) {
                 true
             } else {
-                // Harbor: the overlay view stays up in console mode (it carries the touchscreen
-                // and brings the controls back on a touch); only its controls hide.
-                emulationViewModel.emulationStarted.value && (HarborConsole.active ||
-                    (showInputOverlay && !hasPhysicalControllerConnected))
+                showInputOverlay && emulationViewModel.emulationStarted.value &&
+                    !hasPhysicalControllerConnected
             }
             b.surfaceInputOverlay.setVisible(shouldShowOverlay)
             if (!isInFoldableLayout) {
@@ -1189,9 +1350,38 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         NativePostProcessing.persist()
     }
 
+    private fun showRuntimeCheatDialog() {
+        val cheats = NativeLibrary.getRuntimeCheats()
+        if (cheats.isEmpty()) return
+
+        val adapter = RuntimeCheatAdapter(cheats.toList())
+        val dialogBinding = DialogListBinding.inflate(layoutInflater)
+        dialogBinding.dialogList.apply {
+            layoutManager = LinearLayoutManager(requireContext())
+            this.adapter = adapter
+        }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.cheats)
+            .setView(dialogBinding.root)
+            .setNegativeButton(R.string.disable_all_cheats, null)
+            .setNeutralButton(R.string.enable_all_cheats, null)
+            .setPositiveButton(R.string.done, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener {
+                adapter.setAllEnabled(false)
+            }
+            dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener {
+                adapter.setAllEnabled(true)
+            }
+        }
+        dialog.show()
+    }
+
     private fun addQuickSettings() {
         binding.quickSettingsSheet.apply {
             val container = binding.quickSettingsSheet.findViewById<ViewGroup>(R.id.quick_settings_container)
+            container.isSaveFromParentEnabled = false
             val isSharpnessFilterSelected = isSharpnessScalingFilterSelected()
 
             container.removeAllViews()
@@ -1331,6 +1521,12 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     private fun openQuickSettingsMenu() {
         binding.drawerLayout.closeDrawer(binding.inGameMenu)
         binding.drawerLayout.openDrawer(binding.quickSettingsSheet)
+    }
+
+    private fun updateCheatsMenuEntry() {
+        val b = _binding ?: return
+        b.inGameMenu.menu.findItem(R.id.menu_cheats)?.isVisible =
+            NativeLibrary.getRuntimeCheats().isNotEmpty()
     }
 
     private fun updateQuickOverlayMenuEntry(isVisible: Boolean) {
@@ -1529,6 +1725,16 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             }
         }
 
+    override fun onStart() {
+        super.onStart()
+        dualScreen.onStart()
+    }
+
+    override fun onStop() {
+        dualScreen.onStop()
+        super.onStop()
+    }
+
     override fun onPause() {
         if (this::emulationState.isInitialized) {
             if (emulationState.isRunning && emulationActivity?.isInPictureInPictureMode != true) {
@@ -1540,68 +1746,11 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         super.onPause()
     }
 
-    /** Harbor's boot page (a Borealis host page) laid over the console's screen while it starts or stops. */
-    private var harborLoading: View? = null
-    /** The console's picture count (HostScreen::GuestFrames) when the boot page went up. */
-    private var harborLoadingFrames = 0L
-    private var harborLoadingSince = 0L
-
-    /**
-     * Takes the loading page away once the console draws: its own pictures decide (a few new ones
-     * since the page went up), not Eden's emulation-started signal, which comes seconds before the
-     * first picture and not for every start in a HOME session; a time limit is the last resort.
-     */
-    private val harborLoadingWatch = object : Runnable {
-        override fun run() {
-            if (harborLoading == null) {
-                return
-            }
-            val frames = HarborNative.guestFrames()
-            when {
-                frames >= harborLoadingFrames + HARBOR_BOOT_FRAMES -> harborHideLoading("the console's picture is up")
-                SystemClock.elapsedRealtime() - harborLoadingSince > HARBOR_BOOT_LIMIT_MS ->
-                    harborHideLoading("time limit")
-                else -> handler.postDelayed(this, HARBOR_BOOT_POLL_MS)
-            }
-        }
-    }
-
-    private fun harborShowLoading(text: String) {
-        val container = _binding?.emulationContainer ?: return
-        if (harborLoading == null) {
-            val frame = HarborScreenView.frame(requireContext())
-            (frame.getChildAt(0) as? android.view.SurfaceView)?.setZOrderMediaOverlay(true)
-            container.addView(
-                frame,
-                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            )
-            harborLoading = frame
-            // The FPS line is the console's: not over the loading page.
-            binding.showStatsOverlayText.visibility = View.GONE
-            harborLoadingFrames = HarborNative.guestFrames()
-            harborLoadingSince = SystemClock.elapsedRealtime()
-            Log.info("[Harbor] boot page shown: $text")
-            handler.removeCallbacks(harborLoadingWatch)
-            handler.postDelayed(harborLoadingWatch, HARBOR_BOOT_POLL_MS)
-        }
-        HarborNative.showHostPage(HarborScreenActivity.KIND_STATUS, text)
-    }
-
-    private fun harborHideLoading(reason: String) {
-        val view = harborLoading ?: return
-        harborLoading = null
-        handler.removeCallbacks(harborLoadingWatch)
-        (view.parent as? ViewGroup)?.removeView(view)
-        HarborNative.endHostPage()
-        Log.info("[Harbor] boot page hidden: $reason")
-        if (_binding != null) {
-            updateShowStatsOverlay()
-        }
-    }
-
     override fun onDestroyView() {
-        harborHideLoading("screen closed")
         super.onDestroyView()
+        dualScreen.onDestroyView()
+        startupAnimationDrawable?.stop()
+        startupAnimationDrawable = null
         amiiboLoadJob?.cancel()
         amiiboLoadJob = null
         perfStatsRunnable?.let { perfStatsUpdateHandler.removeCallbacks(it) }
@@ -1609,8 +1758,18 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         handler.removeCallbacksAndMessages(null)
         clearPausedFrame()
         _binding?.surfaceInputOverlay?.touchEventListener = null
+        dualScreenHost.onDestroyView() // Eden Duo Stage 2
         _binding = null
         isAmiiboPickerOpen = false
+    }
+
+    override fun onDestroy() {
+        // Eden Duo: belt-and-suspenders alongside lifecycleScope's own cancellation - make sure
+        // an in-flight intent game resolution (resolveIntentGameAsync) never touches this
+        // fragment again once it's torn down.
+        intentGameResolveJob?.cancel()
+        intentGameResolveJob = null
+        super.onDestroy()
     }
 
     override fun onDetach() {
@@ -1639,34 +1798,40 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         // we need to reinitialize the auto-hide timer
         initializeOverlayAutoHide()
 
+        if (OverlayColors.isFollowingAppTheme()) {
+            b.surfaceInputOverlay.refreshControls()
+        }
+
         addQuickSettings()
+        dualScreen.onResume()
+        b.surfaceInputOverlay.touchscreenFilter = dualScreen.gameTouch::filter // Eden Duo
+        dualScreenHost.onResume() // Eden Duo Stage 2
+    }
+
+    // Eden Duo: the in-game menu's companion toggle names what it will do.
+    private fun updateCompanionMenuEntry() {
+        val item = _binding?.inGameMenu?.menu?.findItem(R.id.menu_toggle_companion) ?: return
+        item.title = getString(
+            if (dualScreen.isCompanionHiddenByUser) {
+                R.string.companion_toggle_show
+            } else {
+                R.string.companion_toggle_hide
+            }
+        )
     }
 
     private fun resetInputOverlay() {
         IntSetting.OVERLAY_SCALE.reset()
         IntSetting.OVERLAY_OPACITY.reset()
+        resetOverlayColors()
         binding.surfaceInputOverlay.post {
             binding.surfaceInputOverlay.resetLayoutVisibilityAndPlacement()
             binding.surfaceInputOverlay.resetIndividualControlScale()
         }
     }
 
-    /** Harbor menu: the frame-rate overlay on or off, saved for every boot. */
-    fun harborShowStats(show: Boolean) {
-        if (!isAdded || _binding == null) return
-        HarborConsole.showFps = show
-        BooleanSetting.SHOW_PERFORMANCE_OVERLAY.setBoolean(show)
-        NativeConfig.saveGlobalConfig()
-        updateShowStatsOverlay()
-        updateSocOverlay()
-    }
-
     @SuppressLint("DefaultLocale")
     private fun updateShowStatsOverlay() {
-        if (HarborConsole.active) {
-            harborUpdateFpsReadout()
-            return
-        }
         val showPerfOverlay = BooleanSetting.SHOW_PERFORMANCE_OVERLAY.getBoolean()
         binding.showStatsOverlayText.apply {
             setTextColor(
@@ -1795,56 +1960,8 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
     }
 
-    /**
-     * Harbor console mode: the menu's Show FPS is one small top-left line, "N FPS · speed N%",
-     * refreshed twice a second and absent while no console runs. Behaviour follows the Ryujinx
-     * Harbor (MIT-licensed Ryujinx base), AndroidHarborPlatform.cs; Eden has no FIFO busy figure, so
-     * the emulation speed stands in for it.
-     */
-    private fun harborUpdateFpsReadout() {
-        perfStatsRunnable?.let { perfStatsUpdateHandler.removeCallbacks(it) }
-        val readout = binding.showStatsOverlayText
-        if (!BooleanSetting.SHOW_PERFORMANCE_OVERLAY.getBoolean()) {
-            readout.setVisible(false)
-            return
-        }
-        readout.setTextColor(android.graphics.Color.WHITE)
-        readout.setShadowLayer(4f, 0f, 0f, android.graphics.Color.BLACK)
-        readout.setBackgroundResource(0)
-        readout.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
-        // Harbor Settings: the device and its graphics driver on a second line, under the FPS.
-        val deviceLine = if (HarborConsole.showDeviceLine) {
-            val driver = GpuDriverHelper.installedCustomDriverData.let { data ->
-                data.name?.let { "$it ${data.version ?: ""}".trim() }
-            } ?: getString(R.string.harbor_driver_system)
-            "\n${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · $driver"
-        } else {
-            ""
-        }
-        perfStatsUpdater = {
-            val b = _binding
-            if (b != null) {
-                // Not over Harbor's loading page (harborLoading).
-                val running = emulationViewModel.emulationStarted.value &&
-                    !emulationViewModel.isEmulationStopping.value && NativeLibrary.isRunning() &&
-                    harborLoading == null
-                if (running) {
-                    val stats = NativeLibrary.getPerfStats()
-                    b.showStatsOverlayText.text = String.format(
-                        java.util.Locale.ROOT, "%.0f FPS · speed %.0f%%", stats[1], stats[3] * 100.0
-                    ) + deviceLine
-                }
-                b.showStatsOverlayText.setVisible(running)
-                perfStatsUpdateHandler.postDelayed(perfStatsRunnable!!, HARBOR_FPS_REFRESH_MS)
-            }
-        }
-        perfStatsRunnable = Runnable { perfStatsUpdater?.invoke() }
-        perfStatsUpdateHandler.post(perfStatsRunnable!!)
-    }
-
     private fun updateStatsPosition(position: Int) {
-        // Harbor console mode: the readout sits top-left.
-        updateOverlayPosition(binding.showStatsOverlayText, if (HarborConsole.active) 0 else position)
+        updateOverlayPosition(binding.showStatsOverlayText, position)
     }
 
     private fun updateSocPosition(position: Int) {
@@ -1902,8 +2019,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     }
 
     private fun updateSocOverlay() {
-        // Harbor console mode: Show FPS is one line (harborUpdateFpsReadout); no device/driver line.
-        val showSOCOverlay = BooleanSetting.SHOW_SOC_OVERLAY.getBoolean() && !HarborConsole.active
+        val showSOCOverlay = BooleanSetting.SHOW_SOC_OVERLAY.getBoolean()
         binding.showSocOverlayText.apply {
             setTextColor(
                 MaterialColors.getColor(
@@ -2021,15 +2137,20 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
     private fun updateScreenLayout() {
         val b = _binding ?: return
-        val verticalAlignment =
+        // Eden Duo Stage 1: while inline (Simulated) dual screen is on, dualScreenHost forces the
+        // "fill the window" case instead (see DualScreenFragmentHost.verticalAlignmentOverride).
+        val verticalAlignment = dualScreenHost.verticalAlignmentOverride(
             EmulationVerticalAlignment.from(IntSetting.VERTICAL_ALIGNMENT.getInt())
-        val aspectRatio = when (IntSetting.RENDERER_ASPECT_RATIO.getInt()) {
-            0 -> Rational(16, 9)
-            1 -> Rational(4, 3)
-            2 -> Rational(21, 9)
-            3 -> Rational(16, 10)
-            else -> null // Best fit
-        }
+        )
+        val aspectRatio = dualScreenHost.aspectRatioOverride(
+            when (IntSetting.RENDERER_ASPECT_RATIO.getInt()) {
+                0 -> Rational(16, 9)
+                1 -> Rational(4, 3)
+                2 -> Rational(21, 9)
+                3 -> Rational(16, 10)
+                else -> null // Best fit
+            }
+        )
         when (verticalAlignment) {
             EmulationVerticalAlignment.Top -> {
                 b.surfaceEmulation.setAspectRatio(aspectRatio)
@@ -2065,14 +2186,16 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
         emulationActivity?.buildPictureInPictureParams()
         updateOrientation()
+        dualScreenHost.updateLayout() // Eden Duo Stage 2
     }
 
     private fun updateFoldableLayout(
         emulationActivity: EmulationActivity,
         newLayoutInfo: WindowLayoutInfo
     ) {
+        val feature = newLayoutInfo.displayFeatures.find { it is FoldingFeature } as? FoldingFeature
         val isFolding =
-            (newLayoutInfo.displayFeatures.find { it is FoldingFeature } as? FoldingFeature)?.let {
+            feature?.let {
                 if (it.isSeparating) {
                     emulationActivity.requestedOrientation =
                         ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -2100,6 +2223,8 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         binding.emulationContainer.requestLayout()
         binding.inputContainer.requestLayout()
         binding.inGameMenu.requestLayout()
+
+        dualScreenHost.onFoldingFeatureChanged(feature) // Eden Duo Stage 2
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -2110,31 +2235,46 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         Log.debug("[EmulationFragment] Surface changed. Resolution: " + width + "x" + height)
         if (!emulationStarted) {
-            emulationStarted = true
-
-            // For intent launches, wait for driver initialization to complete
-            if (isCustomSettingsIntent || intentGame != null) {
-                if (!driverViewModel.isInteractionAllowed.value) {
-                    Log.info("[EmulationFragment] Intent launch: waiting for driver initialization")
-                    // Driver is still initializing, wait for it
-                    lifecycleScope.launch {
-                        driverViewModel.isInteractionAllowed.collect { allowed ->
-                            if (allowed && holder.surface.isValid) {
-                                emulationState.newSurface(holder.surface)
-                            }
-                        }
-                    }
-                    return
-                }
-            }
-
-            emulationState.newSurface(holder.surface)
+            startEmulationForNewlyValidSurface(holder.surface)
         } else {
             // Surface changed due to rotation/config change
             // Only update surface reference, don't trigger state changes
             emulationState.updateSurfaceReference(holder.surface)
         }
         updatePausedFrameVisibility()
+        // Eden Duo Stage 2: the window's real pixel size is only reliably known once the surface
+        // itself reports it -- updateScreenLayout can run earlier, before anything is measured.
+        dualScreenHost.updateLayout()
+    }
+
+    /**
+     * Eden Duo: the first-surface start, factored out of [surfaceChanged] so
+     * [completeViewSetupCatchUpSurface] can reach it too. An intent launch (EmuReady, or the
+     * async-resolved URI intent from [resolveIntentGameAsync]) finishes game setup well after
+     * the view - and its SurfaceView - already exist, so `holder.addCallback(this)` in
+     * [completeViewSetup] can run after the surface already turned valid; that catch-up path
+     * calls this directly instead of waiting for a callback that will now never fire.
+     */
+    private fun startEmulationForNewlyValidSurface(surface: Surface) {
+        emulationStarted = true
+
+        // For intent launches, wait for driver initialization to complete
+        if (isCustomSettingsIntent || intentGame != null) {
+            if (!driverViewModel.isInteractionAllowed.value) {
+                Log.info("[EmulationFragment] Intent launch: waiting for driver initialization")
+                // Driver is still initializing, wait for it
+                lifecycleScope.launch {
+                    driverViewModel.isInteractionAllowed.collect { allowed ->
+                        if (allowed && surface.isValid) {
+                            emulationState.newSurface(surface)
+                        }
+                    }
+                }
+                return
+            }
+        }
+
+        emulationState.newSurface(surface)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -2190,11 +2330,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         emulationViewModel.setIsEmulationStopping(true)
         _binding?.let {
             binding.loadingText.setText(R.string.shutting_down)
-            if (HarborConsole.active) {
-                harborShowLoading(getString(R.string.harbor_stopping))
-            } else {
-                ViewUtils.showView(binding.loadingIndicator)
-            }
+            ViewUtils.showView(binding.loadingIndicator)
             ViewUtils.hideView(binding.inputContainer)
             ViewUtils.hideView(binding.showStatsOverlayText)
         }
@@ -2265,6 +2401,12 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
                 R.id.menu_adjust_overlay -> {
                     adjustOverlay()
+                    true
+                }
+
+                R.id.menu_overlay_color -> {
+                    binding.drawerLayout.close()
+                    overlayColorLauncher.launch(OverlayColorActivity.createIntent(requireContext()))
                     true
                 }
 
@@ -2405,16 +2547,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             inputOpacityValue.text = "${inputOpacitySlider.value.toInt()}%"
         }
 
-        if (HarborConsole.active) {
-            // Harbor: the controls never fade below 20 % opacity by choice.
-            adjustBinding.inputOpacitySlider.valueFrom = HARBOR_MIN_OPACITY
-            adjustBinding.inputOpacitySlider.value =
-                adjustBinding.inputOpacitySlider.value.coerceAtLeast(HARBOR_MIN_OPACITY)
-            adjustBinding.inputOpacityValue.text = "${adjustBinding.inputOpacitySlider.value.toInt()}%"
-        }
-        val adjustDialog = MaterialAlertDialogBuilder(
-            if (HarborConsole.active) HarborTheme.dialogContext(requireActivity()) else requireContext()
-        )
+        MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.emulation_control_adjust)
             .setView(adjustBinding.root)
             .setPositiveButton(android.R.string.ok) { _: DialogInterface?, _: Int ->
@@ -2423,62 +2556,11 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             .setNeutralButton(R.string.slider_default) { _: DialogInterface?, _: Int ->
                 setControlScale(50)
                 setControlOpacity(100)
+                resetOverlayColors()
                 binding.surfaceInputOverlay.resetIndividualControlScale()
+                NativeConfig.saveGlobalConfig()
             }
             .show()
-        if (HarborConsole.active) {
-            HarborPanelInput.attach(adjustDialog)
-        }
-    }
-
-    /**
-     * Harbor menu, Touch controls: hidden by choice (kept across boots) or shown, the layout edited
-     * (drag a control; tap one to size it alone), size and opacity of all, and reset. Behaviour
-     * follows the Ryujinx Harbor (MIT-licensed Ryujinx base), PadOverlay.cs edit tools.
-     */
-    fun harborSetControlsHidden(hidden: Boolean) {
-        if (!isAdded || _binding == null) return
-        HarborConsole.padHidden = hidden
-        overlayHiddenByPhysicalController = false
-        toggleOverlay(!hidden && !hasPhysicalControllerConnected)
-    }
-
-    fun harborEditControls() {
-        if (!isAdded || _binding == null) return
-        toggleOverlay(true)
-        binding.surfaceInputOverlay.requestFocus()
-        startConfiguringControls()
-    }
-
-    fun harborAdjustControls() {
-        if (!isAdded || _binding == null) return
-        toggleOverlay(true)
-        adjustOverlay()
-    }
-
-    /** Harbor Settings, Touch Controls: the size and opacity of all controls, saved. */
-    fun harborSetControlScale(scale: Int) {
-        if (!isAdded || _binding == null) return
-        setControlScale(scale)
-        NativeConfig.saveGlobalConfig()
-    }
-
-    fun harborSetControlOpacity(opacity: Int) {
-        if (!isAdded || _binding == null) return
-        setControlOpacity(opacity.coerceAtLeast(HARBOR_MIN_OPACITY.toInt()))
-        NativeConfig.saveGlobalConfig()
-    }
-
-    /** The controls drawn again after their saved data changed (one shown or hidden). */
-    fun harborRefreshControls() {
-        if (!isAdded || _binding == null) return
-        binding.surfaceInputOverlay.refreshControls()
-    }
-
-    fun harborResetControls() {
-        if (!isAdded || _binding == null) return
-        resetInputOverlay()
-        NativeConfig.saveGlobalConfig()
     }
 
     private fun setControlScale(scale: Int) {
@@ -2488,6 +2570,11 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
     private fun setControlOpacity(opacity: Int) {
         IntSetting.OVERLAY_OPACITY.setInt(opacity)
+        binding.surfaceInputOverlay.refreshControls()
+    }
+
+    private fun resetOverlayColors() {
+        OverlayColors.resetToDefault()
         binding.surfaceInputOverlay.refreshControls()
     }
 
@@ -2532,6 +2619,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
     private class EmulationState(
         private val gamePath: String,
+        private val programId: String,
         private val emulationCanStart: () -> Boolean
     ) {
         private var state: State
@@ -2624,7 +2712,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             emulationThread.join()
             emulationThread = Thread({
                 Log.debug("[EmulationFragment] Starting emulation thread.")
-                NativeLibrary.run(gamePath, programIndex, false)
+                runEmulation(programIndex, false)
             }, "NativeEmulation")
             emulationThread.start()
         }
@@ -2676,6 +2764,15 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             }
         }
 
+        private fun runEmulation(programIndex: Int, frontendInitiated: Boolean) {
+            GameHelper.onEmulationStarting(gamePath, programId)
+            try {
+                NativeLibrary.run(gamePath, programIndex, frontendInitiated)
+            } finally {
+                GameHelper.onEmulationStopped()
+            }
+        }
+
         private fun runWithValidSurface(programIndex: Int = 0) {
             if (!emulationCanStart.invoke()) {
                 return
@@ -2691,7 +2788,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     NativeLibrary.surfaceChanged(currentSurface)
                     emulationThread = Thread({
                         Log.debug("[EmulationFragment] Starting emulation thread.")
-                        NativeLibrary.run(gamePath, programIndex, true)
+                        runEmulation(programIndex, true)
                     }, "NativeEmulation")
                     emulationThread.start()
                     state = State.RUNNING
@@ -2739,26 +2836,17 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     }
 
     companion object {
-        /** The boot page goes once the console has drawn this many new pictures (about half a second). */
-        private const val HARBOR_BOOT_FRAMES = 30L
-        private const val HARBOR_BOOT_POLL_MS = 250L
-        private const val HARBOR_BOOT_LIMIT_MS = 90_000L
-        private const val HARBOR_FPS_REFRESH_MS = 500L
-        private const val HARBOR_MIN_OPACITY = 20f
         private val AMIIBO_MIME_TYPES =
             arrayOf("application/octet-stream", "application/x-binary", "*/*")
         private val perfStatsUpdateHandler = Handler(Looper.myLooper()!!)
         private val socUpdateHandler = Handler(Looper.myLooper()!!)
     }
 
-    /** The pending auto-hide of the touch controls; the handler also carries the boot watch. */
-    private var overlayAutoHideRunnable: Runnable? = null
-
     private fun startOverlayAutoHideTimer(seconds: Int) {
-        overlayAutoHideRunnable?.let { handler.removeCallbacks(it) }
+        handler.removeCallbacksAndMessages(null)
         val showInputOverlay = BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean()
 
-        overlayAutoHideRunnable = Runnable {
+        handler.postDelayed({
             if (showInputOverlay && isAdded && _binding != null) {
                 if (overlayTouchActive) {
                     startOverlayAutoHideTimer(seconds)
@@ -2766,24 +2854,13 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     autoHideOverlay()
                 }
             }
-        }.also { handler.postDelayed(it, seconds * 1000L) }
+        }, seconds * 1000L)
     }
 
     fun handleScreenTap(isLongTap: Boolean) {
         if (!isAdded || _binding == null) return
         if (binding.surfaceInputOverlay.isGamelessMode()) return
-        // Harbor: a touch brings back the touch controls a controller hid (on connecting or on its
-        // input); the controller's next input hides them again.
-        if (HarborConsole.active && !isLongTap && !HarborConsole.padHidden &&
-            !BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean() &&
-            (overlayHiddenByPhysicalController || wasInputOverlayAutoHidden)
-        ) {
-            overlayHiddenByPhysicalController = false
-            toggleOverlay(true)
-            controllerInputReceived = false
-        }
-        // Harbor: the controls fade (InputOverlay) instead of Eden's auto-hide.
-        if (HarborConsole.active || !BooleanSetting.ENABLE_INPUT_OVERLAY_AUTO_HIDE.getBoolean()) return
+        if (!BooleanSetting.ENABLE_INPUT_OVERLAY_AUTO_HIDE.getBoolean()) return
         // failsafe
         val autoHideSeconds = IntSetting.INPUT_OVERLAY_AUTO_HIDE.getInt()
         if (autoHideSeconds == 0) {
@@ -2804,7 +2881,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         val autoHideSeconds = IntSetting.INPUT_OVERLAY_AUTO_HIDE.getInt()
         val autoHideEnabled = BooleanSetting.ENABLE_INPUT_OVERLAY_AUTO_HIDE.getBoolean()
         val showInputOverlay = BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean()
-        if (autoHideEnabled && showInputOverlay && !HarborConsole.active) {
+        if (autoHideEnabled && showInputOverlay) {
             toggleOverlay(true)
             startOverlayAutoHideTimer(autoHideSeconds)
         }
@@ -2813,9 +2890,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                     overlayTouchActive = true
-                    // Only the auto-hide: a touch while the boot page is up must not take
-                    // harborLoadingWatch with it, or the page never goes away.
-                    overlayAutoHideRunnable?.let { handler.removeCallbacks(it) }
+                    handler.removeCallbacksAndMessages(null)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                     overlayTouchActive = event.pointerCount > 1
@@ -2873,18 +2948,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         hasPhysicalControllerConnected = hasConnectedControllers
         controllerInputReceived = false
         if (!isAdded || _binding == null) return
-        // Harbor: with no controller (no Plus+Minus), the menu stays one tap away.
-        binding.harborMenuButton.visibility =
-            if (HarborConsole.active && !hasConnectedControllers) View.VISIBLE else View.GONE
         if (binding.surfaceInputOverlay.isGamelessMode()) return
-
-        if (HarborConsole.active) {
-            // Hidden while a controller is connected, back when the last one goes.
-            overlayHiddenByPhysicalController = hasConnectedControllers
-            wasInputOverlayAutoHidden = false
-            toggleOverlay(!hasConnectedControllers && !HarborConsole.padHidden)
-            return
-        }
 
         if (hasConnectedControllers) {
             if (BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean() &&

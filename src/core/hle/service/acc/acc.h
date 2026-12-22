@@ -57,23 +57,9 @@ public:
         void ListOpenContextStoredUsers(HLERequestContext& ctx);
         void StoreSaveDataThumbnailApplication(HLERequestContext& ctx);
         void GetBaasAccountManagerForSystemService(HLERequestContext& ctx);
-    void GetNotifier(HLERequestContext& ctx); // [OpenPak] the account change notifiers
-        // [OpenPak] acc:aa as the firmware's own friends program uses it: the user's id token.
-        void AaEnsureCacheAsync(HLERequestContext& ctx);
-        void AaLoadCache(HLERequestContext& ctx);
-        void AaGetDeviceAccountId(HLERequestContext& ctx);
         void StoreSaveDataThumbnailSystem(HLERequestContext& ctx);
-        void GetPinCodeLength(HLERequestContext& ctx);
-        void CreateProcedureToRegisterUserWithNintendoAccount(HLERequestContext& ctx);
-        void ResumeProcedureToRegisterUserWithNintendoAccount(HLERequestContext& ctx);
-        void AuthenticateServiceAsync(HLERequestContext& ctx);
-        void GetProfileDigest(HLERequestContext& ctx);
-        void DebugActivateOpenContextRetention(HLERequestContext& ctx);
-        void AuthenticateApplicationAsync(HLERequestContext& ctx);
-        void ClearSaveDataThumbnail(HLERequestContext& ctx);
         void LoadSaveDataThumbnail(HLERequestContext& ctx);
-        void CreateGuestLoginRequest(HLERequestContext& ctx);
-        void LoadOpenContext(HLERequestContext& ctx);
+        void GetPinCodeLength(HLERequestContext& ctx);
 
     private:
         Result InitializeApplicationInfoBase();
@@ -96,6 +82,10 @@ public:
         };
 
         ApplicationInfo application_info{};
+
+        // Set when an application initializes the account service. The first user it opens
+        // afterwards (e.g. the one picked in the HOME menu) replaces the users that are open.
+        bool replace_open_users{};
 
     protected:
         std::shared_ptr<Module> module;

@@ -4,13 +4,9 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <algorithm>
-#include <cctype>
-#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,7 +18,6 @@
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/settings.h"
-#include "common/string_util.h"
 #include "core/core.h"
 #include "core/file_sys/card_image.h"
 #include "core/file_sys/content_archive.h"
@@ -52,7 +47,7 @@ QString GetGameListCachedObject(const std::string& filename, const std::string& 
 
     const auto path =
         Common::FS::PathToUTF8String(Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) /
-                                     "game_list" / fmt::format("{}.{}", filename, ext));
+                                     "game_list" / std::format("{}.{}", filename, ext));
 
     void(Common::FS::CreateParentDirs(path));
 
@@ -84,8 +79,8 @@ std::pair<std::vector<u8>, std::string> GetGameListCachedObject(
 
     const auto game_list_dir =
         Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "game_list";
-    const auto jpeg_name = fmt::format("{}.jpeg", filename);
-    const auto app_name = fmt::format("{}.appname.txt", filename);
+    const auto jpeg_name = std::format("{}.jpeg", filename);
+    const auto app_name = std::format("{}.appname.txt", filename);
 
     const auto path1 = Common::FS::PathToUTF8String(game_list_dir / jpeg_name);
     const auto path2 = Common::FS::PathToUTF8String(game_list_dir / app_name);
@@ -146,7 +141,7 @@ std::pair<std::vector<u8>, std::string> GetGameListCachedObject(
 void GetMetadataFromControlNCA(const FileSys::PatchManager& patch_manager, const FileSys::NCA& nca,
                                std::vector<u8>& icon, std::string& name) {
     std::tie(icon, name) = GetGameListCachedObject(
-        fmt::format("{:016X}", patch_manager.GetTitleID()), {}, [&patch_manager, &nca] {
+        std::format("{:016X}", patch_manager.GetTitleID()), {}, [&patch_manager, &nca] {
             const auto [nacp, icon_f] = patch_manager.ParseControlNCA(nca);
             return std::make_pair(icon_f->ReadAllBytes(), nacp->GetApplicationName());
         });
@@ -155,16 +150,6 @@ void GetMetadataFromControlNCA(const FileSys::PatchManager& patch_manager, const
 bool HasSupportedFileExtension(const std::string& file_name) {
     const QFileInfo file = QFileInfo(QString::fromStdString(file_name));
     return QtCommon::supported_file_extensions.contains(file.suffix(), Qt::CaseInsensitive);
-}
-
-bool IsSplitFirstPart(const std::filesystem::path& path) {
-    if (path.filename() != "00") {
-        return false;
-    }
-    auto extension = Common::FS::PathToUTF8String(path.parent_path().extension());
-    std::transform(extension.begin(), extension.end(), extension.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return extension == ".nsp" || extension == ".xci";
 }
 
 bool IsExtractedNCAMain(const std::string& file_name) {
@@ -223,7 +208,7 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
     auto const file_type_string = QString::fromStdString(Loader::GetFileTypeString(file_type));
 
     QString patch_versions = GetGameListCachedObject(
-        fmt::format("{:016X}", patch.GetTitleID()), "pv.txt", [&patch, &loader] {
+        std::format("{:016X}", patch.GetTitleID()), "pv.txt", [&patch, &loader] {
             return FormatPatchNameVersions(patch, loader, loader.IsRomFSUpdatable());
         });
 
@@ -243,10 +228,10 @@ GameListWorker::GameListWorker(FileSys::VirtualFilesystem vfs_,
                                FileSys::ManualContentProvider* provider_,
                                QVector<UISettings::GameDir>& game_dirs_,
                                const PlayTime::PlayTimeManager& play_time_manager_,
-                               Core::System& system_, bool content_only_)
+                               Core::System& system_)
     : vfs{std::move(vfs_)}, provider{provider_}, game_dirs{game_dirs_},
       play_time_manager{play_time_manager_},
-      system{system_}, content_only{content_only_} {
+      system{system_} {
     // We want the game list to manage our lifetime.
     setAutoDelete(false);
 }
@@ -356,56 +341,27 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::string& dir_pa
 
         const auto physical_name = Common::FS::PathToUTF8String(path);
         const auto is_dir = Common::FS::IsDir(path);
-        // A split NSP/XCI: a folder named like the file with its parts 00, 01, ... inside; its
-        // first part stands for the whole (Core::GetGameFileFromPath joins them). Its folder is
-        // the content's source, so Delete Software removes the parts and that folder.
-        const bool split_part = !is_dir && IsSplitFirstPart(path);
 
-        if (!is_dir && (split_part || HasSupportedFileExtension(physical_name) ||
-                        IsExtractedNCAMain(physical_name))) {
-            // A broken or unreadable file is logged once (by the first pass) and left out; the
-            // library goes on with the rest.
-            const auto skip = [&](std::string_view why) {
-                if (target == ScanTarget::FillManualContentProvider) {
-                    LOG_WARNING(Frontend, "Game list: skipped {}: {}",
-                                Common::FS::PathToUTF8String(path.filename()), why);
-                }
-                return true;
-            };
-
-            const auto file = split_part ? Core::GetGameFileFromPath(vfs, physical_name)
-                                         : vfs->OpenFile(physical_name, FileSys::OpenMode::Read);
+        if (!is_dir &&
+            (HasSupportedFileExtension(physical_name) || IsExtractedNCAMain(physical_name))) {
+            const auto file = vfs->OpenFile(physical_name, FileSys::OpenMode::Read);
             if (!file) {
-                return skip("not readable");
-            }
-
-            // Registration does not need a loader's icon/title/program pass. NSP/XCI
-            // containers already carry all the provider metadata, and NSPs are cached.
-            const auto extension = Common::ToLower(file->GetExtension());
-            if (target == ScanTarget::FillManualContentProvider &&
-                Settings::values.ext_content_from_game_dirs.GetValue() &&
-                (extension == "nsp" || extension == "xci")) {
-                if (!provider->AddEntriesFromContainer(
-                        file, false, std::nullopt,
-                        split_part ? Common::FS::PathToUTF8String(path.parent_path())
-                                   : std::string{})) {
-                    return skip("not a readable content container");
-                }
                 return true;
             }
 
             auto loader = Loader::GetLoader(system, file);
             if (!loader) {
-                return skip("not a known game format");
+                return true;
             }
 
             const auto file_type = loader->GetFileType();
             if (file_type == Loader::FileType::Unknown || file_type == Loader::FileType::Error) {
-                return skip("not a readable game file");
+                return true;
             }
 
             if (target == ScanTarget::PopulateGameList &&
-                (file_type == Loader::FileType::XCI || file_type == Loader::FileType::NSP) &&
+                (file_type == Loader::FileType::XCI || file_type == Loader::FileType::XCZ ||
+                 file_type == Loader::FileType::NSP || file_type == Loader::FileType::NSZ) &&
                 !Loader::IsBootableGameContainer(file, file_type)) {
                 return true;
             }
@@ -420,11 +376,10 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::string& dir_pa
                                        program_id, file);
                 } else if (Settings::values.ext_content_from_game_dirs.GetValue() &&
                            (file_type == Loader::FileType::XCI ||
-                            file_type == Loader::FileType::NSP)) {
-                    void(provider->AddEntriesFromContainer(
-                        file, false, std::nullopt,
-                        split_part ? Common::FS::PathToUTF8String(path.parent_path())
-                                   : std::string{}));
+                            file_type == Loader::FileType::XCZ ||
+                            file_type == Loader::FileType::NSP ||
+                            file_type == Loader::FileType::NSZ)) {
+                    void(provider->AddEntriesFromContainer(file));
                 }
             } else {
                 std::vector<u64> program_ids;
@@ -450,7 +405,8 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::string& dir_pa
                 };
 
                 if (res2 == Loader::ResultStatus::Success && program_ids.size() > 1 &&
-                    (file_type == Loader::FileType::XCI || file_type == Loader::FileType::NSP)) {
+                    (file_type == Loader::FileType::XCI || file_type == Loader::FileType::XCZ ||
+                     file_type == Loader::FileType::NSP || file_type == Loader::FileType::NSZ)) {
                     for (const auto id : program_ids) {
                         // dravee suggested this, only viable way to
                         // not show sub-games in qlaunch for now.
@@ -484,7 +440,6 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::string& dir_pa
 }
 
 void GameListWorker::run() {
-    const auto scan_started = std::chrono::steady_clock::now();
     watch_list.clear();
     provider->ClearAllEntries();
 
@@ -510,36 +465,23 @@ void GameListWorker::run() {
             const QString qpath = QString::fromStdString(game_dir.path);
             if (QDir(qpath).exists()) {
                 watch_list.append(qpath);
-            } else {
-                LOG_WARNING(Frontend, "Game list: folder not found or not readable: {}",
-                            game_dir.path);
             }
 
             game_list_dir = new GameListDir(game_dir);
             scan = true;
         }
 
-        if (!content_only) {
-            DirEntryReady(game_list_dir);
-        }
+        DirEntryReady(game_list_dir);
         if (scan) {
             ScanFileSystem(ScanTarget::FillManualContentProvider, game_dir.path, game_dir.deep_scan,
                            game_list_dir);
-            if (!content_only) {
-                ScanFileSystem(ScanTarget::PopulateGameList, game_dir.path, game_dir.deep_scan,
-                               game_list_dir);
-            }
-        } else if (!content_only) {
+            ScanFileSystem(ScanTarget::PopulateGameList, game_dir.path, game_dir.deep_scan,
+                           game_list_dir);
+        } else {
             AddTitlesToGameList(game_list_dir);
-        }
-        if (content_only) {
-            delete game_list_dir;
         }
     }
 
-    LOG_INFO(Frontend, "Harbor library registration completed in {:.3f} seconds ({})",
-             std::chrono::duration<double>(std::chrono::steady_clock::now() - scan_started).count(),
-             content_only ? "console content only" : "desktop game list");
     RecordEvent([this](GameListModel* model) { model->DonePopulating(watch_list); });
     processing_completed.Set();
 }

@@ -62,8 +62,6 @@ add_library(video_core STATIC
     engines/puller.h
     framebuffer_config.cpp
     framebuffer_config.h
-    host_screen.cpp
-    host_screen.h
     fsr.cpp
     fsr.h
     host1x/codecs/decoder.cpp
@@ -80,6 +78,8 @@ add_library(video_core STATIC
     host1x/control.cpp
     host1x/control.h
     host1x/gpu_device_memory_manager.cpp
+    host1x/device_memory_manager.h
+    host1x/device_memory_manager.inc
     host1x/gpu_device_memory_manager.h
     host1x/host1x.cpp
     host1x/host1x.h
@@ -95,6 +95,7 @@ add_library(video_core STATIC
     fence_manager.h
     gpu.cpp
     gpu.h
+    host.h
     gpu_thread.cpp
     gpu_thread.h
     guest_memory.h
@@ -407,13 +408,14 @@ if (ENABLE_OPENGL)
     )
 endif()
 
-target_link_libraries(video_core PUBLIC common core)
+target_link_libraries(video_core PUBLIC common)
 target_link_libraries(video_core PUBLIC shader_recompiler stb bc_decoder gpu_logging)
+
 if (ENABLE_OPENGL)
     target_link_libraries(video_core PUBLIC glad)
 endif()
 
-if (YUZU_USE_EXTERNAL_FFMPEG)
+if (TARGET ffmpeg-build)
     add_dependencies(video_core ffmpeg-build)
 endif()
 
@@ -442,12 +444,10 @@ if (ENABLE_NSIGHT_AFTERMATH)
 endif()
 
 if (MSVC)
-    if (ENABLE_WERROR)
-        target_compile_options(video_core PRIVATE
-            /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-            /we4244 # 'conversion': conversion from 'type1' to 'type2', possible loss of data
-        )
-    endif()
+    target_compile_options(video_core PRIVATE
+        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
+        /we4244 # 'conversion': conversion from 'type1' to 'type2', possible loss of data
+    )
 else()
     if (APPLE)
         # error: declaration shadows a typedef in 'interval_base_set<SubType, DomainT, Compare, Interval, Alloc>'
@@ -485,5 +485,7 @@ endif()
 if (ANDROID AND ARCHITECTURE_arm64)
     target_link_libraries(video_core PRIVATE adrenotools)
 endif()
+
+include(dsmod/duo_video_core.cmake) # Eden Duo: second-screen presenter sources
 
 create_target_directory_groups(video_core)

@@ -16,7 +16,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_resource_limit.h"
 #include "core/hle/kernel/k_session.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 #include "core/hle/service/hle_ipc.h"
 #include "core/hle/service/server_manager.h"
 
@@ -44,6 +44,7 @@ struct ResponseBuilder {
 
         IPC::CommandHeader header{};
         auto const mgr = ctx.GetManager().get();
+        is_tipc = ctx.IsTipc();
 
         // The entire size of the raw data section in u32 units, including the 16 bytes of mandatory
         // padding.
@@ -101,16 +102,6 @@ struct ResponseBuilder {
         ctx.data_payload_offset = index;
         ctx.write_size += index;
         ctx.domain_offset = u32(index + raw_data_size / sizeof(u32));
-        ctx.domain_byte_offset.reset();
-    }
-
-    /// Places outgoing domain object IDs immediately after `raw_data_bytes` bytes of payload
-    /// following the 8-byte Result, matching Horizon's nn::sf::cmif unaligned packing
-    /// (e.g. out_raw = 0x11 places the first object ID at DomainOutHeader + 0x21).
-    inline void SetDomainObjectOffsetAfterRawBytes(Service::HLERequestContext& ctx,
-                                                   u32 raw_data_bytes) const {
-        ctx.SetDomainObjectByteOffset(
-            (data_payload_index + 2) * static_cast<u32>(sizeof(u32)) + raw_data_bytes);
     }
 
     inline void Skip(u32 size_in_words, bool set_to_null) {
@@ -190,6 +181,7 @@ struct ResponseBuilder {
     u32 num_handles_to_copy{};
     u32 num_objects_to_move{}; ///< Domain objects or move handles, context dependent
     u32 data_payload_index{};
+    bool is_tipc{};
 };
 
 /// Push ///
@@ -211,8 +203,13 @@ void ResponseBuilder::PushRaw(const T& value) {
 
 inline void ResponseBuilder::PushImpl(Result value) {
     // Result codes are actually 64-bit in the IPC buffer, but only the high part is discarded.
+    // TIPC replies carry a single 32-bit result word (libnx: `Result rc = *res.data_words++`);
+    // pushing the padding word there shifts every out parameter by one word and, combined with
+    // write_size = normal_params_size - 1, drops the last one entirely.
     Push(value.raw);
-    Push<u32>(0);
+    if (!is_tipc) {
+        Push<u32>(0);
+    }
 }
 
 inline void ResponseBuilder::PushImpl(s8 value) {

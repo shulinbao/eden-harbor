@@ -7,24 +7,15 @@
     },
     "boost": {
         "artifact": "boost-%VERSION%.tar.zst",
-        "find_args": "CONFIG OPTIONAL_COMPONENTS headers context system fiber filesystem",
+        "find_args": "CONFIG OPTIONAL_COMPONENTS headers context system fiber filesystem process",
         "hash": "681d97be4386767662e230b2e7c9754d45e709cc5db4e747c23c27d1f5b0e87770bdf19b0bc44dcb0e8349324887bbb8fffb432098f4d0ce74a5043021a90afc",
-        "min_version": "1.57",
+        "min_version": "1.87",
         "package": "Boost",
+        "patches": [
+            "0001-fix-clang-cl-cross-comp.patch"
+        ],
         "repo": "eden-emulator/ext-boost",
         "version": "1.92.0"
-    },
-    "borealis": {
-        "bundled": true,
-        "hash": "cd74728c9acf1437c5bd2277899a0c28c74c52a2536847be858115482a518c40b00eb900d8e547d10ca6f2dd255352ac2dc172f7b506b1ea4d85ea4ae231ba4c",
-        "patches": [
-            "0001-no-jni-onload.patch",
-            "0002-no-android-cjk-font.patch",
-            "0003-harbor-navigation-repeat.patch",
-            "0004-harbor-platform-factory.patch"
-        ],
-        "repo": "XITRIX/borealis",
-        "version": "8c1f1093ee41a461d9d3bdd6dd2f6dfec166ab7a"
     },
     "boost_headers": {
         "bundled": true,
@@ -42,19 +33,6 @@
         "repo": "catchorg/Catch2",
         "version": "v3.13.0"
     },
-    "cpp-jwt": {
-        "find_args": "CONFIG",
-        "hash": "d11cbd5ddb3197b4c5ca15679bcd76a49963e7b530b7dd132db91e042925efa20dfb2c24ccfbe7ef82a7012af80deff0f72ee25851312ae80381a462df8534b8",
-        "min_version": "1.4",
-        "options": [
-            "CPP_JWT_USE_VENDORED_NLOHMANN_JSON OFF"
-        ],
-        "patches": [
-            "0001-fix-missing-decl.patch"
-        ],
-        "repo": "arun11299/cpp-jwt",
-        "version": "7f24eb4c32"
-    },
     "cubeb": {
         "find_args": "CONFIG",
         "hash": "8a4bcb2f83ba590f52c66626e895304a73eb61928dbc57777e1822e55378e3568366f17f9da4b80036cc2ef4ea9723c32abf6e7d9bbe00fb03654f0991596ab0",
@@ -69,10 +47,10 @@
     },
     "discord-rpc": {
         "find_args": "MODULE",
-        "hash": "8d680b3a16d6f6bf292ad823cf8635595ff986f2a49f758e3009f505b540a9d75194a8cf44cddea75736a8c3e3b5160166e716a0939ce3f18cc463cf648753fe",
+        "hash": "7efa4068ba89cce86db8dabea76e05dce53d1ad03925351f492b0cef79dd9d7229917dfed47e42c966805be108c6a5caaa6347f3e4f81d39caa92c108fc3d02c",
         "package": "DiscordRPC",
         "repo": "eden-emulator/discord-rpc",
-        "version": "76616d8675"
+        "version": "2f5ef314a8"
     },
     "enet": {
         "find_args": "MODULE",
@@ -82,28 +60,37 @@
         "version": "v1.3.18"
     },
     "ffmpeg": {
-        "hash": "ed177621176b3961bdcaa339187d3a7688c1c8b060b79c4bb0257cbc67ad7021ae5d5adca5303b45625abbbe3d9aafdd87ce777b8690ac295290d744c875489a",
+        "find_args": "MODULE COMPONENTS avcodec avfilter avutil swscale",
+        "hash": "48c07902a673a19ef5aa30096a3e48ce2f2a6e461cf5d206e370419af79fdf6397cb785a87eaed13c109e2ff7abbd1100f90cd82c7d3086f2a7517ed6bdef1da",
+        "package": "FFmpeg",
         "repo": "FFmpeg/FFmpeg",
-        "version": "c7b5f1537d"
+        "version": "946fcce07b"
     },
     "ffmpeg-ci": {
         "ci": true,
+        "hashes": {
+            "android-aarch64": "1a788d62292da9b3c126f0a97db04a10c475ad8eb2af0cd27b52dfc6b394ef51f4daaf0419bcf1babc168f26ebc6847750f1afbe2e87f833c2b797be1ca7badd",
+            "android-amd64": "bb5d1b9ce62b26f9e0c3470e2b6e992927a2be19d44cfd3a5a402dea8f71ccaf527d08c1599488040be9f83adaedc815b2c7d568aaf7be5bc1d2fd77d4ce5262",
+            "ios-aarch64": "4aa91099b9de5814ee8652befd49bd5b9ca5ea994965663a1805c017a7d40bec95ccc19d7565136ef36dba9687fdbe8803e341724cc678010a8537d885a68c2f",
+            "linux-aarch64": "c6a73f2f176b2689b1f42cf02e9fdcf9ad42e23e809c36cef719efbe0f3277e9ae603822fa27b7fcefbcb3212ccf79dae9b08105075b989cbf74f0e871274be6",
+            "linux-amd64": "bff4040d960237dc56d98b84bd83178b594bba2ae4397515c5523e8c34c945ba1caf0d26a07b61dcb745b19f090623a6495c753d408c2457de7e12d4440a7470",
+            "macos-aarch64": "599d340fc9a7869b37343755405ef9f3071428476738d25508c4bc691d99e08454c68695dc7c258bcd3b2b96b9dce4140863cbb02e8fe895040f8ebfa93a583f",
+            "mingw-aarch64": "512d07b7f720ac84b6d15eb28843f9c1284a85ffa2b2d8d640764bd08857b9fd617bd56ab496fc66f166323a17a87dc1599b072d1a049240510fc7b775909752",
+            "mingw-amd64": "783b9aa06e33f6f7d579f94dc453d53285df4ea8feab1a41b0ee8bee20bdfa04a5cfe914a2defd5edbd1ae71637345424cfa4db3391876faf88de9198213200e",
+            "windows-aarch64": "3e4135cf2892a9f0c4a4af9159e1fdf09758a41ae50335b2ebe6a7ce5ca0e2f03bdacaec73369054b51d876224679dcacdb2c0e97291693543c783759cff8854",
+            "windows-amd64": "d7b7e0e523555d198e87a5b1b776691e61663ecc606bbb45c19cfd45654831f0204e29d3df8addebf1ad3713799260da37cacb4a846892008bfe845516c9b8e0"
+        },
         "name": "ffmpeg",
         "package": "FFmpeg",
         "repo": "crueter-ci/FFmpeg",
-        "version": "9.0.2-1790726865-946fcce07b"
+        "version": "9.0.2-1796926010-946fcce07b"
     },
     "fmt": {
+        "bundled": true,
         "hash": "f0da82c545b01692e9fd30fdfb613dbb8dd9716983dcd0ff19ac2a8d36f74beb5540ef38072fdecc1e34191b3682a8542ecbf3a61ef287dbba0a2679d4e023f2",
         "min_version": "8",
         "repo": "fmtlib/fmt",
         "version": "12.1.0"
-    },
-    "frozen": {
-        "hash": "b8dfe741c82bc178dfc9749d4ab5a130cee718d9ee7b71d9b547cf5f7f23027ed0152ad250012a8546399fcc1e12187efc68d89d6731256c4d2df7d04eef8d5c",
-        "package": "frozen",
-        "repo": "serge-sans-paille/frozen",
-        "version": "61dce5ae18"
     },
     "gamemode": {
         "find_args": "MODULE",
@@ -111,6 +98,12 @@
         "min_version": "1.7",
         "repo": "FeralInteractive/gamemode",
         "version": "ce6fe122f3"
+    },
+    "hydrocarbon": {
+        "hash": "e08520daa8acc6dcb3c181b1311f3386858907965eca1df5ff70b9f2b729bdacec3b54e5c852e89864d3e5dde6f83eb2b14e8f601b11d6b21963386e0a051d93",
+        "min_version": "0.1.1",
+        "repo": "crueter/hydrocarbon",
+        "version": "f4ec2a3754"
     },
     "httplib": {
         "find_args": "MODULE GLOBAL",
@@ -125,18 +118,23 @@
         "repo": "yhirose/cpp-httplib",
         "version": "v0.46.0"
     },
+    "jacinth": {
+        "hash": "bba5f830724013b334043b0fc783ced7e478c8d2691d2ee6dafc92ce5df4866b2d656a1ee5ffe3e4b75d11e4ae3a4dc86b7578f9a73c438909fd54775540e6af",
+        "repo": "crueter/jacinth",
+        "version": "0.1.0"
+    },
     "lagoon": {
         "hash": "b9380f99c6effaeccc6d8f81d4942e852c11ad28613df637e155451556ae5826f93765bee57a5c87a9740d2bd1db463ad0f55a947772fe9d57eeabae3efa373e",
         "repo": "loongson-community/lagoon",
         "version": "1.0.0"
     },
     "libadrenotools": {
-        "hash": "f6526620cb752876edc5ed4c0925d57b873a8218ee09ad10859ee476e9333259784f61c1dcc55a2bcba597352d18aff22cd2e4c1925ec2ae94074e09d7da2265",
+        "hash": "191b8dad7ec39c4431ee155ca74ffb51d9c9b085e6f44d631bc03a34b09894dff6b7e1dd153b6eaac95647662b851ccc5ebb7ef54e6f57a6ee114a9516cf7282",
         "patches": [
             "0001-use-cpmfile-def-for-linkernsbypass.patch"
         ],
         "repo": "eden-emulator/libadrenotools",
-        "version": "8ba23b42d7"
+        "version": "6727fe4218"
     },
     "libusb": {
         "find_args": "MODULE",
@@ -161,11 +159,17 @@
         "version": "20250828"
     },
     "lz4": {
-        "hash": "35c21a5d9cfb5bbf314a5321d02b36819491d2ee3cf8007030ca09d13ca4dae672247b7aeab553e973093604fc48221cb03dc92197c6efe8fc3746891363fdab",
+        "hash": "5638a9ca76f333bea718b457588eadafd8dddbc4c8afcd8e21992805afff7af283283642558e52d1f1d4655dbe26f2aa85fa89dc365041ca621baf79c552f364",
         "name": "lz4",
         "repo": "lz4/lz4",
         "source_subdir": "build/cmake",
-        "version": "ebb370ca83"
+        "version": "v1.11.0"
+    },
+    "macos-llvm-rt": {
+        "artifact": "libclang_rt.osx.a.tar.zst",
+        "hash": "3b7e735ba7d1a4810e073a68da3b26e5a2621baebdca4e6498359ac74f667ce8bd396a0cfa6e1b6f4f289737d3a74fe540e06cf4b4f3888aba0305f79fbfde78",
+        "repo": "eden-emulator/macos-llvm-rt",
+        "version": "23.1.6"
     },
     "moltenvk": {
         "artifact": "MoltenVK-macOS.tar",
@@ -175,6 +179,8 @@
         "version": "v1.4.1-ryujinx"
     },
     "nlohmann": {
+        "bundled": true,
+        "find_args": "CONFIG",
         "hash": "6cc1e86261f8fac21cc17a33da3b6b3c3cd5c116755651642af3c9e99bb3538fd42c1bd50397a77c8fb6821bc62d90e6b91bcdde77a78f58f2416c62fc53b97d",
         "min_version": "3.8",
         "package": "nlohmann_json",
@@ -199,10 +205,22 @@
     },
     "openssl-ci": {
         "ci": true,
+        "hashes": {
+            "android-aarch64": "7b35c505c7e57c2bb792ff191ed3f1412b1b0575e1ce278681d48678b8cf8c17d8fee0fc276c074e5a141adc5bafd7a54073f223d8aff40d3e0f938a76363b5e",
+            "android-amd64": "1dcb151c4387c72bb15fd971c0fc717b3ba59d50554200a0902d90ed5fa0f8e0f93b4c2b241e08c20587853b6dbc0638dbe420019928f08ed09ab05acc62d8d9",
+            "ios-aarch64": "f6a16d72af48de31ce244a54628ba6c2503685f8cf78f6cfd765f51f8cc83334899f9da9b0f5983ac5b6ed92766c0f3aba47e7fc43f8fefd811f173a974cd344",
+            "linux-aarch64": "24146f12981fd1fd425f70b53a9438565ac47fb52714b03a95e0503e99890b63471a00bd717c832ff2a0ba41b76ce6575e2602d59004031b88ec5f3cc325289b",
+            "linux-amd64": "309572b02281c769dc0d8953e7b3768b23fb897d7565dd3c9a2e72615c8f2c7cde5f88265cff5754de45cda3098e318cde0c2c0336b206933825475450de7297",
+            "macos-aarch64": "b91d61cf356625b2a983aa1e116b7701b34bd594a76ff74f19819df0bf10c17c68dd136604d7bc607b63b5aca0555f0b6d8b0576643442195e99abaa912da9e5",
+            "mingw-aarch64": "5577796354e0c94a8d2bef2b2c8dd1be6a7a8cf1a88a3bd9d1795899b9a600c5dd68d474d93b3d6f7b1999e53ef6f4ad359e41670828224695e240a42b268b88",
+            "mingw-amd64": "b88330d64e041c0d8695d746668056114012ed727f29895d03771b887ca7c7bdc71f25db29b970d24a070304826194efa7a8901ab56a97355f62a4196b25a322",
+            "windows-aarch64": "2494a15f629f374619b35edad2366df2a574a21a5773b74e5c46974e17a586b2120ef4f761c81413882437cad5ff6796efb09237638104cbd92e392926631492",
+            "windows-amd64": "5467341b43af681606e5d82414a033d3c1531ad94f5e80d37869b23155ab7679c35b522f2ebc2bdc4125e282f9def654045918e30f225f60f739fae84eb5104c"
+        },
         "name": "openssl",
         "package": "OpenSSL",
         "repo": "crueter-ci/OpenSSL",
-        "version": "4.0.1-1788234794-b64f68a94e"
+        "version": "4.0.1-1789774337-b64f68a94e"
     },
     "openssl-cmake": {
         "bundled": true,
@@ -214,7 +232,8 @@
             "0001-cpmutil-compat.patch",
             "0002-use-ccache.patch",
             "0003-use-cmake-compiler-flags.patch",
-            "0004-use-shell-wrapper.patch"
+            "0004-use-shell-wrapper.patch",
+            "0005-cross-compile.patch"
         ],
         "repo": "jimmy-park/openssl-cmake",
         "version": "3.6.2"
@@ -233,6 +252,22 @@
         ],
         "repo": "xiph/opus",
         "version": "a3f0ec02b3"
+    },
+    "qt": {
+        "ci": "true",
+        "hashes": {
+            "linux-aarch64": "fa663f84d32ff81770d5c037d1a807b7e606fa9f38824327345c1c2a3f7d4d490db01cfef443db97a3af685b5c2ab70b89dbe8e145866ab2b4ad8c25ad067020",
+            "linux-amd64": "f9cf0e6a4ebfb65004cfd4b7eacad7efb8f7cd871d3b203621fbc07f5f1f11cab3303ac4aa06288650ad5698fe9c5c422e3a2fd9730376ec3194af6c75cfa5a5",
+            "macos-aarch64": "3c29e6ad32f19aaf30038b6146b652309a17328488f083d6e8560ee492cec21595ffeb8d4afa55691d2cbf6141840aed07a48e3673315548fc93e4af5518cb1b",
+            "mingw-aarch64": "3716b594195a23919f4a648278204f417f29d804a4d3c74afb0590349e8285f9c5c274137d892927fffd2d056604c7d9524236f815851a679221d343fe8c6d40",
+            "mingw-amd64": "93817448c47960ebb930206c2ab7a812079166baa19357cb8946cafe1c3d6d69808d6d2d33efcee35bb05a342f1f0b785ad1b2c6301d0ae50c2445fb485728e3",
+            "windows-aarch64": "ec2bca8d66f85117f51ecb3477eddb92d58b26f7fa3f47b3535ce27f8e283813d810dbf870120d11ef071fd916c7278b408e04c0547b05936e60e57b2e068330",
+            "windows-amd64": "b1bf97b675724a6cbe2b580636cef32e14a403c0aa817eb07651c6f4f05d5321c28ee1b01097d4dda04e0ce766eb31b0d23af109bcd7d676c19bac7160780248"
+        },
+        "name": "qt",
+        "package": "Qt6",
+        "repo": "Eden-CI/Qt",
+        "version": "6.11.3-1796923759"
     },
     "quazip": {
         "hash": "609c240c7f029ac26a37d8fbab51bc16284e05e128b78b9b9c0e95d083538c36047a67d682759ac990e4adb0eeb90f04f1ea7fe2253bbda7e7e3bcce32e53dd8",
@@ -264,6 +299,18 @@
     },
     "sdl3-ci": {
         "ci": true,
+        "hashes": {
+            "android-aarch64": "45747f0a127352bd9d4bfbfeb8606239fb5a987228e694a960bb78e41b5512a44dd04d666b91e7d3f272eaf5fc9366306b7f5fef905fa36d53c5f8d2b8632310",
+            "android-amd64": "3a199927c94245397e80cf12f11d2b3a18a6093ae333e3cb13b39e731d06f787b40d792df2cd42bbb81adba7ecd3c8d01d6898480446a2e6ee7590739deb832e",
+            "ios-aarch64": "a31ad4790bf46fabc774542cc8bedae85febb7382fdad55c6454edcc093b6f3d2c4400fc9cb624c150e591d7c4df9959d5cbe78a413dc26a5ff652be4f9f4bf1",
+            "linux-aarch64": "7f26286577782faf28784d709f01d883ec830c0f1baa0019c0fe6a612a312da2a7f51ebe6db5d937fd85502ee6eedc26f9dbb6e0a538313d4f5f620c6ce96f8e",
+            "linux-amd64": "3d546126825d1391f8b70fa73acf90ea0a7f813438f97a0d1ce8f33855b4fa892890f4bcd713c4aefb948c173865b08def8817bd21842b8ca98cee2b135cfcdd",
+            "macos-aarch64": "513d11dd844ae74a2e05011610ce094bb16df9aa5e031a39310c5dcfc05e99e35ff77a76993687e36fd1056828775fa9aa9de4f332fe479b7bf08c42c5cfdb4e",
+            "mingw-aarch64": "3294b382b99b789c01592f4b9d6d06a7b5714f59848fc8fa14dbddf24e04b243329c27d00567c034b3ccb143d59e66e908f5d7b57612466576f1fab3337f8cd0",
+            "mingw-amd64": "7b4fd35f3fb1ab63b0bb0229fe980a3accda7b9779c1cebdfd201b17377fe1cb040f9fc1022b6303338a1431792bb6bbe180374a45ce96b571acc2600262669d",
+            "windows-aarch64": "d42211707110aa701abd5d214ed5ffd521f91a5c98e0febcf1ec7144cac45d8d211affe13342bb8ec01dee7be1dcb24202749f791cb4806ef8b663f28f46a049",
+            "windows-amd64": "b3032c1202445dc568144a0b1e49fcdcd68d2e33e3261a08fb5ac2a4dc368626f9661f8af6aa39983a61c29e698634fdb6b05a586d2b8c988eb1f19f786ed8ca"
+        },
         "name": "SDL3",
         "package": "SDL3",
         "repo": "crueter-ci/SDL3",
@@ -287,6 +334,18 @@
     },
     "sirit-ci": {
         "ci": true,
+        "hashes": {
+            "android-aarch64": "7d52fba4d04d5512ec9bb1057f086fe574982483e2483663f815cfbec983deafc98761ff331f76f8ad6af9567f15de37940bb502c79c6eef526bcf6fa4e2c368",
+            "android-amd64": "2b421a448fc9d5b775ce81007412ba874a38fbf62115ad3d023e22c70359cda6ab8eebae2e71eaa2bd58dd70e1a622509d78a8829ca903996a09185d7b07b552",
+            "ios-aarch64": "1cd85277e690c0694758dae85b969d15b9774a4246144b961dd38e567e239100d0b26d212b56ac96e3721a18d6e3b50a70ee65285029ab3f4f179482fbecaaae",
+            "linux-aarch64": "15b6fc5bcc4b1eba2e0b17bc73f98e0be1933979a90aef040eecfc55a9315522c2abb599fc8ec9be7f8c6fe12c57bfc5b997d2995c3bf6331f0e43e3f3ae2cbb",
+            "linux-amd64": "8c41cbbab4e1c927fde48ea66783ba49919962a1712bdbb28c6584043b7441d303565b3459237c28dad70f3a8e17700f49bdd50d20ebd848d86ace0c4b1cef42",
+            "macos-aarch64": "cd4084e43839273cc6320be9dd46c4f5b24c4c0fe28cf98b481d01e15ae63b3532c020b73d25a42001abcb74b1a08a4b6084db4b074ca7d732f4aaf42defdf4b",
+            "mingw-aarch64": "b542bb93ad6ccebf90497ac4063b1eba128304c630a0a9bab9ab1886c259cc41315ecb29b032adb7c22be379bd624a6dd2ecc91492a871fea34dabf11e3d9d31",
+            "mingw-amd64": "7b08f3fa7f99b86045d336325572b51b4c686327c607747be6f3586b70bcdf60139530603175fdc0b0a824ab552a2edb28fbe78feca22cc88e9e723cf534f081",
+            "windows-aarch64": "13a29e3df9a779b0de97bdf985c5fe3b322db4c9efc2582b1a546a8499b8a5d25e1816211652defd5eb2281ff3738fffd0e3645f942a4ef923d472721ff160f9",
+            "windows-amd64": "4b085968443095ecf53fd3ea09d3071e81b0115c55d41842a89938d6141a056b64154e92b8032245bb4e928de3d716b45523c3b040f4f9d52ed04d86823c825c"
+        },
         "name": "sirit",
         "package": "sirit",
         "repo": "eden-emulator/sirit",
@@ -308,6 +367,17 @@
         "package": "nx_tzdb",
         "repo": "eden-emu/tzdb_to_nx",
         "version": "230326"
+    },
+    "unordered-dense": {
+        "bundled": true,
+        "find_args": "CONFIG",
+        "hash": "d2106f6640f6bfb81755e4b8bfb64982e46ec4a507cacdb38f940123212ccf35a20b43c70c6f01d7bfb8c246d1a16f7845d8052971949cea9def1475e3fa02c8",
+        "package": "unordered_dense",
+        "patches": [
+            "0001-avoid-memset-when-clearing-an-empty-table.patch"
+        ],
+        "repo": "martinus/unordered_dense",
+        "version": "7b55cab841"
     },
     "vulkan-headers": {
         "hash": "d2846ea228415772645eea4b52a9efd33e6a563043dd3de059e798be6391a8f0ca089f455ae420ff22574939ed0f48ed7c6ff3d5a9987d5231dbf3b3f89b484b",
@@ -355,7 +425,8 @@
         "min_version": "1.2",
         "options": [
             "ZLIB_BUILD_SHARED OFF",
-            "ZLIB_INSTALL OFF"
+            "ZLIB_INSTALL OFF",
+            "ZLIB_BUILD_TESTING OFF"
         ],
         "package": "ZLIB",
         "repo": "madler/zlib",
@@ -363,13 +434,15 @@
     },
     "zstd": {
         "find_args": "MODULE",
-        "hash": "cc5ad4b119a9c2ea57f0b71eeff01113bb506e0d17000159c5409cb8236d22e38c52d5e9e97e7947a4bf1b2dfc44b6c503ab2d9aedbd59458435c6a2849cb029",
+        "hash": "2b006c3c110c38bd2f5896b42d36a38931c8eae261f30552f9a9fd04458d218d8f1a1425f117fd12af545ed77042e4b2d1a1a9b6286c4d0b9d74ef79f20a8f08",
         "min_version": "1.5",
         "options": [
-            "ZSTD_BUILD_SHARED OFF"
+            "CMAKE_POLICY_DEFAULT_CMP0077 NEW",
+            "ZSTD_BUILD_SHARED OFF",
+            "ZSTD_BUILD_PROGRAMS OFF"
         ],
         "repo": "facebook/zstd",
         "source_subdir": "build/cmake",
-        "version": "b8d6101fba"
+        "version": "33618c8"
     }
 }

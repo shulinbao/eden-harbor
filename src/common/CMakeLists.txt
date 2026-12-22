@@ -52,6 +52,11 @@ add_library(
     fiber.h
     fixed_point.h
     free_region_manager.h
+    frontend/emu_window.cpp
+    frontend/emu_window.h
+    frontend/framebuffer_layout.cpp
+    frontend/framebuffer_layout.h
+    frontend/graphics_context.h
     fs/file.cpp
     fs/file.h
     fs/fs.cpp
@@ -62,8 +67,6 @@ add_library(
     fs/fs_util.h
     fs/path_util.cpp
     fs/path_util.h
-    harbor_crash.cpp
-    harbor_crash.h
     hash.h
     heap_tracker.cpp
     heap_tracker.h
@@ -83,6 +86,8 @@ add_library(
     memory_detect.h
     multi_level_page_table.cpp
     multi_level_page_table.h
+    nextendo_nat.cpp
+    nextendo_nat.h
     overflow.h
     page_table.cpp
     page_table.h
@@ -136,25 +141,34 @@ add_library(
     unique_function.h
     random.cpp
     random.h
+    nvnflinger/buffer_transform_flags.h
+    nvnflinger/fence.h
+    nvnflinger/hwc_layer.h
+    nvnflinger/nvdata.h
+    nvnflinger/pixel_format.h
+    guest_memory.h
+    guest_memory_access.h
+    pseudo_handle.h
+    result.h
     uuid.cpp
     uuid.h
     vector_math.h
-    zbic_compression.cpp
-    zbic_compression.h
+    web_result.h
     zstd_compression.cpp
     zstd_compression.h
     fs/ryujinx_compat.h fs/ryujinx_compat.cpp
     fs/symlink.h fs/symlink.cpp
     cpu_features.cpp
     cpu_features.h
-    httplib.h
-    redact.h
     net/net.h net/net.cpp
     container/unordered_map.h container/unordered_set.h)
 
-set_source_files_properties(zbic_compression.cpp PROPERTIES
-    INCLUDE_DIRECTORIES "${ZBIC_INCLUDE_DIR}"
-    COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-Wno-unused-function;-Wno-missing-declarations;-Wno-shadow>;$<$<CXX_COMPILER_ID:MSVC>:/wd4189;/wd4242;/wd4254;/wd4388;/wd4389;/wd4456;/wd4457;/wd4458;/wd4459;/wd4505;/wd4800;/wd5245>")
+add_library(zbic_compression STATIC zbic_compression.cpp zbic_compression.h)
+target_link_libraries(zbic_compression PRIVATE zbic::zbic)
+target_compile_options(zbic_compression PRIVATE
+    "$<$<CXX_COMPILER_ID:Clang,GNU>:-Wno-unused-function;-Wno-missing-declarations;-Wno-shadow>")
+
+target_link_libraries(common PUBLIC zbic_compression)
 
 if(WIN32)
     target_sources(common PRIVATE windows/timer_resolution.cpp
@@ -174,13 +188,7 @@ if(ANDROID)
         android/android_common.cpp
         android/android_common.h
         android/id_cache.cpp
-        android/id_cache.h
-        android/multiplayer/multiplayer.cpp
-        android/multiplayer/multiplayer.h
-        android/applets/software_keyboard.cpp
-        android/applets/software_keyboard.h
-        android/applets/web_browser.cpp
-        android/applets/web_browser.h)
+        android/id_cache.h)
 endif()
 
 if(ARCHITECTURE_x86_64)
@@ -199,17 +207,15 @@ if(MSVC)
         PRIVATE # The standard library doesn't provide any replacement for codecvt
         # yet so we can disable this deprecation warning for the time being.
         _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING)
-    if (ENABLE_WERROR)
-        target_compile_options(
-            common
-            PRIVATE /we4242 # 'identifier': conversion from 'type1' to 'type2', possible
-            # loss of data
-            /we4254 # 'operator': conversion from 'type1:field_bits' to
-            # 'type2:field_bits', possible loss of data
-            /we4800 # Implicit conversion from 'type' to bool. Possible
-            # information loss
-        )
-    endif()
+    target_compile_options(
+        common
+        PRIVATE /we4242 # 'identifier': conversion from 'type1' to 'type2', possible
+        # loss of data
+        /we4254 # 'operator': conversion from 'type1:field_bits' to
+        # 'type2:field_bits', possible loss of data
+        /we4800 # Implicit conversion from 'type' to bool. Possible
+        # information loss
+    )
 else()
     set_source_files_properties(
         stb.cpp
@@ -226,31 +232,25 @@ else()
     endif()
 endif()
 
-if(CXX_CLANG)
+if(CXX_CLANG AND NOT MSVC)
     target_compile_options(common PRIVATE
         $<$<COMPILE_LANGUAGE:C,CXX>:-fsized-deallocation>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wunreachable-code-aggressive>)
-    target_compile_definitions(
-        common
-        PRIVATE
-        # Clang 14 and earlier have errors when explicitly instantiating
-        # Settings::Setting
-        $<$<VERSION_LESS:$<CXX_COMPILER_VERSION>,15>:CANNOT_EXPLICITLY_INSTANTIATE>)
 endif()
 
 if (BOOST_NO_HEADERS)
-    target_link_libraries(common PUBLIC Boost::algorithm Boost::heap Boost::icl Boost::pool)
+    target_link_libraries(common PUBLIC Boost::algorithm Boost::heap Boost::icl Boost::pool Boost::asio)
 else()
     target_link_libraries(common PUBLIC Boost::headers)
 endif()
-target_link_libraries(common PRIVATE OpenSSL::SSL)
-target_link_libraries(common PUBLIC Boost::filesystem Boost::context httplib::httplib nlohmann_json::nlohmann_json)
+target_link_libraries(common PRIVATE OpenSSL::SSL hydro::carbon jacinth::jacinth)
+target_link_libraries(common PUBLIC Boost::filesystem Boost::context)
 
 if (lz4_ADDED)
     target_include_directories(common PRIVATE ${lz4_SOURCE_DIR}/lib)
 endif()
 
-target_link_libraries(common PUBLIC fmt::fmt stb::headers Threads::Threads)
+target_link_libraries(common PUBLIC stb::headers Threads::Threads)
 target_link_libraries(common PRIVATE lz4::lz4 zstd::zstd)
 
 # Please refer to src/common/demangle.cpp
@@ -265,9 +265,5 @@ endif()
 
 create_target_directory_groups(common)
 
-if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
-    # harbor_crash_selftest: crash-report scrubbing, consent, offer, pruning and a real native crash
-    # (Linux: it uses prctl and fork).
-    add_executable(harbor_crash_selftest harbor_crash_selftest.cpp)
-    target_link_libraries(harbor_crash_selftest PRIVATE common)
-endif()
+# Keep header-only runtime/renderer development gates consistent in every consumer.
+target_compile_definitions(common PUBLIC EDEN_DSMOD_BUILD_DEV_TOOLS=$<BOOL:${EDEN_DSMOD_BUILD_DEV_TOOLS}>)

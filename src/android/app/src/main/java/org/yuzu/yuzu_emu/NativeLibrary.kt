@@ -20,8 +20,6 @@ import org.libsdl.app.SDL
 import java.lang.ref.WeakReference
 import org.yuzu.yuzu_emu.activities.EmulationActivity
 import org.yuzu.yuzu_emu.fragments.CoreErrorDialogFragment
-import org.yuzu.yuzu_emu.harbor.HarborConsole
-import org.yuzu.yuzu_emu.harbor.HarborNative
 import org.yuzu.yuzu_emu.utils.DocumentsTree
 import org.yuzu.yuzu_emu.utils.FileUtil
 import org.yuzu.yuzu_emu.utils.Log
@@ -36,6 +34,22 @@ import org.yuzu.yuzu_emu.applets.web.WebBrowser
  * with the native side of the Yuzu code.
  */
 object NativeLibrary {
+    @Keep
+    class RuntimeCheat(
+        val id: Int,
+        val name: String,
+        val enabled: Boolean,
+        val isMaster: Boolean,
+        val type: Int,
+        val parentId: Int
+    ) {
+        companion object {
+            const val CHEAT = 0
+            const val SUBMENU = 1
+            const val ROOT = -1
+        }
+    }
+
     @Keep
     data class UpdateResult(
         var tag: String = "",
@@ -55,6 +69,7 @@ object NativeLibrary {
     init {
         try {
             System.loadLibrary("yuzu-android")
+            org.libsdl.app.EdenAudioContext.initialize(YuzuApplication.appContext)
             SDL.setupJNI()
             initJvm()
         } catch (ex: UnsatisfiedLinkError) {
@@ -68,7 +83,7 @@ object NativeLibrary {
         return if (DocumentsTree.isNativePath(path!!)) {
             YuzuApplication.documentsTree!!.openContentUri(path, openmode)
         } else {
-            FileUtil.openContentUri(path, openmode)
+            org.yuzu.yuzu_emu.utils.DocumentFileAccess.open(path, openmode ?: "r")
         }
     }
 
@@ -78,7 +93,7 @@ object NativeLibrary {
         return if (DocumentsTree.isNativePath(path!!)) {
             YuzuApplication.documentsTree!!.getFileSize(path)
         } else {
-            FileUtil.getFileSize(path)
+            org.yuzu.yuzu_emu.utils.DocumentFileAccess.size(path)
         }
     }
 
@@ -88,7 +103,7 @@ object NativeLibrary {
         return if (DocumentsTree.isNativePath(path!!)) {
             YuzuApplication.documentsTree!!.exists(path)
         } else {
-            FileUtil.exists(path, suppressLog = true)
+            org.yuzu.yuzu_emu.utils.DocumentFileAccess.exists(path)
         }
     }
 
@@ -98,21 +113,9 @@ object NativeLibrary {
         return if (DocumentsTree.isNativePath(path!!)) {
             YuzuApplication.documentsTree!!.isDirectory(path)
         } else {
-            FileUtil.isDirectory(path)
+            org.yuzu.yuzu_emu.utils.DocumentFileAccess.isDirectory(path)
         }
     }
-
-    // HOME's Delete Software for a title from the library folders. Paths in the app's own
-    // storage (DocumentsTree) are not library files and are never deleted.
-    @Keep
-    @JvmStatic
-    fun canDeleteDocument(path: String): Boolean =
-        !DocumentsTree.isNativePath(path) && FileUtil.canDeleteDocument(path)
-
-    @Keep
-    @JvmStatic
-    fun deleteDocument(path: String): Boolean =
-        !DocumentsTree.isNativePath(path) && FileUtil.deleteDocument(path)
 
     @Keep
     @JvmStatic
@@ -120,7 +123,7 @@ object NativeLibrary {
         if (DocumentsTree.isNativePath(path)) {
             YuzuApplication.documentsTree!!.getParentDirectory(path)
         } else {
-            path
+            org.yuzu.yuzu_emu.utils.DocumentFileAccess.parent(path)
         }
 
     @Keep
@@ -129,7 +132,7 @@ object NativeLibrary {
         if (DocumentsTree.isNativePath(path)) {
             YuzuApplication.documentsTree!!.getFilename(path)
         } else {
-            FileUtil.getFilename(Uri.parse(path))
+            org.yuzu.yuzu_emu.utils.DocumentFileAccess.name(path)
         }
 
     @Keep
@@ -210,6 +213,13 @@ object NativeLibrary {
      * Returns true if emulation is paused.
      */
     external fun isPaused(): Boolean
+
+    external fun getRuntimeCheats(): Array<RuntimeCheat>
+
+    /**
+     * Toggles a cheat, or every regular cheat in a group or in the whole list ([RuntimeCheat.ROOT]).
+     */
+    external fun setRuntimeCheatEnabled(id: Int, enabled: Boolean): Boolean
 
     /**
      * Returns the performance stats for the current game
@@ -421,29 +431,6 @@ object NativeLibrary {
             Log.warning("[NativeLibrary] EmulationActivity is null, can't exit.")
             return
         }
-        // Harbor: the console refused the phone's own driver in place of the selected one.
-        if (HarborConsole.active && resultCode == ErrorVideoCore) {
-            val problem = HarborNative.checkGpuDriver()
-            if (problem.isNotEmpty()) {
-                emulationActivity.runOnUiThread {
-                    HarborConsole.showDriverRefusal(emulationActivity, problem)
-                }
-                return
-            }
-        }
-        // Harbor: a console that could not boot shows why on the stopped screen, not Eden's dialog.
-        if (HarborConsole.active) {
-            Log.error("[Harbor] the console did not boot: result $resultCode")
-            emulationActivity.runOnUiThread {
-                HarborConsole.showStopped(
-                    emulationActivity,
-                    emulationActivity.getString(
-                        if (resultCode == ErrorVideoCore) R.string.harbor_stop_renderer else R.string.harbor_stop_home_failed
-                    )
-                )
-            }
-            return
-        }
 
         val builder = MaterialAlertDialogBuilder(emulationActivity)
             .setTitle(captionId)
@@ -478,13 +465,26 @@ object NativeLibrary {
     @Keep
     @JvmStatic
     fun onEmulationStarted() {
-        sEmulationActivity.get()!!.onEmulationStarted()
+        // Eden Duo: the activity can be gone (HOME, then another game started while the previous
+        // session was still unwinding) when the native emulation thread calls back; crashing the
+        // process here took the new session down with it.
+        val activity = sEmulationActivity.get()
+        if (activity == null) {
+            Log.warning("[NativeLibrary] onEmulationStarted without an EmulationActivity")
+            return
+        }
+        activity.onEmulationStarted()
     }
 
     @Keep
     @JvmStatic
     fun onEmulationStopped(status: Int) {
-        sEmulationActivity.get()!!.onEmulationStopped(status)
+        val activity = sEmulationActivity.get()
+        if (activity == null) {
+            Log.warning("[NativeLibrary] onEmulationStopped($status) without an EmulationActivity")
+            return
+        }
+        activity.onEmulationStopped(status)
     }
 
     @Keep
@@ -532,14 +532,16 @@ object NativeLibrary {
     external fun setCurrentAppletId(appletId: Int)
 
     /**
-     * Launch external URL when Web applet and opens browser
+     * Launch the in-app Web browser for the Web applet and block until it finishes.
      *
-     * @param String URL
+     * @param url The initial URL the applet asks to open.
+     * @return The final URL the WebView ended on (the OAuth callback URL on success), or the
+     * original [url] when the user cancelled or the flow timed out.
      */
     @Keep
     @JvmStatic
-    fun openExternalUrl(url: String) {
-        WebBrowser.openExternal(url)
+    fun openExternalUrl(url: String): String {
+        return WebBrowser.openExternal(url)
     }
 
     /**
@@ -741,4 +743,156 @@ object NativeLibrary {
     external fun getFirmwareAvatarCount(): Int
     external fun getFirmwareAvatarImage(index: Int): ByteArray?
     external fun getDefaultAccountBackupJpeg(): ByteArray
+
+    // Eden Duo: dual-screen (DSMod) entry points. The C++ side is jni/dsmod_native.cpp, except
+    // operateDocument/listDocumentEntries, which common/fs/fs_android_documents.h calls.
+
+    @Keep
+    @JvmStatic
+    fun operateDocument(path: String, other: String, operation: Int): Boolean =
+        org.yuzu.yuzu_emu.utils.DocumentFileAccess.operate(path, other, operation)
+
+    @Keep
+    @JvmStatic
+    fun listDocumentEntries(path: String): Array<String> =
+        org.yuzu.yuzu_emu.utils.DocumentFileAccess.entries(path)
+
+    external fun setDualScreenCodeDirectory(directory: String)
+
+    /** The dual-screen runtime version this build implements (a package's "min_runtime"). */
+    external fun dualScreenRuntimeVersion(): Int
+
+    /** Eden Duo: whether the keys are loaded, without rebuilding the filesystem factories. */
+    external fun areKeysLoaded(): Boolean
+
+    /** Eden Duo: a game's icon from its own file, without update/DLC metadata (empty if none). */
+    external fun readGameIcon(path: String): ByteArray
+
+    // DSMod second-screen surface
+    external fun auxSurfaceChanged(surf: Surface)
+
+    external fun auxSurfaceDestroyed()
+
+    /**
+     * Eden Duo: 1 when the running game shows the idle page (no usable companion package), 0
+     * when it does not, -1 when no game is loaded yet (ask again).
+     */
+    external fun isCompanionIdle(): Int
+
+    /**
+     * Eden Duo: the No Companion value (0 Icon, 1 Black, 2 Off) the next game boots with, in
+     * place of the global setting; -1 uses the global setting. Set before each boot.
+     */
+    external fun setNoCompanionOverride(value: Int)
+
+    /**
+     * Eden Duo Stage 2: the real Simulated layout -- [org.yuzu.yuzu_emu.duo.DualScreenGeometry]'s
+     * game/companion rects, each a fraction (0..1) of the main window on both axes. Safe to call
+     * any time, including live while a game runs: rotation, resize, fold change and divider drag
+     * all call this again with the recomputed rects, and it applies immediately if the renderer
+     * already exists (no pause, no swapchain rebuild).
+     */
+    external fun setDualScreenInlineLayout(
+        enabled: Boolean,
+        gameX: Float,
+        gameY: Float,
+        gameW: Float,
+        gameH: Float,
+        companionX: Float,
+        companionY: Float,
+        companionW: Float,
+        companionH: Float
+    )
+
+    /**
+     * Eden Duo Stage 2: dual-screen Mode "Off" for the next launch (true), or not (false) --
+     * [org.yuzu.yuzu_emu.duo.DualScreenEmulationController] calls this before every boot, from
+     * the resolved active mode. While true, no companion package is selected for the launch and
+     * the companion runtime never starts (Core::Mods::SetCompanionsDisabledForLaunch); it never
+     * changes which add-ons the user has enabled.
+     */
+    external fun setCompanionsDisabledForLaunch(disabled: Boolean)
+
+    /**
+     * DSMod: a haptic the dual-screen runtime asked for (strength 1 light, 2 click, 3 confirm,
+     * 4 heavy, 5 reject; kind = what raised it; flags bit 0 = honour the system's touch-feedback
+     * setting). Called on a native notifier thread; the second screen plays it on its UI thread.
+     */
+    @Keep
+    @JvmStatic
+    fun onAuxHaptic(strength: Int, kind: Int, flags: Int) {
+        org.yuzu.yuzu_emu.views.AuxScreenHost.playHaptic(strength, kind, flags)
+    }
+
+    /**
+     * The add-on directory the native scanner reads for [programId] (load/<TITLEID>), so
+     * installers write where the Add-ons list and the dual-screen runtime look. Empty when the
+     * title has no mod directory.
+     */
+    external fun getModLoadDirectory(programId: String): String
+
+    /**
+     * Eden Duo: base title ids of the content (update, DLC) inside an NSP/XCI container.
+     * Empty when the file can't be opened or parsed.
+     */
+    external fun getContainerBaseTitleIds(path: String): LongArray
+
+    /**
+     * OpenPak account profile, returned by [openPakMe]. [status] is one of the status codes in
+     * [org.yuzu.yuzu_emu.dialogs.OpenPakAccountDialog]; the profile fields are only meaningful
+     * when it equals STATUS_OK.
+     */
+    @Keep
+    data class OpenPakProfile(
+        var emailVerified: Boolean = false,
+        var displayName: String = "",
+        var status: Int = 0
+    )
+
+    /**
+     * OpenPak account + firmware-user link bridge. Sign-in, register and profile lookups block on
+     * the network and must run off the main thread.
+     */
+    external fun openPakSignIn(email: String, password: String): Int
+    external fun openPakRegister(
+        email: String,
+        password: String,
+        nickname: String,
+        country: String,
+        birthday: String
+    ): Int
+
+    external fun openPakMe(): OpenPakProfile?
+    external fun openPakHasAccount(): Boolean
+    external fun openPakSignOut()
+    external fun openPakLinked(uid: String): Boolean
+    external fun openPakNickname(uid: String): String
+    external fun openPakFriendCode(uid: String): String
+    external fun openPakLinkCurrentUser(): String
+
+    /**
+     * The console server the guest-facing names route to (the applied profile's server.address, else
+     * server.json's console_server), or "" while OpenPak is off. Read-only after boot.
+     */
+    external fun openPakConsoleServer(): String
+
+    /**
+     * The pinned console-facing CA (openpak/ca.pem) as PEM, or "" while OpenPak is off. Read-only
+     * after boot.
+     */
+    external fun openPakCaPem(): String
+
+    /**
+     * aauth's verdict for an explicit (applicationId, version), queried independently of the
+     * running title: whether the version is accepted, refused as "application update is required"
+     * (0111), or could not be checked. [applicationId] is 16 hex digits; [version] is `%08x` of the
+     * title's u32 CNMT version, as a console sends them. Blocking (network); run off the main
+     * thread and cache the result per title. Returns one of [OPENPAK_VERSION_OK],
+     * [OPENPAK_VERSION_UPDATE_REQUIRED] or [OPENPAK_VERSION_ERROR].
+     */
+    external fun openPakCheckVersion(applicationId: String, version: String): Int
+
+    const val OPENPAK_VERSION_OK = 0
+    const val OPENPAK_VERSION_UPDATE_REQUIRED = 1
+    const val OPENPAK_VERSION_ERROR = 2
 }

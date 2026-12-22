@@ -11,12 +11,12 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "common/polyfill_thread.h"
 #include "common/uuid.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 #include "core/hle/service/cmif_types.h"
-#include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/psc/time/common.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/set/setting_formats/appln_settings.h"
@@ -33,6 +33,14 @@ namespace Service::Set {
 
 Result GetFirmwareVersionImpl(FirmwareVersionFormat& out_firmware, Core::System& system,
                               GetFirmwareVersionType type);
+
+/// Returns the installed firmware version along with the result of the lookup.
+inline std::pair<FirmwareVersionFormat, Result> GetInstalledFirmwareVersion(Core::System& system) {
+    FirmwareVersionFormat firmware_data{};
+    const auto result =
+        GetFirmwareVersionImpl(firmware_data, system, GetFirmwareVersionType::Version2);
+    return {firmware_data, result};
+}
 
 class ISystemSettingsServer final : public ServiceFramework<ISystemSettingsServer> {
 public:
@@ -66,8 +74,6 @@ public:
     Result SetUserSystemClockContext(const Service::PSC::Time::SystemClockContext& clock_context);
     Result GetAccountSettings(Out<AccountSettings> out_account_settings);
     Result SetAccountSettings(AccountSettings account_settings);
-    Result GetInRepairProcessEnableFlag(Out<bool> out_enabled);
-    Result GetRequiresRunRepairTimeReviser(Out<bool> out_requires);
     Result GetEulaVersions(Out<s32> out_count,
                            OutArray<EulaVersion, BufferAttr_HipcMapAlias> out_eula_versions);
     Result SetEulaVersions(InArray<EulaVersion, BufferAttr_HipcMapAlias> eula_versions);
@@ -95,10 +101,6 @@ public:
     Result SetTvSettings(TvSettings tv_settings);
     Result GetAudioOutputMode(Out<AudioOutputMode> out_output_mode, AudioOutputModeTarget target);
     Result SetAudioOutputMode(AudioOutputModeTarget target, AudioOutputMode output_mode);
-    Result GetAudioVolume(Out<AudioVolume> out_volume, AudioVolumeTarget target);
-    Result SetAudioVolume(AudioVolume volume, AudioVolumeTarget target);
-    /// The stored volume of a target, or nothing when none was ever stored on this NAND.
-    std::optional<AudioVolume> GetStoredAudioVolume(AudioVolumeTarget target);
     Result GetSpeakerAutoMuteFlag(Out<bool> out_force_mute_on_headphone_removed);
     Result SetSpeakerAutoMuteFlag(bool force_mute_on_headphone_removed);
     Result GetQuestFlag(Out<QuestFlag> out_quest_flag);
@@ -168,22 +170,10 @@ public:
     Result GetHomeMenuScheme(Out<HomeMenuScheme> out_home_menu_scheme);
     Result GetHomeMenuSchemeModel(Out<u32> out_home_menu_scheme_model);
     Result GetTouchScreenMode(Out<TouchScreenMode> out_touch_screen_mode);
-    // [OpenPak] The firmware's own npns waits on this; nothing in Harbor ever raises it.
-    Result AcquirePushNotificationDirtyFlagEventHandle(OutCopyHandle<Kernel::KReadableEvent> out_event);
-    Result GetPushNotificationDirtyFlags(Out<u64> out_flags);
     Result GetPlatformRegion(Out<PlatformRegion> out_platform_region);
     Result SetPlatformRegion(PlatformRegion platform_region);
     Result SetTouchScreenMode(TouchScreenMode touch_screen_mode);
     Result GetFieldTestingFlag(Out<bool> out_field_testing_flag);
-    Result SetFieldTestingFlag(bool field_testing_flag);
-    Result GetPctlReadyFlag(Out<u64> out_pctl_ready_flag);
-    Result SetPctlReadyFlag(u64 pctl_ready_flag);
-    Result SetChineseTraditionalInputMethod(
-        ChineseTraditionalInputMethod chinese_traditional_input_method);
-    Result GetHearingProtectionSafeguardFlag(Out<bool> out_flag);
-    Result SetHearingProtectionSafeguardFlag(bool flag);
-    Result GetHearingProtectionSafeguardRemainingTime(Out<s64> out_time);
-    Result SetHearingProtectionSafeguardRemainingTime(s64 time);
     Result GetPanelCrcMode(Out<s32> out_panel_crc_mode);
     Result SetPanelCrcMode(s32 panel_crc_mode);
     Result GetHttpAuthConfigs(Out<s32> out_count, OutBuffer<BufferAttr_HipcMapAlias> out_configs);
@@ -193,18 +183,20 @@ public:
     Result GetDefaultAccountUserSettings(Out<AccountUserSettings> out_settings);
 
 private:
-    KernelHelpers::ServiceContext m_service_context;
-    Kernel::KEvent* m_push_notification_event{};
-
     bool LoadSettingsFile(std::filesystem::path& path, auto&& default_func);
     bool StoreSettingsFile(std::filesystem::path& path, auto& settings);
     void SetupSettings();
-    void MigrateNoSelfSleep(const std::filesystem::path& system_dir);
     void StoreSettings();
     void SetSaveNeeded();
 
     Core::System& m_system;
     SystemSettings m_system_settings{};
+    // Eden Duo: the firmware version is resolved once per service instance. It cannot change
+    // while the process runs, and some games poll it thousands of times a second (each call
+    // used to read the firmware NCA again or synthesize the SystemVersion archive).
+    Result GetCachedFirmwareVersion(FirmwareVersionFormat& out_firmware,
+                                    GetFirmwareVersionType type);
+    std::optional<FirmwareVersionFormat> m_firmware_version{};
     PrivateSettings m_private_settings{};
     DeviceSettings m_device_settings{};
     ApplnSettings m_appln_settings{};

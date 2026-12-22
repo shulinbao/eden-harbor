@@ -4,14 +4,13 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <cstdlib>
+#include <array>
 #include <cstring>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "common/redact.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ipc_helpers.h"
@@ -23,7 +22,7 @@
 namespace Service::NPNS {
 
 // [OpenPak] What the firmware's friends program gets from npns:s 61: an object whose methods all
-// succeed and answer nothing, until the calls it makes are known.
+// succeed and answer nothing.
 class INpnsStubObject final : public ServiceFramework<INpnsStubObject> {
 public:
     explicit INpnsStubObject(Core::System& system_)
@@ -131,53 +130,8 @@ public:
     ~INpnsSystem() override = default;
 
 private:
-    // Behaviour follows the Ryujinx Harbor (MIT-licensed Ryujinx base): no push server delivers to
-    // the HOME menu, so the receive and state-change events exist for it to wait on and never
-    // signal; listen registrations are only recorded.
-    // [OpenPak] The firmware's friends program puts "c-friends.inv.subsTypes" here at start-up;
-    // there is no digital twin store, so the value is accepted and dropped.
-    void OpenStubObject(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_NPNS, "called");
-        IPC::ResponseBuilder rb{ctx, 2, 0, 1};
-        rb.Push(ResultSuccess);
-        rb.PushIpcInterface<INpnsStubObject>(ctx, system);
-    }
-
-    void PutDigitalTwinKeyValue(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_NPNS, "called, digital twin value dropped");
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultSuccess);
-    }
-
     Result ListenAll() {
-        LOG_DEBUG(Service_NPNS, "called, system listener registered for all programs");
-        R_SUCCEED();
-    }
-
-    Result GetStateChangeEvent(OutCopyHandle<Kernel::KReadableEvent> out_event) {
-        LOG_DEBUG(Service_NPNS, "called");
-
-        *out_event = get_state_change_event.GetHandle();
-        R_SUCCEED();
-    }
-
-    // [OpenPak] The "with handover" forms take a u32 the firmware's friends program passes; the
-    // state is the same one GetState answers and the events never fire.
-    Result GetStateWithHandover(Out<u32> out_state, u32 handover) {
-        LOG_DEBUG(Service_NPNS, "called, handover={}", handover);
-        *out_state = 0;
-        R_SUCCEED();
-    }
-
-    Result GetStateChangeEventWithHandover(OutCopyHandle<Kernel::KReadableEvent> out_event,
-                                           u32 handover) {
-        LOG_DEBUG(Service_NPNS, "called, handover={}", handover);
-        *out_event = get_state_change_event.GetHandle();
-        R_SUCCEED();
-    }
-
-    Result ListenToMyApplicationId() {
-        LOG_DEBUG(Service_NPNS, "called, system listener registered for the caller's application id");
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called, system listener registered for all programs");
         R_SUCCEED();
     }
 
@@ -193,15 +147,38 @@ private:
         R_SUCCEED();
     }
 
-    // The overlay applet registers its listener by name ("ntf") in a pointer (X) buffer; other
-    // callers may use a map alias one, so the buffer is auto-selected. Recorded only: nothing is
-    // delivered to listeners here (behaviour follows the Ryujinx Harbor).
-    Result ListenToByName(InBuffer<BufferAttr_HipcAutoSelect> name_buffer) {
-        const std::string name(reinterpret_cast<const char*>(name_buffer.data()),
-                               strnlen(reinterpret_cast<const char*>(name_buffer.data()),
-                                       name_buffer.size()));
-        LOG_DEBUG(Service_NPNS, "called, system listener registered by name '{}'", name);
+    Result GetStateChangeEvent(OutCopyHandle<Kernel::KReadableEvent> out_event) {
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called");
+
+        *out_event = get_state_change_event.GetHandle();
         R_SUCCEED();
+    }
+
+    Result ListenToByName() {
+        LOG_DEBUG(Service_NPNS, "(STUBBED) called.");
+
+        // TODO (jarrodnorwell)
+
+        R_SUCCEED();
+    }
+
+    Result ListenToMyApplicationId() {
+        LOG_DEBUG(Service_NPNS,
+                  "[OpenPak] called, system listener registered for the caller's application id");
+        R_SUCCEED();
+    }
+
+    void OpenStubObject(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called");
+        IPC::ResponseBuilder rb{ctx, 2, 0, 1};
+        rb.Push(ResultSuccess);
+        rb.PushIpcInterface<INpnsStubObject>(ctx, system);
+    }
+
+    void PutDigitalTwinKeyValue(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called, digital twin value dropped");
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
     }
 
     Result GetState(Out<u32> out_state) {
@@ -227,20 +204,35 @@ private:
         R_SUCCEED();
     }
 
+    // [OpenPak] The "with handover" forms take a u32 the firmware's friends program passes; the
+    // state is the same one GetState answers and the events never fire.
+    Result GetStateWithHandover(Out<u32> out_state, u32 handover) {
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called, handover={}", handover);
+        *out_state = 0;
+        R_SUCCEED();
+    }
+
+    Result GetStateChangeEventWithHandover(OutCopyHandle<Kernel::KReadableEvent> out_event,
+                                           u32 handover) {
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called, handover={}", handover);
+        *out_event = get_state_change_event.GetHandle();
+        R_SUCCEED();
+    }
+
     // [OpenPak] QLaunch's "Update" button on the Friends viewer calls these to force a push
     // state refresh; unimplemented, pressing it threw a fatal (2010-0212).
     Result RequestChangeStateForceTimedWithCancelEvent() {
-        LOG_WARNING(Service_NPNS, "(STUBBED) called");
+        LOG_WARNING(Service_NPNS, "[OpenPak] (STUBBED) called");
         R_SUCCEED();
     }
 
     Result RequestChangeStateForceTimed() {
-        LOG_WARNING(Service_NPNS, "(STUBBED) called");
+        LOG_WARNING(Service_NPNS, "[OpenPak] (STUBBED) called");
         R_SUCCEED();
     }
 
     Result RequestChangeStateForceAsync() {
-        LOG_WARNING(Service_NPNS, "(STUBBED) called");
+        LOG_WARNING(Service_NPNS, "[OpenPak] (STUBBED) called");
         R_SUCCEED();
     }
 
@@ -253,8 +245,8 @@ private:
 class INpnsUser final : public ServiceFramework<INpnsUser> {
 public:
     explicit INpnsUser(Core::System& system_)
-        : ServiceFramework{system_, "npns:u"}, service_context{system, "npns:u"}, get_receive_event{service_context},
-          get_state_change_event{service_context} {
+        : ServiceFramework{system_, "npns:u"}, service_context{system, "npns:u"},
+          get_receive_event{service_context}, get_state_change_event{service_context} {
         // clang-format off
         static const FunctionInfo functions[] = {
             {1, C<&INpnsUser::ListenAll>, "ListenAll"},
@@ -285,63 +277,60 @@ public:
     }
 
 private:
-    // Behaviour follows the Ryujinx Harbor (MIT-licensed Ryujinx base): the subscribe calls succeed
-    // and only record the intent; the receive and state-change events exist but never signal (no
-    // push backend), so a title waiting on them falls back to polling its own servers.
     Result ListenAll() {
-        LOG_DEBUG(Service_NPNS, "called, user listener registered for all programs");
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called, user listener registered for all programs");
         R_SUCCEED();
     }
 
     Result ListenTo(u64 program_id) {
-        LOG_DEBUG(Service_NPNS, "called, program_id={:016X}", program_id);
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called, program_id={:016X}", program_id);
         R_SUCCEED();
     }
 
     Result GetStateChangeEvent(OutCopyHandle<Kernel::KReadableEvent> out_event) {
-        LOG_DEBUG(Service_NPNS, "called");
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called");
 
         *out_event = get_state_change_event.GetHandle();
         R_SUCCEED();
     }
 
+    Result CreateToken(Out<std::array<u8, 0x28>> out_token, u64 application_id,
+                       ClientProcessId process_id) {
+        // DEN_NPNS2: Animal Crossing asks for a push token after login; hand it a dummy one.
+        // The exact token layout is a best guess.
+        LOG_WARNING(Service_NPNS, "(STUBBED) called, application_id={:016X}", application_id);
+        out_token->fill(u8{'0'});
+        (*out_token)[0x27] = 0;
+        R_SUCCEED();
+    }
+
     Result DestroyToken(u64 unknown, ClientProcessId pid) {
-        LOG_UNKNOWN_CONTRACT(Service_NPNS, "npns:u 23 DestroyToken(u64 {:#x}, pid {}): nothing stored, success",
-                             unknown, pid.pid);
+        LOG_DEBUG(Service_NPNS, "[OpenPak] npns:u 23 DestroyToken(u64 {:#x}, pid {}): nothing "
+                                "stored, success",
+                  unknown, pid.pid);
         R_SUCCEED();
     }
 
     Result QueryIsTokenValid(Out<bool> out_is_valid) {
-        LOG_UNKNOWN_CONTRACT(Service_NPNS, "npns:u 25 QueryIsTokenValid: input not established, answered true");
+        LOG_DEBUG(Service_NPNS, "[OpenPak] npns:u 25 QueryIsTokenValid: input not established, "
+                                "answered true");
         // The only tokens in circulation are the ones handed out here.
         *out_is_valid = true;
         R_SUCCEED();
     }
 
-    Result ListenToMyApplicationId(u64 unknown, ClientProcessId pid) {
-        LOG_UNKNOWN_CONTRACT(Service_NPNS, "npns:u 26 ListenToMyApplicationId(u64 {:#x}, pid {}): recorded only",
-                             unknown, pid.pid);
+    Result ListenToMyApplicationId() {
+        // DEN_NPNS: Animal Crossing calls this right after logging in; accept it so the game goes on
+        LOG_WARNING(Service_NPNS, "(STUBBED) called");
         R_SUCCEED();
     }
 
-    Result Suspend() {
-        LOG_DEBUG(Service_NPNS, "called");
-        R_SUCCEED();
-    }
+    Result ListenToByName(InBuffer<BufferAttr_HipcMapAlias> name_buffer) {
+        const std::string name(reinterpret_cast<const char*>(name_buffer.data()), name_buffer.size());
+        LOG_DEBUG(Service_NPNS, "called, name={}", name);
 
-    Result Resume() {
-        LOG_DEBUG(Service_NPNS, "called");
-        R_SUCCEED();
-    }
-
-    Result ListenToByName(InBuffer<BufferAttr_HipcAutoSelect> name_buffer) {
-        const std::string name(reinterpret_cast<const char*>(name_buffer.data()),
-                               strnlen(reinterpret_cast<const char*>(name_buffer.data()),
-                                       name_buffer.size()));
-        LOG_DEBUG(Service_NPNS, "called, user listener registered by name '{}' (nothing is delivered)",
-                  name);
-
-        // Recorded only, as the Ryujinx Harbor does.
+        // Store the name for future use if needed
+        // For now, just acknowledge the registration
         R_SUCCEED();
     }
 
@@ -352,13 +341,18 @@ private:
         R_SUCCEED();
     }
 
-    Result CreateToken() {
-        LOG_WARNING(Service_NPNS, "(STUBBED) called");
+    Result Suspend() {
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called");
+        R_SUCCEED();
+    }
+
+    Result Resume() {
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called");
         R_SUCCEED();
     }
 
     Result GetState(Out<u32> out_state) {
-        LOG_WARNING(Service_NPNS, "(STUBBED) called");
+        LOG_DEBUG(Service_NPNS, "[OpenPak] called");
         *out_state = 0;
         R_SUCCEED();
     }
@@ -371,8 +365,6 @@ private:
 void LoopProcess(Core::System& system) {
     auto server_manager = std::make_unique<ServerManager>(system);
 
-    // [OpenPak] With the firmware's npns program on the real-firmware list, these register nothing
-    // (server_manager leaves hosted names to it).
     server_manager->RegisterNamedService("npns:s", std::make_shared<INpnsSystem>(system));
     server_manager->RegisterNamedService("npns:u", std::make_shared<INpnsUser>(system));
     ServerManager::RunServer(std::move(server_manager));

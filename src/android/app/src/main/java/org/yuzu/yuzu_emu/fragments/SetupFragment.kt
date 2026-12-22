@@ -42,6 +42,7 @@ import org.yuzu.yuzu_emu.model.SetupPage
 import org.yuzu.yuzu_emu.model.PageState
 import org.yuzu.yuzu_emu.ui.main.MainActivity
 import org.yuzu.yuzu_emu.utils.DirectoryInitialization
+import org.yuzu.yuzu_emu.utils.LosslessScalingHelper
 import org.yuzu.yuzu_emu.utils.NativeConfig
 import org.yuzu.yuzu_emu.utils.ViewUtils
 import org.yuzu.yuzu_emu.utils.ViewUtils.setVisible
@@ -61,6 +62,9 @@ class SetupFragment : Fragment() {
     private lateinit var pages: MutableList<SetupPage>
 
     private lateinit var pageButtonCallback: SetupCallback
+    // Eden Duo: "import from another emulator" page (EmulatorImportSetupPage).
+    private val emulatorImport = org.yuzu.yuzu_emu.duo.EmulatorImportSetupPage(
+        this, { pages }, { _binding?.viewPager2 })
 
     companion object {
         const val KEY_NEXT_VISIBILITY = "NextButtonVisibility"
@@ -147,6 +151,7 @@ class SetupFragment : Fragment() {
                     }
                 )
             )
+            add(emulatorImport.page { pageForward() })
             add(
                 SetupPage(
                     R.drawable.ic_folder_open,
@@ -200,6 +205,24 @@ class SetupFragment : Fragment() {
                                 R.string.install_firmware_warning,
                                 R.string.install_firmware_warning_description,
                                 R.string.install_firmware_warning_help,
+                            )
+                        )
+                        add(
+                            PageButton(
+                                R.drawable.ic_duck,
+                                R.string.lossless_scaling,
+                                R.string.lossless_scaling_setup_description,
+                                {
+                                    pageButtonCallback = it
+                                    getLosslessDll.launch(arrayOf("*/*"))
+                                },
+                                {
+                                    if (LosslessScalingHelper.isInstalled()) {
+                                        ButtonState.BUTTON_ACTION_COMPLETE
+                                    } else {
+                                        ButtonState.BUTTON_ACTION_INCOMPLETE
+                                    }
+                                }
                             )
                         )
                         add(
@@ -295,7 +318,7 @@ class SetupFragment : Fragment() {
                     ViewUtils.showView(binding.buttonBack)
                 }
 
-                if (isLastPage) {
+                if (isLastPage || emulatorImport.hidesNext(position)) {
                     ViewUtils.hideView(binding.buttonNext)
                 } else {
                     ViewUtils.showView(binding.buttonNext)
@@ -370,9 +393,15 @@ class SetupFragment : Fragment() {
             hasBeenWarned = BooleanArray(pages.size)
         }
 
+        emulatorImport.onViewCreated(savedInstanceState)
         setInsets()
     }
 
+
+    override fun onResume() {
+        super.onResume()
+        emulatorImport.onResume()
+    }
 
     override fun onStop() {
         super.onStop()
@@ -381,6 +410,7 @@ class SetupFragment : Fragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        emulatorImport.onSaveInstanceState(outState)
         outState.putBoolean(KEY_NEXT_VISIBILITY, binding.buttonNext.isVisible)
         outState.putBoolean(KEY_BACK_VISIBILITY, binding.buttonBack.isVisible)
         outState.putBooleanArray(KEY_HAS_BEEN_WARNED, hasBeenWarned)
@@ -444,6 +474,32 @@ class SetupFragment : Fragment() {
                     }
                 }
             }
+        }
+
+    val getLosslessDll =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { result ->
+            if (result == null) {
+                return@registerForActivityResult
+            }
+
+            val resultStrings = resources.getStringArray(R.array.losslessDllResults)
+            ProgressDialogFragment.newInstance(
+                requireActivity(),
+                R.string.lossless_scaling_installing,
+                false
+            ) { _, _ ->
+                val installResult = LosslessScalingHelper.install(result)
+                if (installResult == LosslessScalingHelper.RESULT_OK) {
+                    getString(R.string.lossless_scaling_install_success)
+                } else {
+                    MessageDialogFragment.newInstance(
+                        titleId = R.string.lossless_scaling_install_failed,
+                        descriptionString = resultStrings[installResult]
+                    )
+                }
+            }.apply {
+                onDialogComplete = { checkForButtonState.invoke() }
+            }.show(parentFragmentManager, ProgressDialogFragment.TAG)
         }
 
     val getGamesDirectory =

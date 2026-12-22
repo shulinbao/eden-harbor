@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!--
-SPDX-FileCopyrightText: 2026 tobagin
-SPDX-License-Identifier: AGPL-3.0-only
--->
-<resources>
-    <!-- The share sheet's title; the crash-report pages themselves are drawn in Borealis (harbor_setup/menu_view.cpp). -->
-    <string name="harbor_crash_share">Share</string>
-</resources>

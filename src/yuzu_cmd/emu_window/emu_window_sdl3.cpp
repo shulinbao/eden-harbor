@@ -33,8 +33,24 @@ EmuWindow_SDL3::EmuWindow_SDL3(InputCommon::InputSubsystem* input_subsystem_, Co
     titlebar_timer = SDL_AddTimer(2000, [](void *userdata, SDL_TimerID, Uint32) -> Uint32 {
         auto* this_ = (EmuWindow_SDL3*)userdata;
         auto const results = this_->system.GetAndResetPerfStats();
-        auto const title = fmt::format("{} | {}-{} | FPS: {:.0f} ({:.0f}%)", Common::g_build_fullname, Common::g_scm_branch, Common::g_scm_desc, results.average_game_fps, results.emulation_speed * 100.0f);
-        SDL_SetWindowTitle(this_->render_window, title.c_str());
+        auto* title = new std::string(std::format("{} | {}-{} | FPS: {:.0f} ({:.0f}%)", std::string_view{Common::g_build_fullname}, std::string_view{Common::g_scm_branch}, std::string_view{Common::g_scm_desc}, results.average_game_fps, results.emulation_speed * 100.0f));
+        // SDL timers fire on SDL's timer thread; setting the title from there reaches the Wayland
+        // decoration plugin (libdecor-gtk showed a GTK widget off the main thread and aborted in
+        // malloc). Hand the update to the main thread instead.
+        struct Job {
+            EmuWindow_SDL3* window;
+            std::string* title;
+        };
+        auto* job = new Job{this_, title};
+        if (!SDL_RunOnMainThread([](void* p) {
+                auto* j = static_cast<Job*>(p);
+                SDL_SetWindowTitle(j->window->render_window, j->title->c_str());
+                delete j->title;
+                delete j;
+            }, job, false)) {
+            delete job->title;
+            delete job;
+        }
         return 2000;
     }, this);
     mouse_timer = SDL_AddTimer(100, [](void *userdata, SDL_TimerID, Uint32) -> Uint32 {

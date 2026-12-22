@@ -2,16 +2,16 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
 
     <!-- General application strings -->
-    <string name="app_name" translatable="false">Harbor</string>
+    <string name="app_name" translatable="false">Eden</string>
     <string name="app_disclaimer">This software will run games for the Nintendo Switch game console. No game titles or keys are included.&lt;br /&gt;&lt;br /&gt;Before you begin, please locate your <![CDATA[<b> prod.keys </b>]]> file on your device storage.&lt;br /&gt;&lt;br /&gt;<![CDATA[<a href=\"https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/QuickStart.md\">Learn more</a>]]></string>
     <string name="notice_notification_channel_name">Notices and errors</string>
     <string name="notice_notification_channel_id" translatable="false">noticesAndErrors</string>
     <string name="notice_notification_channel_description">Shows notifications when something goes wrong.</string>
     <string name="notification_permission_not_granted">Notification permission not granted!</string>
-    <string name="app_notification_channel_name" translatable="false">Harbor</string>
+    <string name="app_notification_channel_name" translatable="false">Eden</string>
     <string name="app_notification_channel_id" translatable="false">Eden</string>
-    <string name="app_notification_channel_description">Harbor Switch emulator notifications</string>
-    <string name="app_notification_running">Harbor is Running</string>
+    <string name="app_notification_channel_description">Eden Switch emulator notifications</string>
+    <string name="app_notification_running">Eden is Running</string>
     <string name="seconds">Seconds</string>
 
     <!-- Spinbox strings -->
@@ -31,6 +31,59 @@
     <string name="overlay_grid_size">Grid Size</string>
     <string name="overlay_grid_size_description">Size of the grid cells in pixels</string>
     <string name="input_overlay_behavior">Behavior</string>
+    <string name="overlay_color">Change overlay color</string>
+    <string name="overlay_color_customize">Customize Overlay Color</string>
+    <string name="overlay_color_customize_summary">Modify the color of the on-screen controls</string>
+    <string name="overlay_color_section_create_use">Create/Use Overlays</string>
+    <string name="overlay_color_section_manage_files">Manage Overlay Files</string>
+    <string name="overlay_import_color_config">Import Color Config</string>
+    <string name="overlay_import_color_config_summary">Load a saved overlay color design from a .edenovl file</string>
+    <string name="overlay_export_color_config">Export Color Config</string>
+    <string name="overlay_export_color_config_summary">Save a custom overlay color design to a .edenovl file</string>
+    <string name="overlay_color_app_theme">App theme</string>
+    <string name="overlay_color_default">Original</string>
+    <string name="overlay_color_hex">Hex Color</string>
+    <string name="overlay_color_presets">Presets</string>
+    <string name="overlay_color_presets_summary">Use a pre-made design or look through your saved custom designs</string>
+    <string name="overlay_color_builtin_header">Pre-made Templates</string>
+    <string name="overlay_color_save_preset_hint">Save your custom design</string>
+    <string name="overlay_color_create_template">Custom Design</string>
+    <string name="overlay_color_create_template_summary">Set the base color and color for each button</string>
+    <string name="overlay_color_base">Base Color</string>
+    <string name="overlay_color_buttons">Buttons</string>
+    <string name="overlay_color_left_stick">Left Stick</string>
+    <string name="overlay_color_right_stick">Right Stick</string>
+    <string name="overlay_color_match_base">Use Base Color</string>
+    <string name="overlay_color_using_base">Using Base Color</string>
+    <string name="overlay_preset_applied">Preset \"%1$s\" applied</string>
+    <string name="overlay_preset_eden">Eden</string>
+    <string name="overlay_preset_joycon">Joy-Con</string>
+    <string name="overlay_preset_super_famicom">Super Famicom</string>
+    <string name="overlay_preset_snes">Super NES</string>
+    <string name="overlay_preset_gamecube">GameCube</string>
+    <string name="overlay_preset_save">Save preset</string>
+    <string name="overlay_preset_name">Preset Name</string>
+    <string name="overlay_preset_saved">Saved %1$s</string>
+    <string name="overlay_preset_saved_header">Saved</string>
+    <string name="overlay_preset_imported_one">Applied %1$s</string>
+    <string name="overlay_import_pick_one">Choose a design to import</string>
+    <string name="overlay_export_pick_one">Choose a design to export</string>
+    <string name="overlay_export_current">Current on-screen colors</string>
+    <string name="overlay_export_none">Nothing to export. Save a custom design first, or change colors away from a built-in preset.</string>
+    <string name="overlay_preset_same_as_builtin">These colors already match %1$s. Use Presets instead of saving a copy.</string>
+    <string name="overlay_preset_name_taken">That name matches a built-in preset. Choose a different name.</string>
+    <string name="overlay_preset_overwrite">Replace saved design?</string>
+    <string name="overlay_preset_overwrite_message">A design named \"%1$s\" is already saved. Replace it with this one?</string>
+    <string name="overlay_preset_overwrite_confirm">Replace</string>
+    <string name="overlay_preset_exported">Design exported</string>
+    <string name="overlay_preset_import_failed">Importing failed, check the file\'s syntax for errors</string>
+    <string name="overlay_import_edenovl_only">Only .edenovl files can be imported</string>
+    <string name="overlay_preset_delete">Delete Preset</string>
+    <string name="overlay_preset_delete_message">Delete %1$s? The colors on screen stay as they are.</string>
+    <string name="overlay_preset_nes">NES</string>
+    <string name="overlay_preset_famicom">Famicom</string>
+    <string name="overlay_stick_left_press">Left Stick Click</string>
+    <string name="overlay_stick_right_press">Right Stick Click</string>
     <string name="overlay_auto_hide">Overlay Auto Hide</string>
     <string name="overlay_auto_hide_description">Automatically hide the touch controls overlay after the specified time of inactivity.</string>
     <string name="enable_input_overlay_auto_hide">Enable Overlay Auto Hide</string>
@@ -193,11 +246,9 @@
     <string name="multiplayer_lobby_type">Lobby Type</string>
     <string name="multiplayer_room_name_error">Must be between 3 and 20 characters</string>
     <string name="multiplayer_required">Required</string>
-    <string name="multiplayer_token_required">Web Token required, go to Advanced Settings -> System -> Network</string>
     <string name="multiplayer_ip_error">Invalid IP format</string>
     <string name="multiplayer_username_error">Must be between 4–20 characters, and contain alphanumeric characters, periods, dashes, underscores, and spaces only</string>
     <string name="multiplayer_nickname_invalid">Username invalid, ensure it is set properly in System -> Network</string>
-    <string name="multiplayer_token_error">Must be 48 characters, and lowercase a-z only</string>
     <string name="multiplayer_port_error">Must be between 1 and 65535</string>
     <string name="cancel">Cancel</string>
     <string name="ok">Ok</string>
@@ -208,7 +259,7 @@
 
     <!-- Setup strings -->
     <string name="welcome">Welcome!</string>
-    <string name="welcome_description">Learn how to setup &lt;b>Harbor&lt;/b> and jump into emulation.</string>
+    <string name="welcome_description">Learn how to setup &lt;b>Eden&lt;/b> and jump into emulation.</string>
     <string name="get_started">Get started</string>
     <string name="keys">Keys</string>
     <string name="keys_description">Select your &lt;b>prod.keys&lt;/b> file with the button below.</string>
@@ -246,7 +297,7 @@
     <string name="home_settings">Settings</string>
     <string name="empty_gamelist">No files were found or no game directory has been selected yet.</string>
     <string name="manage_game_folders">Manage game folders</string>
-    <string name="select_games_folder_description">Allows Harbor to populate the games list</string>
+    <string name="select_games_folder_description">Allows Eden to populate the games list</string>
     <string name="add_games_warning">Skip selecting games folder?</string>
     <string name="add_games_warning_description">Games won\'t be displayed in the Games list if a folder isn\'t selected.</string>
     <string name="add_games_warning_help">https://yuzu-mirror.github.io/help/quickstart/#dumping-games</string>
@@ -365,7 +416,7 @@
     <string name="lossless_scaling_remove_description">Delete the installed Lossless.dll and its prepared shaders</string>
     <string name="lossless_scaling_remove_confirmation">Frame generation will stop working until you install Lossless.dll again. Your original file is not affected.</string>
     <string name="lossless_scaling_missing">Lossless.dll not installed</string>
-    <string name="lossless_scaling_missing_description">Install it from the Harbor menu › Frame generation to use frame generation.</string>
+    <string name="lossless_scaling_missing_description">Install it from Settings › Lossless Scaling to use frame generation.</string>
     <string name="lossless_scaling_locked">Close the game first</string>
     <string name="lossless_scaling_locked_description">Lossless.dll cannot be changed while a game is running.</string>
     <string name="lossless_scaling_remove_unavailable">Nothing to remove</string>
@@ -383,11 +434,11 @@
     <string name="settings_description">Configure emulator settings</string>
     <string name="search_recently_played">Recently played</string>
     <string name="search_recently_added">Recently added</string>
-    <string name="open_user_folder">Open Harbor folder</string>
-    <string name="open_user_folder_description">Manage Harbor\'s internal files</string>
+    <string name="open_user_folder">Open Eden folder</string>
+    <string name="open_user_folder_description">Manage Eden\'s internal files</string>
     <string name="app_settings_description">Modify the behavior and look of the app</string>
     <string name="no_file_manager">No file manager found</string>
-    <string name="notification_no_directory_link">Could not open Harbor directory</string>
+    <string name="notification_no_directory_link">Could not open Eden directory</string>
     <string name="notification_no_directory_link_description">Please locate the user folder with the file manager\'s side panel manually.</string>
     <string name="manage_save_data">Manage save data</string>
     <string name="manage_save_data_description">Save data found. Please select an option below.</string>
@@ -405,10 +456,10 @@
     <string name="firmware_installed_failure_description">Make sure the firmware nca files are at the root of the zip and try again.</string>
     <string name="firmware_uninstalled_failure">Firmware uninstallation failed</string>
     <string name="share_log">Share debug logs</string>
-    <string name="share_log_description">Share Harbor\'s log file to debug issues</string>
+    <string name="share_log_description">Share Eden\'s log file to debug issues</string>
     <string name="share_log_missing">No log file found</string>
     <string name="share_gpu_log">Share GPU logs</string>
-    <string name="share_gpu_log_description">Share Harbor\'s GPU log file to debug graphics issues</string>
+    <string name="share_gpu_log_description">Share Eden\'s GPU log file to debug graphics issues</string>
     <string name="share_gpu_log_missing">No GPU log file found</string>
     <string name="install_game_content">Install game content</string>
     <string name="install_game_content_description">Install game updates or DLC</string>
@@ -423,7 +474,7 @@
     <string name="install_game_content_help_link">https://yuzu-mirror.github.io/help/quickstart/#dumping-installed-updates</string>
     <string name="custom_driver_not_supported">Custom drivers not supported</string>
     <string name="custom_driver_not_supported_description">Custom driver loading isn\'t currently supported for this device.\nCheck this option again in the future to see if support was added!</string>
-    <string name="manage_yuzu_data">Manage Harbor data</string>
+    <string name="manage_yuzu_data">Manage Eden data</string>
     <string name="manage_yuzu_data_description">Import/export firmware, keys, user data, and more!</string>
     <string name="game_folders">Game folders</string>
     <string name="deep_scan">Deep scan</string>
@@ -483,22 +534,22 @@
     <string name="copied_to_clipboard">Copied to clipboard</string>
     <string name="about_app_description">An open-source Switch emulator</string>
     <string name="contributors">Contributors</string>
-    <string name="contributors_description">People who made Eden for Android, which Harbor is built on, possible</string>
+    <string name="contributors_description">People who made Eden for Android possible</string>
     <string name="contributors_link" translatable="false">https://git.eden-emu.dev/eden-emu/eden/activity/contributors</string>
-    <string name="licenses_description">Projects that make Harbor for Android possible</string>
+    <string name="licenses_description">Projects that make Eden for Android possible</string>
     <string name="build">Build</string>
     <string name="user_data">User data</string>
     <string name="user_data_description">Import/export all app data.\n\nWhen importing user data, all existing user data will be deleted!\n\nImporting data from Citron may cause issues. It\'s recommended to manually import all needed data.</string>
     <string name="exporting_user_data">Exporting user data…</string>
     <string name="importing_user_data">Importing user data…</string>
-    <string name="invalid_yuzu_backup">Invalid Harbor backup</string>
+    <string name="invalid_yuzu_backup">Invalid Eden backup</string>
     <string name="user_data_export_success">User data exported successfully</string>
     <string name="user_data_import_success">User data imported successfully</string>
     <string name="user_data_export_cancelled">Export cancelled</string>
     <string name="user_data_import_failed_description">Make sure the user data folders are at the root of the zip folder and contain a config file at config/config.ini and try again.</string>
     <string name="discord_link" translatable="false">https://discord.gg/HstXbPch7X</string>
     <string name="stoat_link" translatable="false">https://stt.gg/qKgFEAbH</string>
-    <string name="x_link" translatable="false">https://nitter.poast.org/edenemuofficial</string>
+    <string name="x_link" translatable="false">https://x.com/edenemuofficial</string>
     <string name="website_link" translatable="false">https://eden-emu.dev</string>
     <string name="github_link" translatable="false">https://git.eden-emu.dev/eden-emu</string>
 
@@ -542,8 +593,6 @@
     <string name="generate">Generate</string>
 
     <!-- Network settings strings -->
-    <string name="web_token">Web Token</string>
-    <string name="web_token_description">Web token used for creating public lobbies. It is a 48-character string containing only lowercase a-z.</string>
     <string name="web_username">Web Username</string>
     <string name="web_username_description">Username to be shown in multiplayer lobbies. It must be 4–20 characters, containing only alphanumeric characters, dashes, periods, underscores, and spaces.</string>
     <string name="network">Network</string>
@@ -593,10 +642,8 @@
     <string name="fast_gpu_time_description">Makes the game believe GPU work finishes faster than it does, so it stops lowering resolution and render distance to fit the Switch\'s clocks.</string>
     <string name="skip_cpu_inner_invalidation">Skip CPU Inner Invalidation</string>
     <string name="skip_cpu_inner_invalidation_description">Skips certain CPU-side cache invalidations during memory updates, reducing CPU usage and improving it\'s performance. This may cause glitches or crashes on some games.</string>
-    <string name="nce_invalidation_gpu_readback">GPU Readback Before NCE Invalidation</string>
-    <string name="nce_invalidation_gpu_readback_description">Temporary. Fix Ender Magnolia (and other UE titles) crashes. May reduce performance. Improvement in progress.</string>
     <string name="fix_bloom_effects">Fix Bloom Effects</string>
-    <string name="fix_bloom_effects_description">Reduces bloom blur in LA/EOW (Adreno A6XX - A7XX/ Turnip), removes bloom in Burnout. Warning: may cause graphical artifacts in other games.</string>
+    <string name="fix_bloom_effects_description">Removes bloom in Burnout.</string>
     <string name="emulate_bgr565">Emulate BGR565</string>
     <string name="emulate_bgr565_description">Fixes problems with inverted colors in games or strange artifacts or strange shadows.</string>
     <string name="rescale_hack">Enable Legacy Rescale Pass</string>
@@ -647,8 +694,6 @@
     <string name="renderer_api">API</string>
     <string name="renderer_debug">Graphics debugging</string>
     <string name="renderer_debug_description">Sets the graphics API to a slow debugging mode.</string>
-    <string name="turnip_geometry_subgroup_emulation">Turnip geometry subgroup emulation</string>
-    <string name="turnip_geometry_subgroup_emulation_description">On (default): geometry shaders on Turnip compile without subgroup operations. Off: they keep the GPU\'s subgroup operations, as before the 2026-10-24 sync. For A/B testing GPU hangs; takes effect on the next game start.</string>
     <string name="patch_old_qcom_drivers">BCn Texture Patching</string>
     <string name="patch_old_qcom_drivers_description">Override automatic BCn texture format detection on Adreno GPUs. Normally auto-detected based on Android version (enabled on API 28+).</string>
     <string name="fastmem">Fastmem</string>
@@ -659,7 +704,7 @@
     <string name="extended_logging">Enable extended logging</string>
     <string name="extended_logging_description">Increases the maximum log file size from 100 MiB to 1 GiB.</string>
     <string name="log_filter">Log filter</string>
-    <string name="log_filter_description">Controls Harbor\'s log categories. Example: *:Info Service.LM:Debug</string>
+    <string name="log_filter_description">Controls Eden\'s log categories. Example: *:Info Service.LM:Debug</string>
 
     <!-- GPU Logging strings -->
     <string name="gpu_logging_header">GPU Logging</string>
@@ -844,6 +889,14 @@
     <string name="preferences_graphics">Graphics</string>
     <string name="preferences_graphics_description">Accuracy level, resolution, shader cache</string>
     <string name="quick_settings">Quick Settings</string>
+    <string name="cheats">Cheats</string>
+    <string name="enable_all_cheats">Enable All Cheats</string>
+    <string name="disable_all_cheats">Disable All Cheats</string>
+    <string name="unnamed_cheat">Unnamed Cheat</string>
+    <string name="cheat_submenu_expanded">Expanded</string>
+    <string name="cheat_submenu_collapsed">Collapsed</string>
+    <string name="enable_cheats_by_default">Enable cheats by default</string>
+    <string name="enable_cheats_by_default_description">Enable regular cheats when a game starts</string>
     <string name="enable_quick_settings">Enable Quick Settings</string>
     <string name="enable_quick_settings_description">Allow access to quick settings menu via swipe and menu button</string>
     <string name="preferences_audio">Audio</string>
@@ -908,7 +961,7 @@
     <string name="clear_shader_cache_warning_description">You will experience more stuttering as the shader cache regenerates</string>
     <string name="cleared_shaders_successfully">Cleared shaders successfully</string>
     <string name="driver_shader_wipe_dialog_title">Shaders Cleared</string>
-    <string name="driver_shader_wipe_dialog_message">Harbor has automatically cleared all shader caches to maintain Vulkan pipeline validation. This is required when switching GPU drivers to prevent crashes and graphical corruption. You may experience some stuttering as shaders rebuild.</string>
+    <string name="driver_shader_wipe_dialog_message">Eden has automatically cleared all shader caches to maintain Vulkan pipeline validation. This is required when switching GPU drivers to prevent crashes and graphical corruption. You may experience some stuttering as shaders rebuild.</string>
     <string name="addons_game">Addons: %1$s</string>
     <string name="save_data">Save data</string>
     <string name="save_data_description">Manage save data specific to this game</string>
@@ -1312,7 +1365,7 @@
 
     <!-- Static Themes -->
     <string name="static_theme_color">Theme Color</string>
-    <string name="eden_theme">Harbor</string>
+    <string name="eden_theme">Eden</string>
     <string name="violet">Violet</string>
     <string name="blue">Blue</string>
     <string name="cyan">Cyan</string>
@@ -1422,7 +1475,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     </string>
     <string name="license_dynarmic" translatable="false">Dynarmic</string>
     <string name="license_dynarmic_description" translatable="false">An ARM dynamic recompiler</string>
-    <string name="license_dynarmic_link" translatable="false">https://github.com/merryhime/dynarmic</string>
+    <string name="license_dynarmic_link" translatable="false">https://git.eden-emu.dev/eden-emu/dynarmic</string>
     <string name="license_dynarmic_copyright" translatable="false">Copyright © 2017 merryhime</string>
     <string name="license_dynarmic_text" translatable="false">
 Permission to use, copy, modify, and/or distribute this software for
@@ -1888,5 +1941,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="external_content">External Content</string>
     <string name="add_folders">Add Folder</string>
     <string name="percent">%1$d%%</string>
+
+    <string name="openpak_badge_version_wrong">Version mismatch</string>
+    <string name="openpak_badge_online">%1$d online</string>
+    <string name="openpak_badge_unsupported">No online support</string>
 
 </resources>

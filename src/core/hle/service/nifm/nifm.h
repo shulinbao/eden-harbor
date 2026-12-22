@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator
@@ -21,12 +21,10 @@ void LoopProcess(Core::System& system);
 
 class IGeneralService final : public ServiceFramework<IGeneralService> {
 public:
-    explicit IGeneralService(Core::System& system_, bool privileged = false);
+    explicit IGeneralService(Core::System& system_);
     ~IGeneralService() override;
 
 private:
-    void SetWowlDelayedWakeTime(HLERequestContext& ctx);
-    void SetWowlTcpKeepAliveTimeout(HLERequestContext& ctx);
     void GetClientId(HLERequestContext& ctx);
     void CreateScanRequest(HLERequestContext& ctx);
     void CreateRequest(HLERequestContext& ctx);
@@ -46,7 +44,6 @@ private:
     void SetEthernetCommunicationEnabled(HLERequestContext& ctx);
     void IsEthernetCommunicationEnabled(HLERequestContext& ctx);
     void IsAnyInternetRequestAccepted(HLERequestContext& ctx);
-    void NotifyConnectionStateChanged(HLERequestContext& ctx);
     void IsAnyForegroundRequestAccepted(HLERequestContext& ctx);
     void GetSsidListVersion(HLERequestContext& ctx);
     void GetScanDataV2(HLERequestContext& ctx);
@@ -54,10 +51,6 @@ private:
     void SetBackgroundRequestEnabled(HLERequestContext& ctx);
     void GetCurrentAccessPoint(HLERequestContext& ctx);
     void GetScanDataV3(HLERequestContext& ctx);
-    void SetExclusiveClient(HLERequestContext& ctx);
-    void SetDefaultIpSetting(HLERequestContext& ctx);
-    void SetWirelessCommunicationEnabledForTest(HLERequestContext& ctx);
-    void SetEthernetCommunicationEnabledForTest(HLERequestContext& ctx);
 };
 
 } // namespace Service::NIFM

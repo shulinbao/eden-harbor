@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include "hid_core/hid_core.h"
 
 #ifdef HAS_OPENGL
 #include <glad/glad.h>
@@ -52,8 +53,8 @@
 #include "common/settings_input.h"
 #include "core/core.h"
 #include "core/cpu_manager.h"
-#include "core/frontend/framebuffer_layout.h"
-#include "core/frontend/graphics_context.h"
+#include "common/frontend/framebuffer_layout.h"
+#include "common/frontend/graphics_context.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/drivers/mouse.h"
 #include "input_common/drivers/tas_input.h"
@@ -63,7 +64,6 @@
 #include "video_core/gpu.h"
 #include "video_core/renderer_base.h"
 #include "yuzu/bootmanager.h"
-#include "yuzu/harbor_desktop.h"
 #include "yuzu/main_window.h"
 
 #include "qt_common/render/context.h"
@@ -132,7 +132,8 @@ GRenderWindow::GRenderWindow(MainWindow* parent,
     strict_context_required = QGuiApplication::platformName() == QStringLiteral("wayland") ||
                               QGuiApplication::platformName() == QStringLiteral("wayland-egl");
 
-    connect(this, &GRenderWindow::FirstFrameDisplayed, parent, &MainWindow::OnLoadComplete);
+    connect(this, &GRenderWindow::FirstFrameDisplayed, parent, &MainWindow::OnLoadComplete,
+            Qt::QueuedConnection);
     connect(this, &GRenderWindow::ExecuteProgramSignal, parent, &MainWindow::OnExecuteProgram,
             Qt::QueuedConnection);
     connect(this, &GRenderWindow::ExitSignal, parent, &MainWindow::OnExit, Qt::QueuedConnection);
@@ -155,6 +156,9 @@ void GRenderWindow::Exit() {
 }
 
 GRenderWindow::~GRenderWindow() {
+    if (QtCommon::system)
+        QtCommon::system->HIDCore().UnloadInputDevices();
+
     input_subsystem->Shutdown();
 }
 
@@ -179,11 +183,6 @@ bool GRenderWindow::IsShown() const {
     return !isMinimized();
 }
 
-// On Qt 5.0+, this correctly gets the size of the framebuffer (pixels).
-//
-// Older versions get the window size (density independent pixels),
-// and hence, do not support DPI scaling ("retina" displays).
-// The result will be a viewport that is smaller than the extent of the window.
 void GRenderWindow::OnFramebufferSizeChanged() {
     // Screen changes potentially incur a change in screen DPI, hence we should update the
     // framebuffer size
@@ -792,16 +791,12 @@ void GRenderWindow::ReleaseRenderTarget() {
     main_context.reset();
 }
 
-void GRenderWindow::CaptureScreenshot(const QString& screenshot_path,
-                                      std::function<void(bool)> done) {
+void GRenderWindow::CaptureScreenshot(const QString& screenshot_path) {
     auto& renderer = QtCommon::system->Renderer();
 
     if (renderer.IsScreenshotPending()) {
         LOG_WARNING(Render,
                     "A screenshot is already requested or in progress, ignoring the request");
-        if (done) {
-            done(false);
-        }
         return;
     }
 
@@ -829,14 +824,8 @@ void GRenderWindow::CaptureScreenshot(const QString& screenshot_path,
             if (screenshot_image.mirrored(false, invert_y).save(screenshot_path)) {
 #endif
                 LOG_INFO(Frontend, "Screenshot saved to \"{}\"", std_screenshot_path);
-                if (done) {
-                    done(true);
-                }
             } else {
                 LOG_ERROR(Frontend, "Failed to save screenshot to \"{}\"", std_screenshot_path);
-                if (done) {
-                    done(false);
-                }
             }
         },
         layout);
@@ -853,7 +842,7 @@ void GRenderWindow::OnMinimalClientAreaChangeRequest(std::pair<u32, u32> minimal
 bool GRenderWindow::InitializeOpenGL() {
 #ifdef HAS_OPENGL
     if (!QOpenGLContext::supportsThreadedOpenGL()) {
-        HarborDesktop::Warning(this, tr("OpenGL not available!"),
+        QMessageBox::warning(this, tr("OpenGL not available!"),
                              tr("OpenGL shared contexts are not supported."));
         return false;
     }
@@ -870,8 +859,8 @@ bool GRenderWindow::InitializeOpenGL() {
 
     return true;
 #else
-    HarborDesktop::Warning(this, tr("OpenGL not available!"),
-                         tr("Harbor has not been compiled with OpenGL support."));
+    QMessageBox::warning(this, tr("OpenGL not available!"),
+                         tr("Eden has not been compiled with OpenGL support."));
     return false;
 #endif
 }

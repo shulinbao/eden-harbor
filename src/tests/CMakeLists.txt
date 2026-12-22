@@ -17,30 +17,21 @@ add_executable(tests
     common/undefined_fix.cpp
     common/unique_function.cpp
     core/core_timing.cpp
-    core/hle_ipc_domain.cpp
-    core/nce_patcher_reach.cpp
-    core/pico_park.cpp
+    core/file_sys/nca_metadata.cpp
+    core/file_sys/program_metadata.cpp
+    core/loader/extracted_nsp.cpp
     core/internal_network/network.cpp
     video_core/memory_tracker.cpp
-    video_core/render_pass_attachment.cpp
-    video_core/memory_budget.cpp
     input_common/calibration_configuration_job.cpp
 )
 
 create_target_directory_groups(tests)
 
 target_link_libraries(tests PRIVATE common core input_common video_core)
-target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2WithMain Threads::Threads)
+target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2WithMain
+    Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
 
 add_test(NAME tests COMMAND tests)
-
-add_executable(texture_cache_stride_selftest
-    video_core/texture_cache_stride.cpp
-    ../harbor_setup/vma_impl.cpp
-)
-set_source_files_properties(../harbor_setup/vma_impl.cpp PROPERTIES COMPILE_OPTIONS -w)
-target_link_libraries(texture_cache_stride_selftest PRIVATE common core video_core)
-add_test(NAME texture_cache_stride_selftest COMMAND texture_cache_stride_selftest)
 
 # needed for vma
 if (NOT MSVC)
@@ -50,3 +41,5 @@ if (NOT MSVC)
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
 endif()
+
+include(core/mods/duo_tests.cmake) # Eden Duo: dual-screen runtime tests

@@ -7,7 +7,7 @@
 #include <QPainter>
 #include <QTableWidget>
 #include <QTextEdit>
-#include <fmt/ranges.h>
+#include <format>
 #include "dep_hashes.h"
 #include "ui_deps_dialog.h"
 #include "yuzu/deps_dialog.h"
@@ -15,7 +15,7 @@
 DepsDialog::DepsDialog(QWidget* parent) : QDialog(parent), ui{std::make_unique<Ui::DepsDialog>()} {
     ui->setupUi(this);
 
-    constexpr int rows = (int)Common::dep_hashes.size();
+    constexpr int rows = (int)Common::dep_versions.size();
     ui->tableDeps->setRowCount(rows);
 
     QStringList labels;
@@ -28,10 +28,10 @@ DepsDialog::DepsDialog(QWidget* parent) : QDialog(parent), ui{std::make_unique<U
 
     for (int i = 0; i < rows; ++i) {
         const std::string name = Common::dep_names.at(i);
-        const std::string sha = Common::dep_hashes.at(i);
+        const std::string sha = Common::dep_versions.at(i);
         const std::string url = Common::dep_urls.at(i);
 
-        std::string dependency = fmt::format("<a href=\"{}\">{}</a>", url, name);
+        std::string dependency = std::format("<a href=\"{}\">{}</a>", url, name);
 
         QTableWidgetItem* nameItem = new QTableWidgetItem(QString::fromStdString(dependency));
         QTableWidgetItem* shaItem = new QTableWidgetItem(QString::fromStdString(sha));

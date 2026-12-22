@@ -48,11 +48,18 @@ public:
                    MemoryAllocator& memory_allocator,
                    Scheduler& scheduler,
                    Swapchain& swapchain,
-                   vk::SurfaceKHR& surface);
+                   vk::SurfaceKHR& surface,
+                   bool allow_present_thread = true,
+                   bool force_present_thread = false);
     ~PresentManager();
 
     /// Returns the last used presentation frame
     Frame* GetRenderFrame();
+
+    /// Returns a ready presentation frame without waiting, or nullptr when every frame is still
+    /// queued/in flight. Auxiliary outputs use this so a stalled secondary surface cannot apply
+    /// backpressure to the primary renderer.
+    Frame* TryGetRenderFrame();
 
     /// Pushes a frame for presentation
     void Present(Frame* frame);

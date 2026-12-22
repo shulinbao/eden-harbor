@@ -12,7 +12,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <type_traits>
 #include <vector>
 #include <boost/container/static_vector.hpp>
@@ -77,11 +76,6 @@ public:
      */
     virtual Result HandleSyncRequest(Kernel::KServerSession& session,
                                      HLERequestContext& context) = 0;
-
-    /// The name the handler answers to, for diagnostics.
-    virtual std::string_view NameForLog() const {
-        return "?";
-    }
 
 protected:
     Kernel::KernelCore& kernel;
@@ -358,14 +352,6 @@ public:
         outgoing_domain_objects.emplace_back(std::move(object));
     }
 
-    void SetDomainObjectByteOffset(u32 byte_offset) {
-        domain_byte_offset = byte_offset;
-    }
-
-    [[nodiscard]] std::optional<u32> GetDomainObjectByteOffset() const {
-        return domain_byte_offset;
-    }
-
     template <typename T>
     std::shared_ptr<T> GetDomainHandler(std::size_t index) const {
         return std::static_pointer_cast<T>(GetManager()->DomainHandler(index).lock());
@@ -443,14 +429,7 @@ private:
     u32 data_payload_offset{};
     u32 handles_offset{};
     u32 domain_offset{};
-    std::optional<u32> domain_byte_offset{};
     bool is_deferred = false;
 };
-
-/// Writes outgoing CMIF domain object IDs into `cmd_buf` starting at `byte_offset` (which may be
-/// unaligned when `out_raw_size` is not a multiple of 4 bytes) and expands `write_size` in words
-/// so the trailing byte of the last ID is included in the reply written back to guest TLS.
-void WriteDomainObjectIds(std::span<u32> cmd_buf, u32 byte_offset, std::span<const u32> object_ids,
-                          u32& write_size);
 
 } // namespace Service

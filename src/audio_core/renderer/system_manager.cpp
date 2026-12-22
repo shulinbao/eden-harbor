@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
@@ -8,15 +8,13 @@
 
 #include "audio_core/adsp/adsp.h"
 #include "audio_core/audio_core.h"
+#include "audio_core/host.h"
 #include "audio_core/renderer/system_manager.h"
-#include "audio_core/sink/sink_stream.h"
 #include "common/thread.h"
-#include "core/core.h"
-#include "core/core_timing.h"
 
 namespace AudioCore::Renderer {
 
-SystemManager::SystemManager(Core::System& core_)
+SystemManager::SystemManager(Host& core_)
     : core{core_}, audio_renderer{core.AudioCore().ADSP().AudioRenderer()} {}
 
 SystemManager::~SystemManager() {
@@ -29,7 +27,7 @@ void SystemManager::InitializeUnsafe() {
         audio_renderer.Start();
         thread = std::jthread([this](std::stop_token stop_token) {
             Common::SetCurrentThreadName("AudioRenderSystemManager");
-            ::AudioCore::Sink::SetAudioThreadPriority(Common::ThreadPriority::High);
+            Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
             while (active && !stop_token.stop_requested()) {
                 {
                     std::scoped_lock l{mutex1};

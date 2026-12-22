@@ -6,8 +6,13 @@
 
 #include "common/android/android_common.h"
 #include "core/core.h"
+#include "core/file_sys/card_image.h"
+#include "core/file_sys/content_archive.h"
 #include "core/file_sys/fs_filesystem.h"
+#include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/patch_manager.h"
+#include "core/file_sys/registered_cache.h"
+#include "core/file_sys/submission_package.h"
 #include "core/loader/loader.h"
 #include "core/loader/nro.h"
 #include "native.h"
@@ -17,10 +22,67 @@ struct RomMetadata {
     u64 programId;
     std::string developer;
     std::string version;
+    u32 titleVersion;
     std::vector<u8> icon;
+    std::vector<u8> banner;
+    std::vector<u8> logo;
     bool isHomebrew;
 };
 static ::Common::unordered_map<std::string, RomMetadata> m_rom_metadata_cache;
+
+/// The CNMT title version (u32) of the applied update, else the base, for a game the list reads
+/// straight from a file. Mirrors acc.cpp's GetBaasAccountManagerForApplication CNMT fallback: it
+/// walks the container's Meta NCA (update first, then base) and parses its `.cnmt`.
+static u32 ReadTitleVersionFromFile(const FileSys::VirtualFile& file, u64 program_id) {
+    const auto read_meta = [program_id](FileSys::NSP& nsp) -> u32 {
+        const auto ncas = nsp.GetNCAs();
+        for (const u64 candidate : {FileSys::GetUpdateTitleID(program_id), program_id}) {
+            const auto it = ncas.find(candidate);
+            if (it == ncas.end()) {
+                continue;
+            }
+            for (const auto& [type_key, nca] : it->second) {
+                if (type_key.second != FileSys::ContentRecordType::Meta) {
+                    continue;
+                }
+                const auto subdirs = nca->GetSubdirectories();
+                if (subdirs.empty()) {
+                    continue;
+                }
+                for (const auto& inner : subdirs[0]->GetFiles()) {
+                    if (inner->GetExtension() != "cnmt") {
+                        continue;
+                    }
+                    const FileSys::CNMT cnmt(inner);
+                    if (cnmt.GetTitleID() == candidate && cnmt.GetTitleVersion() != 0) {
+                        return cnmt.GetTitleVersion();
+                    }
+                }
+            }
+        }
+        return 0;
+    };
+
+    {
+        FileSys::NSP nsp(file, program_id);
+        if (nsp.GetStatus() == Loader::ResultStatus::Success) {
+            if (const u32 version = read_meta(nsp); version != 0) {
+                return version;
+            }
+        }
+    }
+    {
+        FileSys::XCI xci(file, program_id);
+        if (xci.GetStatus() == Loader::ResultStatus::Success) {
+            if (const auto secure = xci.GetSecurePartitionNSP(); secure) {
+                if (const u32 version = read_meta(*secure); version != 0) {
+                    return version;
+                }
+            }
+        }
+    }
+    return 0;
+}
 
 static RomMetadata CacheRomMetadata(const std::string& path) {
     auto& instance = EmulationSession::GetInstance();
@@ -30,12 +92,36 @@ static RomMetadata CacheRomMetadata(const std::string& path) {
         loader->ReadTitle(entry.title);
         loader->ReadProgramId(entry.programId);
         loader->ReadIcon(entry.icon);
+        loader->ReadBanner(entry.banner);
+        loader->ReadLogo(entry.logo);
 
         const FileSys::PatchManager pm{
             entry.programId,
             instance.System().GetFileSystemController(),
             instance.System().GetContentProvider()
         };
+        // aauth needs the CNMT title version (u32) of the version the emulator will actually run:
+        // the applied update first (a separate [UPD] file in the load dir, NAND, or SDMC), then the
+        // packed update in the container, then the base. GetPatches returns the Update patches with
+        // their CNMT numeric_version in the same priority order the emulator applies them, so the
+        // first enabled Update patch is the applied one.
+        entry.titleVersion = 0;
+        {
+            FileSys::VirtualFile update_raw;
+            loader->ReadUpdateRaw(update_raw);
+            for (const auto& patch : pm.GetPatches(update_raw)) {
+                if (patch.type == FileSys::PatchType::Update && patch.enabled &&
+                    patch.numeric_version != 0) {
+                    entry.titleVersion = patch.numeric_version;
+                    break;
+                }
+            }
+        }
+        if (entry.titleVersion == 0) {
+            // No separate update: the container's packed update, else the base's Meta NCA CNMT.
+            entry.titleVersion = ReadTitleVersionFromFile(file, entry.programId);
+        }
+
         const auto control = pm.GetControlMetadata();
 
         if (control.first != nullptr) {
@@ -76,7 +162,9 @@ jboolean Java_org_yuzu_yuzu_1emu_utils_GameMetadata_getIsValid(JNIEnv* env, jobj
             auto const file_type = loader->GetFileType();
             if (file_type == Loader::FileType::Unknown || file_type == Loader::FileType::Error)
                 return false;
-            if ((file_type == Loader::FileType::NSP || file_type == Loader::FileType::XCI) && !Loader::IsBootableGameContainer(file, file_type))
+            if ((file_type == Loader::FileType::NSP || file_type == Loader::FileType::XCI ||
+                 file_type == Loader::FileType::NSZ || file_type == Loader::FileType::XCZ) &&
+                !Loader::IsBootableGameContainer(file, file_type))
                 return false;
             u64 program_id = 0;
             return loader->ReadProgramId(program_id) == Loader::ResultStatus::Success;
@@ -101,11 +189,33 @@ jstring Java_org_yuzu_yuzu_1emu_utils_GameMetadata_getVersion(JNIEnv* env, jobje
     return Common::Android::ToJString(env, GetRomMetadata(Common::Android::GetJString(env, jpath), jreload).version);
 }
 
+jlong Java_org_yuzu_yuzu_1emu_utils_GameMetadata_getTitleVersion(JNIEnv* env, jobject obj, jstring jpath) {
+    const std::string path = Common::Android::GetJString(env, jpath);
+    if (const auto it = m_rom_metadata_cache.find(path); it != m_rom_metadata_cache.end()) {
+        return static_cast<jlong>(it->second.titleVersion);
+    }
+    return static_cast<jlong>(CacheRomMetadata(path).titleVersion);
+}
+
 jbyteArray Java_org_yuzu_yuzu_1emu_utils_GameMetadata_getIcon(JNIEnv* env, jobject obj, jstring jpath) {
     auto icon_data = GetRomMetadata(Common::Android::GetJString(env, jpath)).icon;
     jbyteArray icon = env->NewByteArray(jsize(icon_data.size()));
     env->SetByteArrayRegion(icon, 0, env->GetArrayLength(icon), reinterpret_cast<jbyte*>(icon_data.data()));
     return icon;
+}
+
+jbyteArray Java_org_yuzu_yuzu_1emu_utils_GameMetadata_getBanner(JNIEnv* env, jobject obj, jstring jpath) {
+    auto banner_data = GetRomMetadata(Common::Android::GetJString(env, jpath)).banner;
+    jbyteArray banner = env->NewByteArray(jsize(banner_data.size()));
+    env->SetByteArrayRegion(banner, 0, env->GetArrayLength(banner), reinterpret_cast<jbyte*>(banner_data.data()));
+    return banner;
+}
+
+jbyteArray Java_org_yuzu_yuzu_1emu_utils_GameMetadata_getLogo(JNIEnv* env, jobject obj, jstring jpath) {
+    auto logo_data = GetRomMetadata(Common::Android::GetJString(env, jpath)).logo;
+    jbyteArray logo = env->NewByteArray(jsize(logo_data.size()));
+    env->SetByteArrayRegion(logo, 0, env->GetArrayLength(logo), reinterpret_cast<jbyte*>(logo_data.data()));
+    return logo;
 }
 
 jboolean Java_org_yuzu_yuzu_1emu_utils_GameMetadata_getIsHomebrew(JNIEnv* env, jobject obj, jstring jpath) {

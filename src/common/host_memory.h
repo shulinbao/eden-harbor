@@ -54,10 +54,6 @@ public:
 
     void ClearBackingRegion(size_t physical_offset, size_t length, u32 fill_value);
 
-    /// Gives the host pages behind a free backing region back to the host; the region reads as
-    /// zeros afterwards. A no-op where the platform cannot do it.
-    void DecommitBackingRegion(size_t physical_offset, size_t length);
-
     [[nodiscard]] u8* BackingBasePointer() noexcept {
         return backing_base;
     }
@@ -90,8 +86,6 @@ private:
     size_t virtual_base_offset{};
     // Windows requires it for kernels whom lack proper support for some functions!
     bool fallback_buffer{false};
-    /// Set once EnableDirectMappedAddress has made virtual offsets absolute host addresses.
-    bool direct_mapped{false};
 };
 
 } // namespace Common

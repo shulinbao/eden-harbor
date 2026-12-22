@@ -114,13 +114,6 @@ public:
     /// Close all active services in use by the kernel instance.
     void CloseServices();
 
-    /// Host threads that call into the kernel from outside the guest scheduler (am's event
-    /// observer) register how to stop them here. CloseServices runs every stop first, while the
-    /// kernel is still whole: such a thread's owner lives on a guest service thread that never
-    /// resumes after the cores shut down, so its destructor cannot be relied on.
-    u64 AddHostThreadStop(std::function<void()> stop);
-    void RemoveHostThreadStop(u64 id);
-
     /// Retrieves a shared pointer to the system resource limit instance.
     const KResourceLimit* GetSystemResourceLimit() const;
 
@@ -139,6 +132,15 @@ public:
 
     /// Retrieves a const pointer to the application process.
     const KProcess* ApplicationProcess() const;
+
+    /// Captures an owning reference to the application process under the identity lock.
+    KScopedAutoObject<KProcess> RetainApplicationProcess(u64* owner_epoch = nullptr);
+
+    /// Checks application identity while an independently retained process keeps it alive.
+    bool IsApplicationProcess(const KProcess* process) const;
+
+    /// Checks that no application transition occurred since the owning reference was captured.
+    bool IsApplicationProcess(const KProcess* process, u64 owner_epoch) const;
 
     /// Retrieves the process with the given process ID, or a null object.
     KScopedAutoObject<KProcess> GetProcessByProcessId(u64 process_id);
@@ -225,11 +227,6 @@ public:
     std::jthread RunOnHostCoreProcess(std::string&& process_name, std::function<void()> func);
 
     std::jthread RunOnHostCoreThread(std::string&& thread_name, std::function<void()> func);
-
-    /// [OpenPak] Runs func on a host thread that the kernel sees as a dummy thread of `process`
-    /// (for an IPC request sent on that process's behalf, see core/openpak/guest_client.h).
-    std::jthread RunOnHostThreadOfProcess(KProcess* process, std::string&& thread_name,
-                                          std::function<void()> func);
 
     /// Gets global data for KObjectName.
     KObjectNameGlobalData& ObjectNameGlobalData();

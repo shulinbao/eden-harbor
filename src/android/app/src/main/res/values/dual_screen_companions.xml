@@ -1,0 +1,115 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <!-- Published companions as of Eden Duo 1.4.0 (2026-11-15), used before the first online catalog refresh. -->
+    <string-array name="dual_screen_supported_title_ids" translatable="false">
+        <item>01005CA01580E000</item>
+        <item>010093801237C000</item>
+        <item>01006BB00C6F0000</item>
+        <item>0100152000022000</item>
+        <item>010015100B514000</item>
+        <item>01006F8002326000</item>
+        <item>010055D009F78000</item>
+        <item>010021C000B6A000</item>
+        <item>0100000011D90000</item>
+        <item>010018E011D92000</item>
+        <item>0100F9F00C696000</item>
+        <item>01003E601E324000</item>
+        <item>0100C510166F0000</item>
+        <item>01001B300B9BE000</item>
+        <item>010086500D3C8000</item>
+        <item>0100C2901153C000</item>
+        <item>0100D04004176000</item>
+        <item>01007EF00011E000</item>
+        <item>0100BA4026E94000</item>
+        <item>0100000000010000</item>
+        <item>01008CF01BAAC000</item>
+        <item>010097F018538000</item>
+        <item>0100DCD01525A000</item>
+        <item>0100A6301214E000</item>
+        <item>01005270232F2000</item>
+        <item>0100ABF008968000</item>
+        <item>01008DB008C2C000</item>
+        <item>01002E7016C46000</item>
+        <item>01006B601380E000</item>
+        <item>0100B63016916000</item>
+        <item>0100A0F00DA68000</item>
+        <item>010099A00BC1E000</item>
+        <item>01002DA013484000</item>
+        <item>01001F5010DFA000</item>
+        <item>0100453019AA8000</item>
+        <item>010065301A2E0000</item>
+        <item>0100F43008C44000</item>
+        <item>0100606026F12000</item>
+        <item>0100F2C0115B6000</item>
+        <item>010062E01FE0C000</item>
+        <item>01003D200BAA2000</item>
+        <item>01006D0017F7A000</item>
+        <item>010012101468C000</item>
+        <item>010074F013262000</item>
+        <item>0100AA001415E000</item>
+        <item>0100A00019DE0000</item>
+        <item>0100755017EE0000</item>
+        <item>01004D300C5AE000</item>
+        <item>010035F022078000</item>
+        <item>01000EA014150000</item>
+        <item>01006B7014156000</item>
+        <item>01002E2014158000</item>
+        <item>01004B301415A000</item>
+        <item>0100AA201415C000</item>
+        <item>01006E001823C000</item>
+    </string-array>
+
+    <style name="Widget.Eden.DualScreenBadge" parent="">
+        <item name="android:layout_width">28dp</item>
+        <item name="android:layout_height">28dp</item>
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:layout_marginEnd">6dp</item>
+        <item name="android:padding">4dp</item>
+        <item name="android:background">@drawable/dual_screen_badge_background</item>
+        <item name="android:src">@drawable/ic_dual_screen</item>
+        <item name="android:tint">?attr/colorOnPrimaryContainer</item>
+        <item name="android:visibility">gone</item>
+        <item name="android:elevation">2dp</item>
+    </style>
+    <string name="dual_screen_download_available">%1$s: dual-screen companion available to download</string>
+    <string name="dual_screen_update_available">%1$s: dual-screen companion update available</string>
+    <style name="Widget.Eden.DualScreenDownload" parent="">
+        <item name="android:layout_width">16dp</item>
+        <item name="android:layout_height">16dp</item>
+        <item name="android:padding">2dp</item>
+        <item name="android:background">@drawable/dual_screen_download_background</item>
+        <item name="android:src">@drawable/ic_companion_download</item>
+        <item name="android:tint">@android:color/white</item>
+        <item name="android:visibility">gone</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:elevation">3dp</item>
+    </style>
+    <color name="dual_screen_badge_current">#2E7D32</color>
+    <color name="dual_screen_badge_available">#1565C0</color>
+    <dimen name="dual_screen_fetch_option_spacing">8dp</dimen>
+
+    <!-- The library's "not in your library" section (UnownedCompanionGamesAdapter). -->
+    <item name="companion_cover_title" type="id" />
+    <item name="companion_unowned_toggle" type="id" />
+    <item name="companion_unowned_tile_type" type="id" />
+    <color name="companion_unowned_fallback">#28282C</color>
+    <color name="companion_unowned_glyph">#96969B</color>
+    <color name="companion_unowned_title">#A0A0A0</color>
+    <color name="companion_unowned_header">#C8C8C8</color>
+    <color name="companion_unowned_credit">#8C8C8C</color>
+    <color name="companion_unowned_divider">#33FFFFFF</color>
+    <!-- Space under the section header; with the tile card insets about the H2 mockup gap
+         (normal gap + 30 px at the Thor 1080p screen). -->
+    <dimen name="companion_unowned_header_gap">8dp</dimen>
+    <style name="Widget.Eden.UnownedChip" parent="">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/companion_unowned_chip_background</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:paddingVertical">2dp</item>
+        <item name="android:text">@string/companion_unowned_chip</item>
+        <item name="android:textColor">@android:color/white</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:elevation">2dp</item>
+    </style>
+</resources>

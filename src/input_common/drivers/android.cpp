@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <format>
 #include <set>
 #include <common/settings_input.h>
 #include <common/thread.h>
@@ -18,6 +19,7 @@ Android::Android(std::string input_engine_) : InputEngine(std::move(input_engine
     vibration_thread = std::jthread([this](std::stop_token token) {
         Common::SetCurrentThreadName("Android_Vibration");
         auto env = Common::Android::GetEnvForThread();
+        Common::SetCurrentThreadName("Android_Vibration"); // Eden Duo: ART renames on attach
         using namespace std::chrono_literals;
         while (!token.stop_requested()) {
             SendVibrations(env, token);
@@ -97,7 +99,7 @@ std::vector<Common::ParamPackage> Android::GetInputDevices() const {
         auto name_object = static_cast<jstring>(
             env->CallObjectMethod(value, Common::Android::GetYuzuDeviceGetName()));
         const std::string name =
-            fmt::format("{} {}", Common::Android::GetJString(env, name_object), key.port);
+            std::format("{} {}", Common::Android::GetJString(env, name_object), key.port);
         devices.emplace_back(Common::ParamPackage{
             {"engine", GetEngineName()},
             {"display", std::move(name)},
@@ -358,10 +360,19 @@ PadIdentifier Android::GetIdentifier(const std::string& guid, size_t port) const
 
 void Android::SendVibrations(JNIEnv* env, std::stop_token token) {
     VibrationRequest request = vibration_queue.PopWait(token);
+    if (token.stop_requested()) {
+        return; // Eden Duo: PopWait returned an empty request, not a popped one
+    }
     auto device = input_devices.find(request.identifier);
     if (device != input_devices.end()) {
         float average_intensity = static_cast<float>(
             (request.vibration.high_amplitude + request.vibration.low_amplitude) / 2.0);
+        // Eden Duo: games stream the same rumble every frame; only cross JNI on a change.
+        auto& last = last_vibration_intensity[request.identifier];
+        if (last == average_intensity) {
+            return;
+        }
+        last = average_intensity;
         env->CallVoidMethod(device->second, Common::Android::GetYuzuDeviceVibrate(),
                             average_intensity);
     }

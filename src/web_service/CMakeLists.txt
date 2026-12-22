@@ -6,19 +6,14 @@
 
 add_library(web_service STATIC
     announce_room_json.cpp
-    announce_room_json.h
-    verify_login.cpp
-    verify_login.h
-    verify_user_jwt.cpp
-    verify_user_jwt.h
-    web_backend.cpp
-    web_backend.h
-    web_result.h
-)
+    web_backend.cpp)
+
+target_sources(web_service PUBLIC
+    FILE_SET web_service_modules TYPE CXX_MODULES
+    FILES announce_room_json.ixx web_backend.ixx module.ixx)
 
 create_target_directory_groups(web_service)
-target_include_directories(web_service PUBLIC ${cpp-jwt_SOURCE_DIR}/include)
-target_link_libraries(web_service PRIVATE common network nlohmann_json::nlohmann_json httplib::httplib cpp-jwt::cpp-jwt)
+target_link_libraries(web_service PRIVATE common hydro::carbon jacinth::jacinth)
 
 find_package(OpenSSL REQUIRED)
 target_link_libraries(web_service PRIVATE OpenSSL::SSL OpenSSL::Crypto)

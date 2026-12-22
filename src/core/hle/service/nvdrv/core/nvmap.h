@@ -18,7 +18,7 @@
 #include "common/bit_field.h"
 #include "common/common_types.h"
 #include "core/hle/service/nvdrv/core/container.h"
-#include "core/hle/service/nvdrv/nvdata.h"
+#include "common/nvnflinger/nvdata.h"
 
 namespace Tegra {
 
@@ -156,9 +156,6 @@ public:
     std::optional<FreeInfo> FreeHandle(Handle::Id handle, bool internal_session);
 
     void UnmapAllHandles(NvCore::SessionId session_id);
-
-    /// Device ranges of the session's handles mapped outside its heap mapper.
-    std::vector<std::pair<DAddr, u64>> GetSessionDeviceMappings(NvCore::SessionId session_id);
 
 private:
     std::list<std::shared_ptr<Handle>> unmap_queue{};

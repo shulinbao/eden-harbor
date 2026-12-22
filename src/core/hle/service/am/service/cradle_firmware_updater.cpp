@@ -1,7 +1,9 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "common/redact.h"
 #include "core/hle/service/am/service/cradle_firmware_updater.h"
 #include "core/hle/service/cmif_serialization.h"
 
@@ -28,24 +30,24 @@ ICradleFirmwareUpdater::ICradleFirmwareUpdater(Core::System& system_)
 ICradleFirmwareUpdater::~ICradleFirmwareUpdater() = default;
 
 Result ICradleFirmwareUpdater::StartUpdate() {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICradleFirmwareUpdater 0 StartUpdate: not emulated: no dock firmware to update");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     R_SUCCEED();
 }
 
 Result ICradleFirmwareUpdater::FinishUpdate() {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICradleFirmwareUpdater 1 FinishUpdate: not emulated: no dock firmware to update");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     R_SUCCEED();
 }
 
 Result ICradleFirmwareUpdater::GetCradleDeviceInfo(Out<CradleDeviceInfo> out_cradle_device_info) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICradleFirmwareUpdater 2 GetCradleDeviceInfo: not emulated: no dock; answered zeros");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     *out_cradle_device_info = {};
     R_SUCCEED();
 }
 
 Result ICradleFirmwareUpdater::GetCradleDeviceInfoChangeEvent(
     OutCopyHandle<Kernel::KReadableEvent> out_event) {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "ICradleFirmwareUpdater 3 GetCradleDeviceInfoChangeEvent: not emulated: no dock; the event is never signalled");
+    LOG_WARNING(Service_AM, "(STUBBED) called");
     *out_event = m_cradle_device_info_event.GetHandle();
     R_SUCCEED();
 }

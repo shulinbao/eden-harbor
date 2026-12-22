@@ -99,7 +99,7 @@ std::shared_ptr<OpenPak::SecretStore> CreatePlatformSecretStore() {
     JNIEnv* env = Common::Android::GetEnvForThread();
     jclass local = env->FindClass(SecretsClass);
     if (ClearException(env) || !local) {
-        LOG_WARNING(Frontend, "harbor: HarborSecrets not found (not called from a Java thread?)");
+        LOG_WARNING(Frontend, "[OpenPak] HarborSecrets not found (not called from a Java thread?)");
         return nullptr;
     }
     auto secrets = static_cast<jclass>(env->NewGlobalRef(local));

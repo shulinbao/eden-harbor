@@ -6,15 +6,11 @@
 
 #pragma once
 
-#include <mutex>
 #include <string>
 #include <vector>
 
+#include "audio_core/host.h"
 #include "audio_core/sink/sink.h"
-
-namespace Core {
-class System;
-}
 
 namespace AudioCore::Sink {
 class SinkStream;
@@ -39,7 +35,7 @@ public:
      *
      * @return A pointer to the created SinkStream
      */
-    SinkStream* AcquireSinkStream(Core::System& system, u32 system_channels,
+    SinkStream* AcquireSinkStream(Host& system, u32 system_channels,
                                   const std::string& name, StreamType type) override;
 
     /**
@@ -81,9 +77,6 @@ private:
     /// Name of the input device used by streams
     std::string input_device;
     /// Vector of streams managed by this sink
-    // Streams are opened and closed on audio service threads while audctl and audout change
-    // the volumes from others.
-    std::mutex sink_streams_mutex;
     std::vector<SinkStreamPtr> sink_streams;
 };
 

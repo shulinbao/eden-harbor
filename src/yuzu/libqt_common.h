@@ -5,10 +5,7 @@
 
 #include "qt_common/abstract/progress.h"
 
-#include <chrono>
-#include <memory>
-
-#include "yuzu/harbor_desktop.h"
+#include <QProgressDialog>
 
 namespace QtCommon::Frontend {
 
@@ -34,17 +31,7 @@ public slots:
     void show() override;
 
 private:
-    // Harbor's progress is a Borealis page over the main window (harbor_desktop.h), shown once the
-    // minimum duration has passed, as QProgressDialog did.
-    void Update();
-
-    std::unique_ptr<HarborDesktop::ProgressPage> m_page;
-    std::chrono::steady_clock::time_point m_created;
-    int m_minimum_duration = 100;
-    int m_minimum = 0;
-    int m_maximum = 0;
-    bool m_shown = false;
-    bool m_closed = false;
+    QProgressDialog* m_dialog;
 };
 
 } // namespace QtCommon::Frontend

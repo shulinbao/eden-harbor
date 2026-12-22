@@ -33,12 +33,12 @@ add_library(core STATIC
     crypto/encryption_layer.h
     crypto/key_manager.cpp
     crypto/key_manager.h
+    crypto/ncz_decompressor.cpp
+    crypto/ncz_decompressor.h
     crypto/partition_data_manager.cpp
     crypto/partition_data_manager.h
     crypto/xts_encryption_layer.cpp
     crypto/xts_encryption_layer.h
-    debug/thread_dump.cpp
-    debug/thread_dump.h
     debugger/debugger.cpp
     debugger/debugger.h
     debugger/debugger_interface.h
@@ -48,8 +48,6 @@ add_library(core STATIC
     debugger/gdbstub_arch.h
     device_memory.cpp
     device_memory.h
-    device_memory_manager.h
-    device_memory_manager.inc
     file_sys/bis_factory.cpp
     file_sys/bis_factory.h
     file_sys/card_image.cpp
@@ -57,6 +55,7 @@ add_library(core STATIC
     file_sys/common_funcs.h
     file_sys/content_archive.cpp
     file_sys/content_archive.h
+    file_sys/content_meta_platform.h
     file_sys/control_metadata.cpp
     file_sys/control_metadata.h
     file_sys/errors.h
@@ -124,10 +123,6 @@ add_library(core STATIC
     file_sys/kernel_executable.h
     file_sys/nca_metadata.cpp
     file_sys/nca_metadata.h
-    file_sys/openpak_builtin_patches.cpp
-    file_sys/openpak_builtin_patches.h
-    file_sys/openpak_builtin_patches_d2r.inc
-    file_sys/openpak_builtin_patches_pvz.inc
     file_sys/partition_filesystem.cpp
     file_sys/partition_filesystem.h
     file_sys/patch_manager.cpp
@@ -140,10 +135,6 @@ add_library(core STATIC
     file_sys/romfs.h
     file_sys/romfs_factory.cpp
     file_sys/romfs_factory.h
-    file_sys/save_image/save_image.h
-    file_sys/save_image/save_image.cpp
-    file_sys/save_image/save_image_core.cpp
-    file_sys/save_image/save_image_core.h
     file_sys/savedata_factory.cpp
     file_sys/savedata_factory.h
     file_sys/sdmc_factory.cpp
@@ -210,11 +201,6 @@ add_library(core STATIC
     frontend/applets/software_keyboard.h
     frontend/applets/web_browser.cpp
     frontend/applets/web_browser.h
-    frontend/emu_window.cpp
-    frontend/emu_window.h
-    frontend/framebuffer_layout.cpp
-    frontend/framebuffer_layout.h
-    frontend/graphics_context.h
     hle/api_version.h
     hle/ipc.h
     hle/kernel/board/nintendo/nx/k_memory_layout.cpp
@@ -397,7 +383,6 @@ add_library(core STATIC
     hle/kernel/svc_common.h
     hle/kernel/svc_results.h
     hle/kernel/svc_types.h
-    hle/result.h
     hle/service/acc/acc.cpp
     hle/service/acc/acc.h
     hle/service/acc/async_context.cpp
@@ -517,8 +502,6 @@ add_library(core STATIC
     hle/service/am/service/system_applet_proxy.h
     hle/service/am/service/window_controller.cpp
     hle/service/am/service/window_controller.h
-    hle/service/am/sleep_sequence.cpp
-    hle/service/am/sleep_sequence.h
     hle/service/am/window_system.cpp
     hle/service/am/window_system.h
     hle/service/aoc/addon_content_manager.cpp
@@ -549,7 +532,6 @@ add_library(core STATIC
     hle/service/audio/audio_renderer.h
     hle/service/audio/audio.cpp
     hle/service/audio/audio.h
-    hle/service/audio/errors.h
     hle/service/audio/final_output_recorder_manager_for_applet.cpp
     hle/service/audio/final_output_recorder_manager_for_applet.h
     hle/service/audio/final_output_recorder_manager.cpp
@@ -560,10 +542,6 @@ add_library(core STATIC
     hle/service/audio/hardware_opus_decoder.h
     hle/service/bcat/backend/backend.cpp
     hle/service/bcat/backend/backend.h
-    hle/service/bcat/backend/openpak_backend.cpp
-    hle/service/bcat/backend/openpak_backend.h
-    hle/service/bcat/backend/openpak_bcat.cpp
-    hle/service/bcat/backend/openpak_bcat.h
     hle/service/bcat/bcat.cpp
     hle/service/bcat/bcat.h
     hle/service/bcat/bcat_result.h
@@ -579,24 +557,14 @@ add_library(core STATIC
     hle/service/bcat/delivery_cache_progress_service.h
     hle/service/bcat/delivery_cache_storage_service.cpp
     hle/service/bcat/delivery_cache_storage_service.h
-    hle/service/bcat/delivery_task_suspension_service.cpp
-    hle/service/bcat/delivery_task_suspension_service.h
-    hle/service/bcat/openpak_fetch.cpp
-    hle/service/bcat/openpak_fetch.h
     hle/service/bcat/news/newly_arrived_event_holder.cpp
     hle/service/bcat/news/newly_arrived_event_holder.h
     hle/service/bcat/news/msgpack.cpp
     hle/service/bcat/news/msgpack.h
     hle/service/bcat/news/news_data_service.cpp
     hle/service/bcat/news/news_data_service.h
-    hle/service/bcat/news/download_context.cpp
-    hle/service/bcat/news/download_context.h
-    hle/service/bcat/news/news_query.cpp
-    hle/service/bcat/news/news_query.h
-    hle/service/bcat/news/news_record.cpp
-    hle/service/bcat/news/news_record.h
-    hle/service/bcat/news/news_shared.cpp
-    hle/service/bcat/news/news_shared.h
+    hle/service/bcat/news/builtin_news.cpp
+    hle/service/bcat/news/builtin_news.h
     hle/service/bcat/news/news_storage.cpp
     hle/service/bcat/news/news_storage.h
     hle/service/bcat/news/news_database_service.cpp
@@ -633,8 +601,6 @@ add_library(core STATIC
     hle/service/caps/caps_c.h
     hle/service/caps/caps_manager.cpp
     hle/service/caps/caps_manager.h
-    hle/service/caps/caps_overlay_screenshot.cpp
-    hle/service/caps/caps_overlay_screenshot.h
     hle/service/caps/caps_result.h
     hle/service/caps/caps_sc.cpp
     hle/service/caps/caps_sc.h
@@ -647,14 +613,8 @@ add_library(core STATIC
     hle/service/caps/caps_u.h
     hle/service/cmif_serialization.h
     hle/service/cmif_types.h
-    hle/service/srepo/srepo.cpp
-    hle/service/srepo/srepo.h
     hle/service/erpt/erpt.cpp
     hle/service/erpt/erpt.h
-    hle/service/erpt/erpt_fields.h
-    hle/service/erpt/msgpack_writer.h
-    hle/service/erpt/report_builder.h
-    hle/service/erpt/report_store.h
     hle/service/es/es.cpp
     hle/service/es/es.h
     hle/service/eupld/eupld.cpp
@@ -679,7 +639,6 @@ add_library(core STATIC
     hle/service/filesystem/fsp/fs_i_multi_commit_manager.h
     hle/service/filesystem/fsp/fs_i_save_data_info_reader.cpp
     hle/service/filesystem/fsp/fs_i_save_data_info_reader.h
-    hle/service/filesystem/fsp/save_data_size.h
     hle/service/filesystem/fsp/fs_i_storage.cpp
     hle/service/filesystem/fsp/fs_i_storage.h
     hle/service/filesystem/fsp/fsp_ldr.cpp
@@ -689,16 +648,6 @@ add_library(core STATIC
     hle/service/filesystem/fsp/fsp_srv.cpp
     hle/service/filesystem/fsp/fsp_srv.h
     hle/service/filesystem/fsp/fsp_types.h
-    hle/service/filesystem/fsp/save_transfer/transfer_archive.cpp
-    hle/service/filesystem/fsp/save_transfer/transfer_archive.h
-    hle/service/filesystem/fsp/save_transfer/transfer_crypto.cpp
-    hle/service/filesystem/fsp/save_transfer/transfer_crypto.h
-    hle/service/filesystem/fsp/save_transfer/transfer_keys.cpp
-    hle/service/filesystem/fsp/save_transfer/transfer_keys.h
-    hle/service/filesystem/fsp/save_transfer/transfer_service.cpp
-    hle/service/filesystem/fsp/save_transfer/transfer_service.h
-    hle/service/filesystem/fsp/save_transfer/transfer_ipc.cpp
-    hle/service/filesystem/fsp/save_transfer/transfer_ipc.h
     hle/service/filesystem/fsp/save_data_transfer_prohibiter.cpp
     hle/service/filesystem/fsp/save_data_transfer_prohibiter.h
     hle/service/filesystem/romfs_controller.cpp
@@ -709,13 +658,6 @@ add_library(core STATIC
     hle/service/friend/friend.h
     hle/service/friend/friend_interface.cpp
     hle/service/friend/friend_interface.h
-    hle/service/friend/friend_pictures.cpp
-    hle/service/friend/friend_pictures.h
-    hle/service/friend/friend_service.cpp
-    hle/service/friend/friend_service.h
-    hle/service/friend/friends_overlay_payloads.h
-    hle/service/friend/friends_session.cpp
-    hle/service/friend/friends_session.h
     hle/service/glue/arp.cpp
     hle/service/glue/arp.h
     hle/service/glue/bgtc.cpp
@@ -763,8 +705,128 @@ add_library(core STATIC
     hle/service/hid/hid_system_server.h
     hle/service/hid/hidbus.cpp
     hle/service/hid/hidbus.h
+    hle/service/hid/hidbus/hidbus_base.cpp
+    hle/service/hid/hidbus/hidbus_base.h
+    hle/service/hid/hidbus/ringcon.cpp
+    hle/service/hid/hidbus/ringcon.h
+    hle/service/hid/hidbus/starlink.cpp
+    hle/service/hid/hidbus/starlink.h
+    hle/service/hid/hidbus/stubbed.cpp
+    hle/service/hid/hidbus/stubbed.h
+    hle/service/hid/input_interpreter.cpp
+    hle/service/hid/input_interpreter.h
     hle/service/hid/irs.cpp
     hle/service/hid/irs.h
+    hle/service/hid/irsensor/clustering_processor.cpp
+    hle/service/hid/irsensor/clustering_processor.h
+    hle/service/hid/irsensor/image_transfer_processor.cpp
+    hle/service/hid/irsensor/image_transfer_processor.h
+    hle/service/hid/irsensor/ir_led_processor.cpp
+    hle/service/hid/irsensor/ir_led_processor.h
+    hle/service/hid/irsensor/moment_processor.cpp
+    hle/service/hid/irsensor/moment_processor.h
+    hle/service/hid/irsensor/pointing_processor.cpp
+    hle/service/hid/irsensor/pointing_processor.h
+    hle/service/hid/irsensor/processor_base.cpp
+    hle/service/hid/irsensor/processor_base.h
+    hle/service/hid/irsensor/tera_plugin_processor.cpp
+    hle/service/hid/irsensor/tera_plugin_processor.h
+    hle/service/hid/resource_manager.cpp
+    hle/service/hid/resource_manager.h
+    hle/service/hid/resources/abstracted_pad/abstract_battery_handler.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_battery_handler.h
+    hle/service/hid/resources/abstracted_pad/abstract_button_handler.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_button_handler.h
+    hle/service/hid/resources/abstracted_pad/abstract_ir_sensor_handler.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_ir_sensor_handler.h
+    hle/service/hid/resources/abstracted_pad/abstract_led_handler.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_led_handler.h
+    hle/service/hid/resources/abstracted_pad/abstract_mcu_handler.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_mcu_handler.h
+    hle/service/hid/resources/abstracted_pad/abstract_nfc_handler.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_nfc_handler.h
+    hle/service/hid/resources/abstracted_pad/abstract_pad.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_pad.h
+    hle/service/hid/resources/abstracted_pad/abstract_pad_holder.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_pad_holder.h
+    hle/service/hid/resources/abstracted_pad/abstract_palma_handler.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_palma_handler.h
+    hle/service/hid/resources/abstracted_pad/abstract_properties_handler.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_properties_handler.h
+    hle/service/hid/resources/abstracted_pad/abstract_sixaxis_handler.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_sixaxis_handler.h
+    hle/service/hid/resources/abstracted_pad/abstract_vibration_handler.cpp
+    hle/service/hid/resources/abstracted_pad/abstract_vibration_handler.h
+    hle/service/hid/resources/applet_resource.cpp
+    hle/service/hid/resources/applet_resource.h
+    hle/service/hid/resources/controller_base.cpp
+    hle/service/hid/resources/controller_base.h
+    hle/service/hid/resources/debug_pad/debug_pad.cpp
+    hle/service/hid/resources/debug_pad/debug_pad.h
+    hle/service/hid/resources/debug_pad/debug_pad_types.h
+    hle/service/hid/resources/digitizer/digitizer.cpp
+    hle/service/hid/resources/digitizer/digitizer.h
+    hle/service/hid/resources/hid_firmware_settings.cpp
+    hle/service/hid/resources/hid_firmware_settings.h
+    hle/service/hid/resources/irs_ring_lifo.h
+    hle/service/hid/resources/keyboard/keyboard.cpp
+    hle/service/hid/resources/keyboard/keyboard.h
+    hle/service/hid/resources/keyboard/keyboard_types.h
+    hle/service/hid/resources/mouse/debug_mouse.cpp
+    hle/service/hid/resources/mouse/debug_mouse.h
+    hle/service/hid/resources/mouse/mouse.cpp
+    hle/service/hid/resources/mouse/mouse.h
+    hle/service/hid/resources/mouse/mouse_types.h
+    hle/service/hid/resources/npad/dsmod_pad_gate.h
+    hle/service/hid/resources/npad/npad.cpp
+    hle/service/hid/resources/npad/npad.h
+    hle/service/hid/resources/npad/npad_data.cpp
+    hle/service/hid/resources/npad/npad_data.h
+    hle/service/hid/resources/npad/npad_resource.cpp
+    hle/service/hid/resources/npad/npad_resource.h
+    hle/service/hid/resources/npad/npad_types.h
+    hle/service/hid/resources/npad/npad_vibration.cpp
+    hle/service/hid/resources/npad/npad_vibration.h
+    hle/service/hid/resources/palma/palma.cpp
+    hle/service/hid/resources/palma/palma.h
+    hle/service/hid/resources/ring_lifo.h
+    hle/service/hid/resources/shared_memory_format.h
+    hle/service/hid/resources/shared_memory_holder.cpp
+    hle/service/hid/resources/shared_memory_holder.h
+    hle/service/hid/resources/six_axis/console_six_axis.cpp
+    hle/service/hid/resources/six_axis/console_six_axis.h
+    hle/service/hid/resources/six_axis/seven_six_axis.cpp
+    hle/service/hid/resources/six_axis/seven_six_axis.h
+    hle/service/hid/resources/six_axis/six_axis.cpp
+    hle/service/hid/resources/six_axis/six_axis.h
+    hle/service/hid/resources/system_buttons/capture_button.cpp
+    hle/service/hid/resources/system_buttons/capture_button.h
+    hle/service/hid/resources/system_buttons/home_button.cpp
+    hle/service/hid/resources/system_buttons/home_button.h
+    hle/service/hid/resources/system_buttons/sleep_button.cpp
+    hle/service/hid/resources/system_buttons/sleep_button.h
+    hle/service/hid/resources/system_buttons/system_button_types.h
+    hle/service/hid/resources/touch_screen/gesture.cpp
+    hle/service/hid/resources/touch_screen/gesture.h
+    hle/service/hid/resources/touch_screen/gesture_handler.cpp
+    hle/service/hid/resources/touch_screen/gesture_handler.h
+    hle/service/hid/resources/touch_screen/touch_screen.cpp
+    hle/service/hid/resources/touch_screen/touch_screen.h
+    hle/service/hid/resources/touch_screen/touch_screen_driver.cpp
+    hle/service/hid/resources/touch_screen/touch_screen_driver.h
+    hle/service/hid/resources/touch_screen/touch_screen_resource.cpp
+    hle/service/hid/resources/touch_screen/touch_screen_resource.h
+    hle/service/hid/resources/touch_screen/touch_types.h
+    hle/service/hid/resources/unique_pad/unique_pad.cpp
+    hle/service/hid/resources/unique_pad/unique_pad.h
+    hle/service/hid/resources/vibration/gc_vibration_device.cpp
+    hle/service/hid/resources/vibration/gc_vibration_device.h
+    hle/service/hid/resources/vibration/n64_vibration_device.cpp
+    hle/service/hid/resources/vibration/n64_vibration_device.h
+    hle/service/hid/resources/vibration/vibration_base.cpp
+    hle/service/hid/resources/vibration/vibration_base.h
+    hle/service/hid/resources/vibration/vibration_device.cpp
+    hle/service/hid/resources/vibration/vibration_device.h
     hle/service/hid/xcd.cpp
     hle/service/hid/xcd.h
     hle/service/hle_ipc.cpp
@@ -776,9 +838,6 @@ add_library(core STATIC
     hle/service/lbl/lbl.h
     hle/service/ldn/lan_discovery.cpp
     hle/service/ldn/lan_discovery.h
-    hle/service/ldn/local_wireless_transport.cpp
-    hle/service/ldn/local_wireless_transport.h
-    hle/service/ldn/local_wireless_codec.h
     hle/service/ldn/ldn.cpp
     hle/service/ldn/ldn.h
     hle/service/ldn/ldn_results.h
@@ -898,8 +957,6 @@ add_library(core STATIC
     hle/service/ns/system_update_control.h
     hle/service/ns/system_update_interface.cpp
     hle/service/ns/system_update_interface.h
-    hle/service/ns/virtual_game_cards.cpp
-    hle/service/ns/virtual_game_cards.h
     hle/service/nvdrv/core/container.cpp
     hle/service/nvdrv/core/container.h
     hle/service/nvdrv/core/heap_mapper.cpp
@@ -929,7 +986,6 @@ add_library(core STATIC
     hle/service/nvdrv/devices/nvhost_vic.h
     hle/service/nvdrv/devices/nvmap.cpp
     hle/service/nvdrv/devices/nvmap.h
-    hle/service/nvdrv/nvdata.h
     hle/service/nvdrv/nvdrv.cpp
     hle/service/nvdrv/nvdrv.h
     hle/service/nvdrv/nvdrv_interface.cpp
@@ -948,7 +1004,6 @@ add_library(core STATIC
     hle/service/nvnflinger/buffer_queue_producer.cpp
     hle/service/nvnflinger/buffer_queue_producer.h
     hle/service/nvnflinger/buffer_slot.h
-    hle/service/nvnflinger/buffer_transform_flags.h
     hle/service/nvnflinger/consumer_base.cpp
     hle/service/nvnflinger/consumer_base.h
     hle/service/nvnflinger/consumer_listener.h
@@ -960,16 +1015,13 @@ add_library(core STATIC
     hle/service/nvnflinger/hos_binder_driver.h
     hle/service/nvnflinger/hos_binder_driver_server.cpp
     hle/service/nvnflinger/hos_binder_driver_server.h
-    hle/service/nvnflinger/hwc_layer.h
     hle/service/nvnflinger/nvnflinger.cpp
     hle/service/nvnflinger/nvnflinger.h
     hle/service/nvnflinger/parcel.h
-    hle/service/nvnflinger/pixel_format.h
     hle/service/nvnflinger/producer_listener.h
     hle/service/nvnflinger/status.h
     hle/service/nvnflinger/surface_flinger.cpp
     hle/service/nvnflinger/surface_flinger.h
-    hle/service/nvnflinger/ui/fence.h
     hle/service/nvnflinger/ui/graphic_buffer.cpp
     hle/service/nvnflinger/ui/graphic_buffer.h
     hle/service/nvnflinger/window.h
@@ -987,12 +1039,8 @@ add_library(core STATIC
     hle/service/olsc/remote_storage_controller.h
     hle/service/olsc/stopper_object.cpp
     hle/service/olsc/stopper_object.h
-    hle/service/olsc/transfer_runner.cpp
-    hle/service/olsc/transfer_runner.h
     hle/service/olsc/transfer_task_list_controller.cpp
     hle/service/olsc/transfer_task_list_controller.h
-    hle/service/omm/idle_policy.cpp
-    hle/service/omm/idle_policy.h
     hle/service/omm/omm.cpp
     hle/service/omm/omm.h
     hle/service/omm/operation_mode_manager.cpp
@@ -1014,20 +1062,13 @@ add_library(core STATIC
     hle/service/os/process.h
     hle/service/pcie/pcie.cpp
     hle/service/pcie/pcie.h
-    hle/service/pctl/moon.cpp
-    hle/service/pctl/moon.h
     hle/service/pctl/parental_control_service_factory.cpp
     hle/service/pctl/parental_control_service_factory.h
     hle/service/pctl/parental_control_service.cpp
     hle/service/pctl/parental_control_service.h
     hle/service/pctl/pctl.cpp
-    hle/service/pctl/pctl_async.h
-    hle/service/pctl/pctl_pairing.cpp
-    hle/service/pctl/pctl_pairing.h
     hle/service/pctl/pctl.h
     hle/service/pctl/pctl_results.h
-    hle/service/pctl/pctl_setting.cpp
-    hle/service/pctl/pctl_setting.h
     hle/service/pctl/pctl_types.h
     hle/service/pcv/pcv.cpp
     hle/service/pcv/pcv.h
@@ -1035,8 +1076,6 @@ add_library(core STATIC
     hle/service/pm/pm.h
     hle/service/prepo/prepo.cpp
     hle/service/prepo/prepo.h
-    hle/service/psc/ovln/ovln_agent.h
-    hle/service/psc/ovln/ovln_result.h
     hle/service/psc/ovln/ovln_types.h
     hle/service/psc/ovln/receiver_service.cpp
     hle/service/psc/ovln/receiver_service.h
@@ -1052,8 +1091,6 @@ add_library(core STATIC
     hle/service/psc/pm_module.h
     hle/service/psc/pm_service.cpp
     hle/service/psc/pm_service.h
-    hle/service/psc/pm_state.cpp
-    hle/service/psc/pm_state.h
     hle/service/psc/psc.cpp
     hle/service/psc/psc.h
     hle/service/psc/time/alarms.cpp
@@ -1139,9 +1176,7 @@ add_library(core STATIC
     hle/service/sm/sm_controller.cpp
     hle/service/sm/sm_controller.h
     hle/service/sockets/bsd.cpp
-    hle/service/sockets/relay_proof.h
     hle/service/sockets/bsd.h
-    hle/service/sockets/bsd_ip_redirect.h
     hle/service/sockets/nsd.cpp
     hle/service/sockets/nsd.h
     hle/service/sockets/sfdnsres.cpp
@@ -1159,6 +1194,8 @@ add_library(core STATIC
     hle/service/ssl/cert_store.cpp
     hle/service/ssl/cert_store.h
     hle/service/ssl/ssl.cpp
+    hle/service/ssl/nextendo_nat_rewrite.cpp
+    hle/service/ssl/nextendo_nat_rewrite.h
     hle/service/ssl/ssl.h
     hle/service/ssl/ssl_backend.h
     hle/service/ssl/ssl_types.h
@@ -1228,7 +1265,6 @@ add_library(core STATIC
     loader/nro.h
     loader/nso.cpp
     loader/nso.h
-    loader/pico_park.h
     loader/nsp.cpp
     loader/nsp.h
     loader/xci.cpp
@@ -1237,13 +1273,15 @@ add_library(core STATIC
     memory.h
     memory/cheat_engine.cpp
     memory/cheat_engine.h
+    memory/cheat_parser.cpp
+    memory/cheat_parser.h
     memory/dmnt_cheat_types.h
     memory/dmnt_cheat_vm.cpp
     memory/dmnt_cheat_vm.h
-    online_speed_lock.cpp
-    online_speed_lock.h
     perf_stats.cpp
     perf_stats.h
+    play_time_manager.cpp
+    play_time_manager.h
     reporter.cpp
     reporter.h
     tools/freezer.cpp
@@ -1270,15 +1308,13 @@ if (WIN32)
 endif()
 
 if (MSVC)
-    if (ENABLE_WERROR)
-        target_compile_options(core PRIVATE
-            /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-            /we4244 # 'conversion': conversion from 'type1' to 'type2', possible loss of data
-            /we4245 # 'conversion': conversion from 'type1' to 'type2', signed/unsigned mismatch
-            /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
-            /we4800 # Implicit conversion from 'type' to bool. Possible information loss
-        )
-    endif()
+    target_compile_options(core PRIVATE
+        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
+        /we4244 # 'conversion': conversion from 'type1' to 'type2', possible loss of data
+        /we4245 # 'conversion': conversion from 'type1' to 'type2', signed/unsigned mismatch
+        /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
+        /we4800 # Implicit conversion from 'type' to bool. Possible information loss
+    )
 else()
     target_compile_options(core PRIVATE
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wconversion>
@@ -1305,16 +1341,15 @@ endif()
 
 target_link_libraries(core PRIVATE
     OpenSSL::SSL
-    fmt::fmt
-    nlohmann_json::nlohmann_json
+    OpenSSL::Crypto
     RenderDoc::API
+    jacinth::jacinth
     ZLIB::ZLIB)
 
-target_link_libraries(core PUBLIC httplib::httplib zstd::zstd)
+target_link_libraries(core PUBLIC zstd::zstd)
 
 if (ENABLE_WEB_SERVICE)
     target_compile_definitions(core PUBLIC ENABLE_WEB_SERVICE)
-    target_link_libraries(core PUBLIC web_service)
 endif()
 
 if (HAS_NCE)
@@ -1356,28 +1391,13 @@ if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITE
     target_link_libraries(core PRIVATE dynarmic::dynarmic)
 endif()
 
-if (TARGET OpenSSL::SSL)
+# reserved for future reimplementations
+if (TRUE)
     target_sources(core PRIVATE hle/service/ssl/ssl_backend_openssl.cpp)
-    target_link_libraries(core PRIVATE OpenSSL::SSL OpenSSL::Crypto)
-else()
-    target_sources(core PRIVATE hle/service/ssl/ssl_backend_none.cpp)
 endif()
+
+include(mods/duo_core.cmake) # Eden Duo: dual-screen runtime sources
 
 include(openpak/openpak.cmake)
-include(file_sys/save_image/save_image.cmake)
-include(harbor_calibration/calibration.cmake)
 
 create_target_directory_groups(core)
-
-if (NOT ANDROID)
-    add_executable(harbor_content_cache_selftest EXCLUDE_FROM_ALL
-        ../tests/core/file_sys/content_cache.cpp)
-    target_link_libraries(harbor_content_cache_selftest PRIVATE core frontend_common video_core)
-endif()
-
-if (NOT ANDROID)
-    add_executable(harbor_relay_selftest EXCLUDE_FROM_ALL
-        ../tests/core/relay_selftest.cpp
-        ../harbor_setup/vma_impl.cpp)
-    target_link_libraries(harbor_relay_selftest PRIVATE core frontend_common video_core network)
-endif()

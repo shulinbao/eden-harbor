@@ -15,13 +15,12 @@ try {
 }
 
 $VulkanSDKVer = "1.4.341.1"
-$OsArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
-if ($OsArch -eq "Arm64") {
-    $VulkanSDKArch = "ARM64"
-    $VulkanSDKOs = "warm"
-} else {
+if ((Get-WmiObject -Class Win32_ComputerSystem).SystemType -match '(x64)' -eq "True") {
     $VulkanSDKArch = "X64"
     $VulkanSDKOs = "windows"
+} else {
+    $VulkanSDKArch = "ARM64"
+    $VulkanSDKOs = "warm"
 }
 $VULKAN_SDK = "C:/VulkanSDK/$VulkanSDKVer"
 $ExeFile = "vulkansdk-windows-$VulkanSDKArch-$VulkanSDKVer.exe"

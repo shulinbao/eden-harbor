@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -14,7 +17,17 @@ object GameMetadata {
 
     external fun getVersion(path: String, reload: Boolean): String
 
+    /**
+     * The title's CNMT title version (u32), of the applied update else the base; 0 when it cannot
+     * be read. This is what aauth compares (`%08x`), not the NACP display string from [getVersion].
+     */
+    external fun getTitleVersion(path: String): Long
+
     external fun getIcon(path: String): ByteArray
+
+    external fun getBanner(path: String): ByteArray
+
+    external fun getLogo(path: String): ByteArray
 
     external fun getIsHomebrew(path: String): Boolean
 

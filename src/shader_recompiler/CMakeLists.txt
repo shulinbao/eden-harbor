@@ -118,6 +118,7 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/translate/impl/integer_floating_point_conversion.cpp
     frontend/maxwell/translate/impl/integer_funnel_shift.cpp
     frontend/maxwell/translate/impl/integer_minimum_maximum.cpp
+    frontend/maxwell/translate/impl/integer_multiply.cpp
     frontend/maxwell/translate/impl/integer_popcount.cpp
     frontend/maxwell/translate/impl/integer_scaled_add.cpp
     frontend/maxwell/translate/impl/integer_set_predicate.cpp
@@ -246,16 +247,14 @@ if (ENABLE_OPENGL)
         backend/glsl/var_alloc.h)
 endif()
 
-target_link_libraries(shader_recompiler PUBLIC common fmt::fmt sirit::sirit)
+target_link_libraries(shader_recompiler PUBLIC common sirit::sirit)
 
 if (MSVC)
-    if (ENABLE_WERROR)
-        target_compile_options(shader_recompiler PRIVATE
-            /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-            /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
-            /we4800 # Implicit conversion from 'type' to bool. Possible information loss
-        )
-    endif()
+    target_compile_options(shader_recompiler PRIVATE
+        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
+        /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
+        /we4800 # Implicit conversion from 'type' to bool. Possible information loss
+    )
 else()
     target_compile_options(shader_recompiler PRIVATE
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wconversion>
@@ -267,8 +266,3 @@ else()
 endif()
 
 create_target_directory_groups(shader_recompiler)
-
-# Small regression runner; does not build the emulator or require Catch2.
-add_executable(harbor_shader_texture_selftest EXCLUDE_FROM_ALL
-    ../tests/shader_recompiler/texture_pass.cpp)
-target_link_libraries(harbor_shader_texture_selftest PRIVATE shader_recompiler)

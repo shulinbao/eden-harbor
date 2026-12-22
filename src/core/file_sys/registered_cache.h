@@ -7,11 +7,11 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <functional>
-#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 #include "common/container/unordered_map.h"
@@ -249,9 +249,6 @@ public:
     [[nodiscard]] inline const ContentProvider* GetSlotProvider(ContentProviderUnionSlot slot) const {
         return providers[size_t(slot)];
     }
-    [[nodiscard]] inline ContentProvider* GetSlotProvider(ContentProviderUnionSlot slot) {
-        return providers[size_t(slot)];
-    }
 
     std::vector<std::pair<ContentProviderUnionSlot, ContentProviderEntry>> ListEntriesFilterOrigin(
         std::optional<ContentProviderUnionSlot> origin = {},
@@ -263,10 +260,6 @@ private:
     std::array<ContentProvider*, size_t(ContentProviderUnionSlot::Count)> providers;
 };
 
-/// The host files a provider's entries came from (NSP, XCI or loose NCA paths; content URIs on
-/// Android), with the title ids each one holds.
-using ContentSourceFiles = std::map<std::string, std::set<u64>>;
-
 class ManualContentProvider : public ContentProvider {
 public:
     ~ManualContentProvider() override;
@@ -275,11 +268,8 @@ public:
                   VirtualFile file);
     void AddEntryWithVersion(TitleType title_type, ContentRecordType content_type, u64 title_id,
                              u32 version, const std::string& version_string, VirtualFile file);
-    // source_path names the host file or split-file folder the container came from, when the
-    // file itself has no host path (a split NSP's concatenated parts).
     bool AddEntriesFromContainer(VirtualFile file, bool only_content = false,
-                                 std::optional<u64> base_program_id = std::nullopt,
-                                 std::string source_path = {});
+                                 std::optional<u64> base_program_id = std::nullopt);
     void ClearAllEntries();
 
     void Refresh() override;
@@ -295,16 +285,12 @@ public:
     std::vector<ExternalUpdateEntry> ListUpdateVersions(u64 title_id) const;
     VirtualFile GetEntryForVersion(u64 title_id, ContentRecordType type, u32 version) const;
 
-    const ContentSourceFiles& GetSourceFiles() const {
-        return sources;
-    }
-    /// Drops every entry of an application (base, update, DLC) and the files they came from.
-    void RemoveApplication(u64 application_id);
-
 private:
+    // The Android frontend fills this from its game-list scan (coroutine thread) while a game
+    // launch reads and adds entries (UI and emulation threads), so every access takes the lock.
+    mutable std::mutex mutex;
     std::map<std::tuple<TitleType, ContentRecordType, u64>, VirtualFile> entries;
     std::vector<ExternalUpdateEntry> multi_version_entries;
-    ContentSourceFiles sources;
 };
 
 class ExternalContentProvider : public ContentProvider {
@@ -328,19 +314,16 @@ public:
     std::vector<ExternalUpdateEntry> ListUpdateVersions(u64 title_id) const;
     VirtualFile GetEntryForVersion(u64 title_id, ContentRecordType type, u32 version) const;
 
-    const ContentSourceFiles& GetSourceFiles() const {
-        return sources;
-    }
-    /// Drops every entry of an application (update, DLC) and the files they came from.
-    void RemoveApplication(u64 application_id);
-
 private:
     void ScanDirectory(const VirtualDir& dir);
     void ProcessNSP(const VirtualFile& file);
     void ProcessXCI(const VirtualFile& file);
+    // Eden Duo: scan on first lookup instead of in the constructor, which runs on the Android UI
+    // thread at startup (hundreds of linked update/DLC containers took seconds).
+    void EnsureScanned() const;
 
-    ContentSourceFiles sources;
-
+    mutable std::mutex scan_mutex;
+    mutable std::atomic_bool scanned{false};
     std::vector<VirtualDir> load_dirs;
     ::Common::unordered_map<std::tuple<u64, ContentRecordType, TitleType>, VirtualFile> entries;
     ::Common::unordered_map<u64, u32> versions;

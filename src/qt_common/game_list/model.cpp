@@ -46,15 +46,14 @@ GameListModel::GameListModel(std::shared_ptr<FileSys::VfsFilesystem> vfs_,
 
 GameListModel::~GameListModel() = default;
 
-void GameListModel::PopulateAsync(QVector<UISettings::GameDir>& game_dirs, bool content_only) {
-    content_only_mode = content_only_mode || content_only;
+void GameListModel::PopulateAsync(QVector<UISettings::GameDir>& game_dirs) {
     emit PopulatingStarted();
 
     current_worker.reset();
     removeRows(0, rowCount());
 
     current_worker = std::make_unique<GameListWorker>(vfs, provider, game_dirs,
-                                                      play_time_manager, system, content_only_mode);
+                                                      play_time_manager, system);
 
     connect(current_worker.get(), &GameListWorker::DataAvailable, this, &GameListModel::WorkerEvent,
             Qt::QueuedConnection);
@@ -164,23 +163,8 @@ void GameListModel::Repopulate() {
     PopulateAsync(UISettings::values.game_dirs);
 }
 
-// A folder changed while the emulated system runs: the content providers its services read from
-// stay as they are (rebuilding them freed the external provider under ns and crashed), and the
-// library is read again at the next boot, as a console picks up new content.
-static bool DeferWhileRunning(const char* what) {
-    if (QtCommon::system == nullptr || !QtCommon::system->IsPoweredOn()) {
-        return false;
-    }
-    LOG_INFO(Frontend, "{} changed while running; the library is read again at the next boot",
-             what);
-    return true;
-}
-
 void GameListModel::RefreshGameDirectory() {
     ResetExternalWatcher();
-    if (DeferWhileRunning("A games folder")) {
-        return;
-    }
     if (!UISettings::values.game_dirs.empty() && current_worker != nullptr) {
         LOG_INFO(Frontend, "Change detected in the games directory. Reloading game list.");
         Repopulate();
@@ -188,9 +172,6 @@ void GameListModel::RefreshGameDirectory() {
 }
 
 void GameListModel::RefreshExternalContent() {
-    if (DeferWhileRunning("An external content folder")) {
-        return;
-    }
     if (!UISettings::values.game_dirs.empty() && current_worker != nullptr) {
         LOG_INFO(Frontend, "External content directory changed. Clearing metadata cache.");
         QtCommon::Game::ResetMetadata(false);
@@ -223,4 +204,8 @@ QFileSystemWatcher* GameListModel::GetWatcher() const {
 
 void GameListModel::SetFlat(bool flat) {
     m_flat = flat;
+}
+
+bool GameListModel::IsFlat() const {
+    return m_flat;
 }

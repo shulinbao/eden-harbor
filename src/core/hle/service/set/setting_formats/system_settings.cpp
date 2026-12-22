@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
@@ -27,10 +27,7 @@ SystemSettings DefaultSystemSettings() {
     };
 
     settings.tv_settings = {
-        // [OpenPak] AllowsCec only: "Screen Burn-in Reduction" (PreventsScreenBurnIn, the docked
-        // auto-dim) is off, so the TV never dims on its own timer; System Settings > TV Output
-        // turns it on.
-        .flags = {0x4},
+        .flags = {0xC},
         .tv_resolution = TvResolution::Auto,
         .hdmi_content_type = HdmiContentType::Game,
         .rgb_range = RgbRange::Auto,
@@ -40,19 +37,15 @@ SystemSettings DefaultSystemSettings() {
         .contrast_ratio = 0.5f,
     };
 
-    // A new NAND has not run the first-time setup: no flags, so qlaunch starts the starter.
     settings.initial_launch_settings_packed = {
-        .flags = {0},
+        .flags = {0x10001},
         .timestamp = {},
     };
 
-    // [OpenPak] Harbor's console never sleeps on its own timer: the host owns sleep. Auto-Sleep
-    // is "Never" in both modes, as an owner can set it in System Settings > Sleep Mode; a value
-    // the user picks there is stored and used as on a console.
     settings.sleep_settings = {
         .flags = {0x3},
-        .handheld_sleep_plan = HandheldSleepPlan::Never,
-        .console_sleep_plan = ConsoleSleepPlan::Never,
+        .handheld_sleep_plan = HandheldSleepPlan::Sleep10Min,
+        .console_sleep_plan = ConsoleSleepPlan::Sleep1Hour,
     };
 
     settings.device_time_zone_location_name = Service::PSC::Time::LocationName{"UTC"};

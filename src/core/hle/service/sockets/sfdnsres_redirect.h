@@ -245,6 +245,22 @@ inline Decision Decide(std::string_view host_in, const Hooks& hooks) {
         return decision;
     }
 
+    // NAT check (Pia nncs): the game probes nncs1 + nncs2 from one socket and reads its NAT type
+    // from what each responder saw. Both collapsing onto one address is a type it cannot determine
+    // (natf=0), so the second responder names its own box (switch-patcher hosts.c builtin_rules).
+    if (host == "nncs1-lp1.n.n.srv.nintendo.net") {
+        decision.verdict = Verdict::Redirect;
+        decision.address = "145.241.199.19";
+        decision.reason = "NAT check (nncs1)";
+        return decision;
+    }
+    if (host == "nncs2-lp1.n.n.srv.nintendo.net") {
+        decision.verdict = Verdict::Redirect;
+        decision.address = "145.241.228.207";
+        decision.reason = "NAT check (nncs2)";
+        return decision;
+    }
+
     const bool enabled = hooks.enabled && hooks.enabled();
     if (enabled && hooks.route) {
         RouteAnswer answer = hooks.route(host);

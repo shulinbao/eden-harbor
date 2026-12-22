@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
@@ -48,20 +48,6 @@ Result IDeliveryCacheStorageService::EnumerateDeliveryCacheDirectory(
     Out<s32> out_directory_count,
     OutArray<DirectoryName, BufferAttr_HipcMapAlias> out_directories) {
     LOG_DEBUG(Service_BCAT, "called, size={:016X}", out_directories.size());
-
-    // The directories of the cache, listed on the first call (the cache may have been filled since
-    // this object was made).
-    if (next_read_index == 0) {
-        entries.clear();
-        for (const auto& directory : root->GetSubdirectories()) {
-            DirectoryName name{};
-            const auto& text = directory->GetName();
-            if (text.size() < name.size()) {
-                std::memcpy(name.data(), text.data(), text.size());
-                entries.push_back(name);
-            }
-        }
-    }
 
     *out_directory_count =
         static_cast<s32>((std::min)(out_directories.size(), entries.size() - next_read_index));

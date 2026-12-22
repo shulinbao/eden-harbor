@@ -51,7 +51,10 @@ class Game(
             return if (programIdLong == 0L) {
                 "0"
             } else {
-                "0" + programIdLong.toString(16).uppercase()
+                // Add-on and package paths use the canonical sixteen-digit title ID. Most
+                // Switch application IDs start with 01 and happened to fit the old prefix trick;
+                // padding also handles valid lower-valued IDs without producing a short path.
+                programIdLong.toString(16).uppercase().padStart(16, '0')
             }
         }
 
@@ -63,7 +66,23 @@ class Game(
     val saveDir: String
         get() = NativeConfig.getSaveDir() + NativeLibrary.getSavePath(programId)
 
+    /**
+     * Where add-ons for this game are installed: the directory the native scanner (the Add-ons
+     * list and the dual-screen runtime) actually reads, which follows the configured load
+     * directory. The app's own load/ folder is the fallback when the scanner has none.
+     */
     val addonDir: String
+        get() {
+            val scanned = NativeLibrary.getModLoadDirectory(programId)
+            return if (scanned.isNotEmpty()) {
+                scanned.trimEnd('/') + "/"
+            } else {
+                defaultAddonDir
+            }
+        }
+
+    /** The app's own load/<TITLEID>/ folder. */
+    val defaultAddonDir: String
         get() = DirectoryInitialization.userDirectory + "/load/" + programIdHex + "/"
 
     val launchIntent: Intent
@@ -100,7 +119,7 @@ class Game(
 
     companion object {
         val extensions: Set<String> = HashSet(
-            listOf("xci", "nsp", "nca", "nro")
+            listOf("xci", "nsp", "nca", "nro", "nsz", "xcz")
         )
     }
 }

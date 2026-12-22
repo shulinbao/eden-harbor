@@ -51,8 +51,7 @@ class DriverFetcherFragment : Fragment() {
         get() = parseAdrenoModel()
 
     private val recommendedDriver: String
-        get() = if (GpuDriverHelper.isXclipseGpu()) "RADV Xclipse" else
-            driverMap.firstOrNull { adrenoModel in it.first }?.second ?: "Unsupported"
+        get() = driverMap.firstOrNull { adrenoModel in it.first }?.second ?: "Unsupported"
 
     enum class SortMode {
         Default, PublishTime,
@@ -66,15 +65,19 @@ class DriverFetcherFragment : Fragment() {
         val sortMode: SortMode = SortMode.Default
     )
 
-    private val repoList: List<DriverRepo>
-        get() = if (GpuDriverHelper.isXclipseGpu()) listOf(
-            DriverRepo("RADV Xclipse", "JimVulkan/radv-xclipse", 0, true, SortMode.PublishTime)
-        ) else listOf(
+    private val repoList: List<DriverRepo> = listOf(
         DriverRepo("Mr. Purple Turnip", "MrPurple666/purple-turnip", 0),
         DriverRepo("GameHub Adreno 8xx", "crueter/GameHub-8Elite-Drivers", 1),
         DriverRepo("KIMCHI Turnip", "K11MCH1/AdrenoToolsDrivers", 2, true, SortMode.PublishTime),
         DriverRepo("Weab-Chan Freedreno", "Weab-chan/freedreno_turnip-CI", 3),
-        DriverRepo("Whitebelyash Turnip", "whitebelyash/freedreno_turnip-CI", sort=4, false, SortMode.PublishTime),
+        DriverRepo("Whitebelyash Turnip", "whitebelyash/freedreno_turnip-CI", sort=4, false,
+            SortMode.PublishTime
+        ),
+        DriverRepo(
+            "Balemuni Aurora Turnip",
+            "Balemuni/Balemunis-Aurora",
+            5,
+            sortMode = SortMode.PublishTime),
     )
 
     private val driverMap = listOf(
@@ -83,9 +86,8 @@ class DriverFetcherFragment : Fragment() {
         IntRange(100, 599) to "Unsupported",
         IntRange(600, 639) to "Mr. Purple EOL-24.3.4",
         IntRange(640, 699) to "Mr. Purple T19",
-        IntRange(700, 710) to "KIMCHI 25.2.0_r5",
-        IntRange(711, 799) to "Mr. Purple T23",
-        IntRange(800, 899) to "GameHub Adreno 8xx",
+        IntRange(700, 710) to "Mr. Purple T29",
+        IntRange(711, 899) to "Mr. Purple T30",
         IntRange(900, Int.MAX_VALUE) to "Unsupported"
     )
 
@@ -183,24 +185,6 @@ class DriverFetcherFragment : Fragment() {
 
                             val body = response.body?.string() ?: return@withContext
                             releases = Release.fromJsonArray(body, useTagName, sortMode)
-                            if (path == "JimVulkan/radv-xclipse") {
-                                // 1.7+ covers all seven supported Xclipse models.
-                                releases.removeAll { release ->
-                                    val version = release.tagName.removePrefix("v").split(".")
-                                    val major = version.getOrNull(0)?.toIntOrNull() ?: 0
-                                    val minor = version.getOrNull(1)?.toIntOrNull() ?: 0
-                                    major < 1 || (major == 1 && minor < 7)
-                                }
-                                // Wayland packages target Bannerlator, not Android emulator surfaces.
-                                releases.forEach { release ->
-                                    release.artifacts = release.artifacts.filter {
-                                        it.name.startsWith("radv-xclipse-") &&
-                                            !it.name.contains("wayland", ignoreCase = true) &&
-                                            it.name.endsWith(".zip")
-                                    }
-                                }
-                                releases.removeAll { it.artifacts.isEmpty() }
-                            }
                         }
                     } catch (e: Exception) {
                         withContext(Dispatchers.Main) {

@@ -26,7 +26,7 @@ import org.yuzu.yuzu_emu.utils.Log
  */
 @Keep
 object HarborSecrets {
-    private const val ALIAS = "org.openpak.harbor.secrets"
+    private const val ALIAS = "org.openpak.eden.secrets"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val TAG_BITS = 128
 
@@ -65,7 +65,7 @@ object HarborSecrets {
             // (frontend_common/secret_store.cpp): some vendor keymasters hand out keys that fail.
             true
         } catch (e: Exception) {
-            Log.warning("[Harbor] OpenPak: the Android Keystore is unavailable: ${e.message}")
+            Log.warning("[OpenPak] the Android Keystore is unavailable: ${e.message}")
             key = null
             false
         }
@@ -94,7 +94,7 @@ object HarborSecrets {
             val plain = cipher.doFinal(blob, 1 + ivLength, blob.size - 1 - ivLength)
             String(plain, Charsets.UTF_8).also { plain.fill(0) }
         } catch (e: Exception) {
-            Log.warning("[Harbor] OpenPak: a secret could not be opened")
+            Log.warning("[OpenPak] a secret could not be opened")
             throw e
         }
     }
@@ -121,7 +121,7 @@ object HarborSecrets {
             temporary.writeBytes(blob)
             temporary.renameTo(file)
         } catch (e: Exception) {
-            Log.warning("[Harbor] OpenPak: a secret could not be kept")
+            Log.warning("[OpenPak] a secret could not be kept")
             false
         } finally {
             plain.fill(0)

@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <chrono>
 #include <memory>
 #include <string>
 #include <variant>
@@ -38,6 +37,8 @@ class GPU;
 
 namespace Vulkan {
 
+class DSModAuxPresenter;
+
 Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dld,
                     VkSurfaceKHR surface);
 
@@ -60,15 +61,12 @@ public:
         return device.GetDriverName();
     }
 
-    [[nodiscard]] std::string GetDeviceDescription() const override;
-
     // Enhanced platform-specific initialization
     void InitializePlatformSpecific();
 
+    void SetAuxWindow(Core::Frontend::EmuWindow* aux_window_) override;
+
 private:
-    void LogResourcesEvery30s();
-    std::chrono::steady_clock::time_point next_resource_log{};
-    std::chrono::steady_clock::time_point resource_log_start{};
     void InterpolateFrames(Frame* prev_frame, Frame* curr_frame);
     Frame* previous_frame = nullptr;  // Store the previous frame for interpolation
     VkCommandBuffer BeginSingleTimeCommands();
@@ -78,7 +76,8 @@ private:
     vk::Buffer RenderToBuffer(std::span<const Tegra::FramebufferConfig> framebuffers,
                               const Layout::FramebufferLayout& layout, VkFormat format,
                               VkDeviceSize buffer_size);
-    void RenderScreenshot(std::span<const Tegra::FramebufferConfig> framebuffers);
+    void RenderScreenshot(std::span<const Tegra::FramebufferConfig> framebuffers,
+                          std::span<const Tegra::FramebufferConfig> primary);
     void RenderAppletCaptureLayer(std::span<const Tegra::FramebufferConfig> framebuffers);
 
     std::vector<Tegra::FramebufferConfig> applet_capture_layers;
@@ -113,6 +112,8 @@ private:
     std::optional<TurboMode> turbo_mode;
 
     Frame applet_frame;
+
+    std::unique_ptr<DSModAuxPresenter> dsmod_aux; ///< Eden Duo second screen (vk_dsmod_aux.cpp)
 };
 
 } // namespace Vulkan

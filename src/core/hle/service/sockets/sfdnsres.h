@@ -6,20 +6,11 @@
 
 #pragma once
 
-#include <condition_variable>
-#include <deque>
-#include <functional>
-#include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
-#include <unordered_map>
-#include <variant>
-#include <vector>
 
-#include "common/socket_types.h"
 #include "core/hle/service/service.h"
-#include "core/hle/service/sockets/sockets.h"
+#include "core/internal_network/network.h"
 
 namespace Core {
 class System;
@@ -32,61 +23,14 @@ public:
     explicit SFDNSRES(Core::System& system_);
     ~SFDNSRES() override;
 
-    // Makes eventfd `fd` of process `process_id` readable (adds 1 to its counter); false when it
-    // is not an eventfd of that process. Installed by bsd; thread-safe, called from the IPC
-    // thread and from the resolver worker.
-    using EventFdSignal = std::function<bool(u64 process_id, s32 fd)>;
-    static void SetEventFdSignal(EventFdSignal signal);
-
 private:
     void GetHostByNameRequest(HLERequestContext& ctx);
     void GetGaiStringErrorRequest(HLERequestContext& ctx);
     void GetHostByNameRequestWithOptions(HLERequestContext& ctx);
     void GetAddrInfoRequest(HLERequestContext& ctx);
     void GetAddrInfoRequestWithOptions(HLERequestContext& ctx);
+    void GetNameInfoRequestWithOptions(HLERequestContext& ctx);
     void ResolverSetOptionRequest(HLERequestContext& ctx);
-    void ReportTelemetry(HLERequestContext& ctx);
-    void QueryAddrInfoRequestWithOptions(HLERequestContext& ctx);
-    void QueryNameInfoRequestWithOptions(HLERequestContext& ctx);
-    void FetchAddrInfoRequestWithOptions(HLERequestContext& ctx);
-    void FetchNameInfoRequestWithOptions(HLERequestContext& ctx);
-    void CancelQuery(HLERequestContext& ctx);
-
-    static std::mutex& EventFdMutex() {
-        static std::mutex mutex;
-        return mutex;
-    }
-    static EventFdSignal& EventFdStorage() {
-        static EventFdSignal signal;
-        return signal;
-    }
-    static void SignalEventFd(u64 process_id, s32 fd);
-
-    struct Query {
-        std::string host;
-        std::variant<std::vector<Network::AddrInfo>, GetAddrInfoError> result{
-            GetAddrInfoError::FAIL};
-        bool ready = false;
-        bool name_info = false;
-    };
-    struct PendingLookup {
-        u32 handle = 0;
-        std::string host;
-        std::optional<std::string> service;
-        u64 process_id = 0;
-        s32 event_fd = -1;
-    };
-
-    u32 NewQueryHandle();
-    void WorkerLoop();
-
-    std::mutex query_mutex;
-    std::condition_variable query_cv;
-    std::unordered_map<u32, Query> queries;
-    std::deque<PendingLookup> pending;
-    u32 next_query = 0;
-    bool stop_worker = false;
-    std::thread worker;
 };
 
 class DNS_PRIV final : public ServiceFramework<DNS_PRIV> {
@@ -94,5 +38,20 @@ public:
     explicit DNS_PRIV(Core::System& system_);
     ~DNS_PRIV() override;
 };
+
+// [OpenPak] The last hostname each redirected address stood in for, keyed by the OpenPak address
+// the guest was answered. The SSL backend reads it to recover the original hostname when a game
+// later connects to that raw IP (SNI injection + skip cert verification).
+void SetLastHostForIp(const std::string& ip, const std::string& host);
+std::string GetLastHostForIp(const std::string& ip);
+
+// [OpenPak] Port-keyed zeroed-address recovery, ported from DEN's [Nextendo] hook. Some titles
+// (Splatoon 3's gRPC/HTTP2 stack, not NEX) lose the resolved address in their own addrinfo
+// handling and fall back to connect() with a zeroed IP, keeping only the port they resolved for.
+// BSD::ConnectImpl uses GetLastIpForPort to recover the IP a redirected hostname resolved to for
+// that exact port. Keyed by port, not "last resolution overall": a P2P socket targets another
+// console's port, for which no redirect exists and none should be substituted.
+void SetLastIpForPort(u16 port, Network::IPv4Address ip);
+std::optional<Network::IPv4Address> GetLastIpForPort(u16 port);
 
 } // namespace Service::Sockets

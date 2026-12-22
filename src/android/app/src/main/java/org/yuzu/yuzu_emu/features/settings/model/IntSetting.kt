@@ -41,6 +41,7 @@ enum class IntSetting(override val key: String) : AbstractIntSetting {
     APP_LANGUAGE("app_language"),
     OVERLAY_SCALE("control_scale"),
     OVERLAY_OPACITY("control_opacity"),
+    OVERLAY_COLOR("overlay_color"),
     LOCK_DRAWER("lock_drawer"),
     VERTICAL_ALIGNMENT("vertical_alignment"),
     PERF_OVERLAY_POSITION("perf_overlay_position"),
@@ -73,7 +74,14 @@ enum class IntSetting(override val key: String) : AbstractIntSetting {
     INPUT_OVERLAY_AUTO_HIDE("input_overlay_auto_hide"),
     OVERLAY_GRID_SIZE("overlay_grid_size"),
     GPU_LOG_RING_BUFFER_SIZE("gpu_log_ring_buffer_size"),
-    ANDROID_PIPELINE_WORKERS("pipeline_worker_count")
+    ANDROID_PIPELINE_WORKERS("pipeline_worker_count"),
+
+    // Eden Duo: Graphics -> Dual screen
+    COMPANION_RATIO("companion_ratio"),
+    NO_COMPANION("no_companion"),
+    // Eden Duo Stage 2: Simulated group (dual-screen Mode itself is Kotlin-side, DualScreenMode.kt)
+    COMPANION_LAYOUT("companion_layout"),
+    DIVIDER_POSITION("divider_position")
     ;
 
     override fun getInt(needsGlobal: Boolean): Int = NativeConfig.getInt(key, needsGlobal)

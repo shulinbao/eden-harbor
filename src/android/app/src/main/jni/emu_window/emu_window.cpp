@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdint>
 #include <dlfcn.h>
+#include <optional>
+#include <tuple>
 
 #include "common/android/id_cache.h"
 #include "common/logging.h"
@@ -22,6 +24,36 @@
 #include "input_common/main.h"
 #include "jni/emu_window/emu_window.h"
 #include "jni/native.h"
+#include "video_core/dsmod/aux_routing.h"
+#include "video_core/gpu.h"
+
+namespace {
+// Eden Duo Stage 2: Simulated (inline) dual screen keeps this window's own SurfaceView
+// full-window (EmulationFragment forces it, Stage 1 CHECK 3) so the native renderer alone
+// decides the game/companion split within one swapchain image -- so the game's own touch area
+// is narrower than the window without the window (or its framebuffer_layout, which
+// MapToTouchScreen below reads) ever knowing it. Returns where the game's picture sits in window
+// pixels (its rect, aspect-fitted exactly as the renderer draws it) when inline is active and the
+// game rect is narrower than the whole window, else nullopt (nothing to remap: nullopt also
+// covers "not powered on yet" and "GPU not created yet", both of which make calling GPU()
+// unsafe).
+std::optional<VideoCore::DSMod::CompanionRect> InlineGameRectIfNarrower(u32 window_w,
+                                                                        u32 window_h) {
+    auto& session = EmulationSession::GetInstance();
+    if (!session.System().IsPoweredOn()) {
+        return std::nullopt;
+    }
+    auto& aux = session.System().GPU().DSModAux();
+    if (!aux.inline_enabled.load(std::memory_order_acquire)) {
+        return std::nullopt;
+    }
+    const auto rects = aux.GetInlineRects(window_w, window_h);
+    if (rects.game.full || rects.game.w == 0 || rects.game.h == 0) {
+        return std::nullopt;
+    }
+    return VideoCore::DSMod::InlineGamePictureRect(rects.game);
+}
+} // namespace
 
 void EmuWindow_Android::OnSurfaceChanged(ANativeWindow* surface) {
     if (!surface) {
@@ -41,21 +73,56 @@ void EmuWindow_Android::OnSurfaceChanged(ANativeWindow* surface) {
     m_window_width = ANativeWindow_getWidth(surface);
     m_window_height = ANativeWindow_getHeight(surface);
 
-    // Ensures that we emulate with the correct aspect ratio.
-    UpdateCurrentFramebufferLayout(m_window_width, m_window_height);
+    if (m_is_aux) {
+        // DSMod aux surface: fill the whole panel, no 16:9 letterboxing. Guest modules query the
+        // real size through dsm:u.
+        Layout::FramebufferLayout layout{};
+        layout.width = static_cast<u32>(m_window_width);
+        layout.height = static_cast<u32>(m_window_height);
+        layout.screen = Common::Rectangle<u32>{0, 0, layout.width, layout.height};
+        layout.is_srgb = false;
+        NotifyFramebufferLayoutChanged(layout);
+    } else {
+        // Ensures that we emulate with the correct aspect ratio.
+        UpdateCurrentFramebufferLayout(m_window_width, m_window_height);
+    }
 
     window_info.render_surface = reinterpret_cast<void*>(surface);
     UpdateFrameRateHint();
 }
 
 void EmuWindow_Android::OnTouchPressed(int id, float x, float y) {
-    const auto [touch_x, touch_y] = MapToTouchScreen(x, y);
+    float touch_x, touch_y;
+    if (!m_is_aux) {
+        if (const auto rect =
+                InlineGameRectIfNarrower(static_cast<u32>(m_window_width),
+                                         static_cast<u32>(m_window_height))) {
+            std::tie(touch_x, touch_y) = VideoCore::DSMod::MapWindowPointToRect(
+                static_cast<u32>(x), static_cast<u32>(y), *rect);
+            EmulationSession::GetInstance().GetInputSubsystem().GetTouchScreen()->TouchPressed(
+                touch_x, touch_y, id);
+            return;
+        }
+    }
+    std::tie(touch_x, touch_y) = MapToTouchScreen(x, y);
     EmulationSession::GetInstance().GetInputSubsystem().GetTouchScreen()->TouchPressed(touch_x,
                                                                                        touch_y, id);
 }
 
 void EmuWindow_Android::OnTouchMoved(int id, float x, float y) {
-    const auto [touch_x, touch_y] = MapToTouchScreen(x, y);
+    float touch_x, touch_y;
+    if (!m_is_aux) {
+        if (const auto rect =
+                InlineGameRectIfNarrower(static_cast<u32>(m_window_width),
+                                         static_cast<u32>(m_window_height))) {
+            std::tie(touch_x, touch_y) = VideoCore::DSMod::MapWindowPointToRect(
+                static_cast<u32>(x), static_cast<u32>(y), *rect);
+            EmulationSession::GetInstance().GetInputSubsystem().GetTouchScreen()->TouchMoved(
+                touch_x, touch_y, id);
+            return;
+        }
+    }
+    std::tie(touch_x, touch_y) = MapToTouchScreen(x, y);
     EmulationSession::GetInstance().GetInputSubsystem().GetTouchScreen()->TouchMoved(touch_x,
                                                                                      touch_y, id);
 }
@@ -160,7 +227,7 @@ float EmuWindow_Android::GetFrameRateHint() const {
     }
 
     const float nominal_rate = 60.0f * presented_multiplier;
-    if (!Settings::SpeedLimitEnabled()) {
+    if (!Settings::values.use_speed_limit.GetValue()) {
         return QuantizeFrameRateHint(nominal_rate);
     }
 
@@ -254,8 +321,9 @@ void EmuWindow_Android::UpdateFrameRateHint() {
 }
 
 EmuWindow_Android::EmuWindow_Android(ANativeWindow* surface,
-                                     std::shared_ptr<Common::DynamicLibrary> driver_library)
-    : m_driver_library{driver_library} {
+                                     std::shared_ptr<Common::DynamicLibrary> driver_library,
+                                     bool is_aux)
+    : m_is_aux{is_aux}, m_driver_library{driver_library} {
     LOG_INFO(Frontend, "initializing");
 
     if (!surface) {

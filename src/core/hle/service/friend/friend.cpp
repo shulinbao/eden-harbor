@@ -4,62 +4,799 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <cstdlib>
-#include <string_view>
-
+#include <algorithm>
+#include <cstring>
+#include <optional>
+#include <queue>
+#include <string>
+#include <vector>
 #include "common/logging.h"
+#include "common/nextendo_nat.h"
 #include "common/uuid.h"
 #include "core/core.h"
+#include "core/hle/kernel/k_event.h"
+#include "core/hle/service/acc/errors.h"
 #include "core/hle/service/friend/friend.h"
 #include "core/hle/service/friend/friend_interface.h"
-#include "core/hle/service/friend/friend_service.h"
-#include "core/hle/service/friend/friends_session.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/server_manager.h"
+#include "core/openpak/baas.h"
+#include "core/openpak/presence_state.h"
+#include "core/openpak/session.h"
 
 namespace Service::Friend {
 
-/// IServiceCreator 2: the module's suspend session has no commands; holding it open is what
-/// suspends the daemon's background work, which has no equivalent here.
-class IDaemonSuspendSessionService final : public ServiceFramework<IDaemonSuspendSessionService> {
+namespace {
+
+// The guest hands us nn::account::Uid as 16 raw bytes; OpenPak's friends structs carry the same
+// 16 bytes as OpenPak::Friends::Uid{high, low}. A verbatim copy round-trips the caller's own Uid
+// identically, which is what the OpenPak builders expect to stamp into each record's +0.
+OpenPak::Friends::Uid ToOpenPakUid(const Common::UUID& uuid) {
+    OpenPak::Friends::Uid uid{};
+    std::memcpy(&uid, uuid.uuid.data(), sizeof(uid));
+    return uid;
+}
+
+// [OpenPak] Splatoon 2's InGame never leaves "0" for a hosted private battle even once NAT
+// resolution is confirmed (ssl/nextendo_nat_rewrite fixes the station data itself). Same-length
+// in-place fix on the title's own key\0value presence blob.
+bool FixupInGameFlag(std::string& app_field) {
+    if (!Common::NextendoNat::GetObservedExternalIp()) {
+        return false;
+    }
+
+    struct Token {
+        size_t offset;
+        std::string text;
+    };
+    std::vector<Token> tokens;
+    size_t pos = 0;
+    while (pos < app_field.size()) {
+        const size_t end = app_field.find('\0', pos);
+        const size_t token_end = end == std::string::npos ? app_field.size() : end;
+        if (token_end == pos) {
+            break; // an empty token marks the start of the zero-padded tail
+        }
+        tokens.push_back({pos, app_field.substr(pos, token_end - pos)});
+        pos = token_end + 1;
+    }
+
+    std::optional<std::string> mode;
+    std::optional<size_t> in_game_value_offset;
+    std::optional<std::string> in_game_value;
+    for (size_t i = 0; i + 1 < tokens.size(); i += 2) {
+        if (tokens[i].text == "Mode") {
+            mode = tokens[i + 1].text;
+        } else if (tokens[i].text == "InGame") {
+            in_game_value_offset = tokens[i + 1].offset;
+            in_game_value = tokens[i + 1].text;
+        }
+    }
+
+    if (mode != "cPrivate" || !in_game_value_offset || in_game_value != "0") {
+        return false;
+    }
+
+    app_field[*in_game_value_offset] = '1';
+    return true;
+}
+
+// [OpenPak] ARMS reports raw presence status 1 (Online) even while actively hosting/queued for a
+// match, so friends never see it as OnlinePlay. JoinMode is 0 only when there is no active
+// session; any of 1-4 means a real session exists.
+bool IsArmsSessionActive(const std::string& app_field) {
+    size_t pos = 0;
+    while (pos < app_field.size()) {
+        const size_t end = app_field.find('\0', pos);
+        const size_t token_end = end == std::string::npos ? app_field.size() : end;
+        if (token_end == pos) {
+            break;
+        }
+        const std::string key = app_field.substr(pos, token_end - pos);
+        pos = token_end + 1;
+        if (pos >= app_field.size()) {
+            break;
+        }
+        const size_t value_end = app_field.find('\0', pos);
+        const size_t value_token_end = value_end == std::string::npos ? app_field.size() : value_end;
+        const std::string value = app_field.substr(pos, value_token_end - pos);
+        pos = value_token_end + 1;
+
+        if (key == "JoinMode") {
+            return value == "1" || value == "2" || value == "3" || value == "4";
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+class IFriendService final : public ServiceFramework<IFriendService> {
 public:
-    explicit IDaemonSuspendSessionService(Core::System& system_)
-        : ServiceFramework{system_, "IDaemonSuspendSessionService"} {}
+    explicit IFriendService(Core::System& system_)
+        : ServiceFramework{system_, "IFriendService"}, service_context{system, "IFriendService"} {
+        // clang-format off
+        static const FunctionInfo functions[] = {
+            {0, &IFriendService::GetCompletionEvent, "GetCompletionEvent"},
+            {1, &IFriendService::Cancel, "Cancel"},
+            {10100, &IFriendService::GetFriendListIds, "GetFriendListIds"},
+            {10101, &IFriendService::GetFriendList, "GetFriendList"},
+            {10102, &IFriendService::UpdateFriendInfo, "UpdateFriendInfo"},
+            {10110, &IFriendService::GetFriendProfileImage, "GetFriendProfileImage"},
+            {10111, &IFriendService::GetFriendProfileImageWithImageSize, "GetFriendProfileImageWithImageSize"}, // 18.0.0+
+            {10120, &IFriendService::CheckFriendListAvailability, "CheckFriendListAvailability"},
+            {10121, nullptr, "EnsureFriendListAvailable"},
+            {10200, nullptr, "SendFriendRequestForApplication"},
+            {10211, nullptr, "AddFacedFriendRequestForApplication"},
+            {10400, &IFriendService::GetBlockedUserListIds, "GetBlockedUserListIds"},
+            {10420, &IFriendService::CheckBlockedUserListAvailability, "CheckBlockedUserListAvailability"},
+            {10421, nullptr, "EnsureBlockedUserListAvailable"},
+            {10500, nullptr, "GetProfileList"},
+            {10501, nullptr, "GetProfileListV2"}, // 18.0.0+
+            {10600, &IFriendService::DeclareOpenOnlinePlaySession, "DeclareOpenOnlinePlaySession"},
+            {10601, &IFriendService::DeclareCloseOnlinePlaySession, "DeclareCloseOnlinePlaySession"},
+            {10610, &IFriendService::UpdateUserPresence, "UpdateUserPresence"},
+            {10700, &IFriendService::GetPlayHistoryRegistrationKey, "GetPlayHistoryRegistrationKey"},
+            {10701, nullptr, "GetPlayHistoryRegistrationKeyWithNetworkServiceAccountId"},
+            {10702, nullptr, "AddPlayHistory"},
+            {11000, nullptr, "GetProfileImageUrl"},
+            {11001, nullptr, "GetProfileImageUrlV2"}, // 18.0.0+
+            {20100, &IFriendService::GetFriendCount, "GetFriendCount"},
+            {20101, &IFriendService::GetNewlyFriendCount, "GetNewlyFriendCount"},
+            {20102, nullptr, "GetFriendDetailedInfo"},
+            {20103, nullptr, "SyncFriendList"},
+            {20104, &IFriendService::RequestSyncFriendList, "RequestSyncFriendList"},
+            {20105, &IFriendService::GetFriendListForViewer, "GetFriendListForViewerV1"},
+            {20106, nullptr, "UpdateFriendInfoForViewerV1"},
+            {20107, nullptr, "GetFriendDetailedInfoV2"}, // 20.0.0+
+            {20108, &IFriendService::GetFriendListForViewer, "GetFriendListForViewerV2"}, // 22.0.0+
+            {20109, nullptr, "UpdateFriendInfoForViewerV2"}, // 22.0.0+
+            {20110, nullptr, "LoadFriendSettingV1"},
+            {20111, nullptr, "LoadFriendSettingV2"}, // 22.0.0+
+            {20200, &IFriendService::GetReceivedFriendRequestCount, "GetReceivedFriendRequestCount"},
+            {20201, nullptr, "GetFriendRequestListV1"},
+            {20202, nullptr, "GetFriendRequestListV2"}, // 20.0.0+
+            {20203, nullptr, "GetFriendRequestReceivedNotificationCount"}, // 22.0.0+
+            {20300, nullptr, "GetFriendCandidateList"},
+            {20301, nullptr, "GetNintendoNetworkIdInfo"},
+            {20302, nullptr, "GetSnsAccountLinkage"}, // 5.0.0-19.0.1
+            {20303, nullptr, "GetSnsAccountProfile"}, // 5.0.0-19.0.1
+            {20304, nullptr, "GetSnsAccountFriendList"}, // 5.0.0-19.0.1
+            {20400, nullptr, "GetBlockedUserListV1"},
+            {20401, nullptr, "SyncBlockedUserList"},
+            {20402, nullptr, "GetBlockedUserListV2"}, // 20.0.0+
+            {20500, nullptr, "GetProfileExtraListV1"},
+            {20501, nullptr, "GetRelationship"},
+            {20502, nullptr, "GetProfileExtraListV2"}, // 19.0.0+
+            {20600, &IFriendService::GetUserPresenceView, "GetUserPresenceViewV1"},
+            {20601, &IFriendService::GetUserPresenceView, "GetUserPresenceViewV2"}, // 19.0.0+
+            {20700, nullptr, "GetPlayHistoryListV1"},
+            {20701, &IFriendService::GetPlayHistoryStatistics, "GetPlayHistoryStatistics"},
+            {20702, nullptr, "GetPlayHistoryListV2"}, // 19.0.0+
+            {20800, &IFriendService::LoadUserSetting, "LoadUserSettingV1"},
+            {20801, nullptr, "SyncUserSetting"},
+            {20802, &IFriendService::LoadUserSetting, "LoadUserSettingV2"}, // 19.0.0+
+            {20900, &IFriendService::RequestListSummaryOverlayNotification, "RequestListSummaryOverlayNotification"},
+            {21000, nullptr, "GetExternalApplicationCatalog"},
+            {22000, nullptr, "GetReceivedFriendInvitationListV1"},
+            {22001, nullptr, "GetReceivedFriendInvitationDetailedInfoV1"},
+            {22002, nullptr, "GetReceivedFriendInvitationListV2"}, // 19.0.0+
+            {22003, nullptr, "GetReceivedFriendInvitationDetailedInfoV2"}, // 19.0.0+
+            {22010, &IFriendService::GetReceivedFriendInvitationCountCache, "GetReceivedFriendInvitationCountCache"},
+            {30100, nullptr, "DropFriendNewlyFlags"},
+            {30101, nullptr, "DeleteFriend"},
+            {30110, nullptr, "DropFriendNewlyFlag"},
+            {30120, nullptr, "ChangeFriendFavoriteFlag"},
+            {30121, nullptr, "ChangeFriendOnlineNotificationFlag"},
+            {30130, nullptr, "SetFriendNote"}, // 22.0.0+
+            {30131, nullptr, "RequestUploadPendingNote"}, // 22.0.0+
+            {30190, nullptr, "RequestSyncLocalUpdates"}, // 22.0.0+
+            {30200, nullptr, "SendFriendRequest"},
+            {30201, nullptr, "SendFriendRequestWithApplicationInfoV1"},
+            {30202, nullptr, "CancelFriendRequest"},
+            {30203, nullptr, "AcceptFriendRequest"},
+            {30204, nullptr, "RejectFriendRequest"},
+            {30205, nullptr, "ReadFriendRequest"},
+            {30210, nullptr, "GetFacedFriendRequestRegistrationKey"},
+            {30211, nullptr, "AddFacedFriendRequest"},
+            {30212, nullptr, "CancelFacedFriendRequest"},
+            {30213, nullptr, "GetFacedFriendRequestProfileImage"},
+            {30214, nullptr, "GetFacedFriendRequestProfileImageFromPath"},
+            {30215, nullptr, "SendFriendRequestWithExternalApplicationCatalogId"},
+            {30216, nullptr, "ResendFacedFriendRequest"},
+            {30217, nullptr, "SendFriendRequestWithNintendoNetworkIdInfo"},
+            {30218, nullptr, "SendFriendRequestWithApplicationInfoV2"}, // 20.0.0+
+            {30300, nullptr, "GetSnsAccountLinkPageUrl"}, // 5.0.0-19.0.1
+            {30301, nullptr, "UnlinkSnsAccount"}, // 5.0.0-19.0.1
+            {30400, nullptr, "BlockUser"},
+            {30401, nullptr, "BlockUserWithApplicationInfoV1"},
+            {30402, nullptr, "UnblockUser"},
+            {30403, nullptr, "BlockUserWithApplicationInfoV2"}, // 20.0.0+
+            {30500, nullptr, "GetProfileExtraFromFriendCodeV1"},
+            {30501, nullptr, "GetProfileExtraFromFriendCodeV2"}, // 19.0.0+
+            {30700, nullptr, "DeletePlayHistory"},
+            {30701, nullptr, "AddPlayHistoryWithApplication"}, // 19.0.0+
+            {30810, nullptr, "ChangePresencePermission"},
+            {30811, nullptr, "ChangeFriendRequestReception"},
+            {30812, nullptr, "ChangePlayLogPermission"},
+            {30820, nullptr, "IssueFriendCode"},
+            {30830, nullptr, "ClearPlayLog"},
+            {30900, nullptr, "SendFriendInvitationV1"},
+            {30901, nullptr, "SendFriendInvitationV2"}, // 19.0.0+
+            {30910, nullptr, "ReadFriendInvitation"},
+            {30911, nullptr, "ReadAllFriendInvitations"},
+            {31000, nullptr, "OpenUser"}, // 19.0.0+
+            {40100, nullptr, "DeleteFriendListCache"},
+            {40400, nullptr, "DeleteBlockedUserListCache"},
+            {49900, nullptr, "DeleteNetworkServiceAccountCache"},
+        };
+        // clang-format on
+
+        RegisterHandlers(functions);
+
+        completion_event = service_context.CreateEvent("IFriendService:CompletionEvent");
+    }
+
+    ~IFriendService() override {
+        service_context.CloseEvent(completion_event);
+    }
+
+private:
+    enum class PresenceFilter : u32 {
+        None = 0,
+        Online = 1,
+        OnlinePlay = 2,
+        OnlineOrOnlinePlay = 3,
+    };
+
+    struct SizedFriendFilter {
+        PresenceFilter presence;
+        u8 is_favorite;
+        u8 same_app;
+        u8 same_app_played;
+        u8 arbitrary_app_played;
+        u64 group_id;
+    };
+    static_assert(sizeof(SizedFriendFilter) == 0x10, "SizedFriendFilter is an invalid size");
+
+    struct FriendsUserSetting {
+        Common::UUID uuid;
+        u32 presence_permission;
+        u32 play_log_permission;
+        u64 friend_request_reception;
+        char friend_code[0x20];
+        u64 friend_code_next_issuable_time;
+        u8 unk_x48[0x7B8];
+    };
+    static_assert(sizeof(FriendsUserSetting) == 0x800, "FriendsUserSetting is an invalid size");
+
+    void GetCompletionEvent(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_Friend, "called");
+
+        auto& readable_event = completion_event->GetReadableEvent();
+
+        IPC::ResponseBuilder rb{ctx, 2, 1};
+        rb.Push(readable_event.Signal(system.Kernel()));
+        rb.PushCopyObjects(ctx, readable_event);
+    }
+
+    void Cancel(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_Friend, "(STUBBED) called.");
+
+        // TODO (jarrodnorwell)
+
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void GetFriendList(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto friend_offset = rp.Pop<u32>();
+        const auto uuid = rp.PopRaw<Common::UUID>();
+        const auto filter = rp.PopRaw<OpenPak::Friends::SizedFriendFilter>();
+        [[maybe_unused]] const auto pid = rp.Pop<u64>();
+
+        // The friend list the guest reads is the server's, kept by the session's own heartbeat
+        // (Baas::BackgroundSync) and the Penne push; the service just reads it, never fetches.
+        u32 count = 0;
+        if (OpenPak::Session::Enabled() && ctx.CanWriteBuffer()) {
+            const auto friends = OpenPak::Baas::Friends();
+            const u64 own_group =
+                OpenPak::Friends::PresenceState::Instance().OwnPresenceGroupId();
+            const auto matched = OpenPak::Friends::Filtered(
+                *friends, filter, static_cast<int>(friend_offset), own_group);
+
+            const OpenPak::Friends::Uid user_id = ToOpenPakUid(uuid);
+            const std::size_t capacity =
+                ctx.GetWriteBufferNumElements<OpenPak::Friends::FriendImpl>();
+            std::vector<OpenPak::Friends::FriendImpl> list;
+            list.reserve((std::min)(matched.size(), capacity));
+            for (const auto& friend_ : matched) {
+                if (list.size() >= capacity) {
+                    break;
+                }
+                list.push_back(
+                    OpenPak::Friends::ToFriendImpl(friend_, user_id, own_group, false));
+            }
+            if (!list.empty()) {
+                ctx.WriteBuffer(list);
+            }
+            count = static_cast<u32>(list.size());
+        }
+
+        LOG_DEBUG(Service_Friend, "called, offset={}, uuid=0x{}, friends={}", friend_offset,
+                  uuid.RawString(), count);
+
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push<u32>(count);
+    }
+
+    void GetFriendListIds(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto offset = rp.Pop<s32>();
+        const auto uuid = rp.PopRaw<Common::UUID>();
+        const auto filter = rp.PopRaw<OpenPak::Friends::SizedFriendFilter>();
+
+        // [OpenPak] NEX titles poll this from their own online thread to learn who is online and
+        // which of their friends is joinable, then resolve each id through GetFriendList /
+        // UpdateFriendInfo. Answer it from the server's friend-list cache (never a network call
+        // from this handler), the same data source GetFriendList reads and filters.
+        u32 count = 0;
+        if (OpenPak::Session::Enabled() && ctx.CanWriteBuffer()) {
+            const auto friends = OpenPak::Baas::Friends();
+            const u64 own_group =
+                OpenPak::Friends::PresenceState::Instance().OwnPresenceGroupId();
+            const auto matched = OpenPak::Friends::Filtered(
+                *friends, filter, static_cast<int>(offset), own_group);
+
+            const std::size_t capacity = ctx.GetWriteBufferNumElements<u64>();
+            std::vector<u64> ids;
+            ids.reserve((std::min)(matched.size(), capacity));
+            for (const auto& friend_ : matched) {
+                if (ids.size() >= capacity) {
+                    break;
+                }
+                ids.push_back(friend_.id);
+            }
+            if (!ids.empty()) {
+                ctx.WriteBuffer(ids);
+            }
+            count = static_cast<u32>(ids.size());
+        }
+
+        LOG_INFO(Service_Friend, "[OpenPak] GetFriendListIds offset={} uuid=0x{} -> {} ids",
+                 offset, uuid.RawString(), count);
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push<u32>(count);
+    }
+
+    void UpdateFriendInfo(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+
+        // [OpenPak] The ids asked for here are the ones the GAME holds (the network-service ids
+        // GetFriendListIds handed it back); the resolved FriendImpl records are the output, one
+        // per requested id, in the same order, zeroed (is_valid=0) for an id the cache cannot
+        // resolve -- skipping would mis-pair the remaining ids with the wrong friends. Answered
+        // from the server's friend-list cache, never a network call. A real friend list can never
+        // exceed a few hundred entries, so the id count is hard-capped defensively.
+        constexpr std::size_t MaxRequestedIds = 300;
+        std::vector<u64> requested_ids;
+        if (ctx.CanReadBuffer(0)) {
+            const auto requested_ids_raw = ctx.ReadBuffer(0);
+            const auto id_count =
+                std::min(requested_ids_raw.size() / sizeof(u64), MaxRequestedIds);
+            requested_ids.resize(id_count);
+            if (id_count > 0) {
+                std::memcpy(requested_ids.data(), requested_ids_raw.data(),
+                            id_count * sizeof(u64));
+            }
+        }
+
+        std::vector<OpenPak::Friends::FriendImpl> info;
+        std::size_t resolved = 0;
+        if (OpenPak::Session::Enabled() && ctx.CanWriteBuffer()) {
+            const auto friends = OpenPak::Baas::Friends();
+            const OpenPak::Friends::Uid user_id = ToOpenPakUid(uuid);
+            const u64 own_group =
+                OpenPak::Friends::PresenceState::Instance().OwnPresenceGroupId();
+
+            const auto capacity =
+                std::min(ctx.GetWriteBufferNumElements<OpenPak::Friends::FriendImpl>(),
+                         MaxRequestedIds);
+            const auto out_count = std::min(requested_ids.size(), capacity);
+            info.resize(out_count);
+            for (std::size_t i = 0; i < out_count; ++i) {
+                const auto wanted = requested_ids[i];
+                const auto it = std::find_if(friends->begin(), friends->end(),
+                                             [wanted](const OpenPak::Baas::Friend& friend_) {
+                                                 return friend_.id == wanted;
+                                             });
+                if (it != friends->end()) {
+                    info[i] = OpenPak::Friends::ToFriendImpl(*it, user_id, own_group, false);
+                    ++resolved;
+                } else {
+                    info[i] = OpenPak::Friends::FriendImpl{};
+                }
+            }
+            if (!info.empty()) {
+                ctx.WriteBuffer(info);
+            }
+        }
+
+        LOG_INFO(Service_Friend, "[OpenPak] UpdateFriendInfo uuid=0x{} requested={} -> {} resolved",
+                 uuid.RawString(), requested_ids.size(), resolved);
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void GetFriendProfileImage(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        [[maybe_unused]] const auto uuid = rp.PopRaw<Common::UUID>();
+        [[maybe_unused]] const auto friend_id = rp.Pop<u64>();
+
+        // The populated friend cache (Baas::Friend) carries only a thumbnail URL, not the JPEG
+        // bytes this command returns; the OpenPak cache that would hold them
+        // (FriendsCache::Entry::image) is never populated in this port. Answer cleanly with none.
+        LOG_DEBUG(Service_Friend, "called -> 0 bytes (no friend image cache)");
+
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push<u32>(0);
+    }
+
+    void GetFriendProfileImageWithImageSize(HLERequestContext& ctx) {
+        // Same as GetFriendProfileImage; the requested/max size is advisory and there are no bytes
+        // to hand back anyway.
+        IPC::RequestParser rp{ctx};
+        [[maybe_unused]] const auto uuid = rp.PopRaw<Common::UUID>();
+        [[maybe_unused]] const auto friend_id = rp.Pop<u64>();
+
+        LOG_DEBUG(Service_Friend, "called -> 0 bytes (no friend image cache)");
+
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push<u32>(0);
+    }
+
+    void CheckFriendListAvailability(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid{rp.PopRaw<Common::UUID>()};
+
+        LOG_WARNING(Service_Friend, "(STUBBED) called, uuid=0x{}", uuid.RawString());
+
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push(true);
+    }
+
+    void GetBlockedUserListIds(HLERequestContext& ctx) {
+        // This is safe to stub, as there should be no adverse consequences from reporting no
+        // blocked users.
+        LOG_WARNING(Service_Friend, "(STUBBED) called");
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push<u32>(0); // Indicates there are no blocked users
+    }
+
+    void CheckBlockedUserListAvailability(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid{rp.PopRaw<Common::UUID>()};
+
+        LOG_WARNING(Service_Friend, "(STUBBED) called, uuid=0x{}", uuid.RawString());
+
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push(true);
+    }
+
+    void DeclareOpenOnlinePlaySession(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+
+        if (OpenPak::Session::Enabled()) {
+            OpenPak::Friends::PresenceState::Instance().DeclareOpenOnlinePlaySession(
+                uuid.RawString());
+        }
+
+        LOG_DEBUG(Service_Friend, "called, uuid=0x{}", uuid.RawString());
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void DeclareCloseOnlinePlaySession(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+
+        if (OpenPak::Session::Enabled()) {
+            OpenPak::Friends::PresenceState::Instance().DeclareCloseOnlinePlaySession(
+                uuid.RawString());
+        }
+
+        LOG_DEBUG(Service_Friend, "called, uuid=0x{}", uuid.RawString());
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void UpdateUserPresence(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+
+        if (OpenPak::Session::Enabled() && ctx.CanReadBuffer() &&
+            ctx.GetReadBufferSize() >= sizeof(OpenPak::Friends::UserPresenceImpl)) {
+            OpenPak::Friends::UserPresenceImpl presence{};
+            std::memcpy(&presence, ctx.ReadBuffer().data(), sizeof(presence));
+
+            // [OpenPak] Game-specific presence fixups on the title's own key\0value blob, before
+            // the presence backend publishes it: a resolved private battle (Splatoon 2) or an
+            // active ARMS session is declared as an online-play session so friends see PLAYING.
+            std::string app_field{
+                reinterpret_cast<const char*>(presence.app_key_value_storage),
+                sizeof(presence.app_key_value_storage)};
+            if (FixupInGameFlag(app_field)) {
+                presence.online_play_declaration = OpenPak::Friends::DeclarationOpen;
+                std::memcpy(presence.app_key_value_storage, app_field.data(), app_field.size());
+                LOG_INFO(Service_Friend, "[OpenPak] Corrected InGame=0->1 for a resolved private "
+                                         "battle (natf/natm confirmed via NAT-check)");
+            } else if (IsArmsSessionActive(app_field)) {
+                presence.online_play_declaration = OpenPak::Friends::DeclarationOpen;
+                LOG_INFO(Service_Friend, "[OpenPak] ARMS JoinMode indicates an active session; "
+                                         "declared online-play");
+            }
+
+            OpenPak::Friends::PresenceState::Instance().UpdateUserPresence(uuid.RawString(),
+                                                                           presence);
+        }
+
+        LOG_DEBUG(Service_Friend, "called, uuid=0x{}", uuid.RawString());
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void GetPlayHistoryRegistrationKey(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto local_play = rp.Pop<bool>();
+        const auto uuid = rp.PopRaw<Common::UUID>();
+
+        LOG_WARNING(Service_Friend, "(STUBBED) called, local_play={}, uuid=0x{}", local_play,
+                    uuid.RawString());
+
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void GetFriendCount(HLERequestContext& ctx) {
+        const u32 count =
+            OpenPak::Session::Enabled() ? static_cast<u32>(OpenPak::Baas::Friends()->size()) : 0;
+        LOG_DEBUG(Service_Friend, "called, friends={}", count);
+
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push(count);
+    }
+
+    void GetNewlyFriendCount(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_Friend, "(STUBBED) called");
+
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push(0);
+    }
+
+    void RequestSyncFriendList(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_Friend, "(STUBBED) called.");
+
+        // TODO (jarrodnorwell)
+
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void GetFriendListForViewer(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_Friend, "(STUBBED) called");
+
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push<u32>(0);
+    }
+
+    void GetReceivedFriendRequestCount(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        [[maybe_unused]] const auto uuid = rp.PopRaw<Common::UUID>();
+
+        LOG_DEBUG(Service_Friend, "(STUBBED) called");
+
+        IPC::ResponseBuilder rb{ctx, 4};
+        rb.Push(ResultSuccess);
+        rb.Push(0);
+        rb.Push(0);
+    }
+
+    void GetUserPresenceView(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+
+        // The caller's own presence slot (20600): what the running title has declared, built by
+        // OpenPak's PresenceState (0xE0 UserPresenceViewImpl). Offline OpenPak keeps Eden's old
+        // all-zero answer.
+        OpenPak::Friends::UserPresenceViewImpl view{};
+        if (OpenPak::Session::Enabled()) {
+            view = OpenPak::Friends::PresenceState::Instance().OwnPresenceView(uuid.RawString());
+        }
+        ctx.WriteBuffer(view);
+
+        LOG_DEBUG(Service_Friend, "called, uuid=0x{}, state={}.", uuid.RawString(), view.state);
+
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+    }
+
+    void GetPlayHistoryStatistics(HLERequestContext& ctx) {
+        LOG_ERROR(Service_Friend, "(STUBBED) called, check in out");
+
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void LoadUserSetting(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+
+        LOG_WARNING(Service_Friend, "(STUBBED) called");
+
+        FriendsUserSetting setting{};
+        setting.uuid = uuid;
+        setting.presence_permission = 2;
+        setting.play_log_permission = 5;
+        setting.friend_request_reception = 1;
+        setting.friend_code_next_issuable_time = 99999999999;
+        strcpy(setting.friend_code, "0000-0000-0000");
+        ctx.WriteBuffer(setting);
+
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void RequestListSummaryOverlayNotification(HLERequestContext& ctx) {
+        LOG_INFO(Service_Friend, "(STUBBED) called");
+
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void GetReceivedFriendInvitationCountCache(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_Friend, "(STUBBED) called, check in out");
+
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push(0);
+    }
+
+    KernelHelpers::ServiceContext service_context;
+
+    Kernel::KEvent* completion_event;
+};
+
+class INotificationService final : public ServiceFramework<INotificationService> {
+public:
+    explicit INotificationService(Core::System& system_, Common::UUID uuid_)
+        : ServiceFramework{system_, "INotificationService"}, uuid{uuid_},
+          service_context{system_, "INotificationService"} {
+        // clang-format off
+        static const FunctionInfo functions[] = {
+            {0, &INotificationService::GetEvent, "GetEvent"},
+            {1, &INotificationService::Clear, "Clear"},
+            {2, &INotificationService::Pop, "Pop"}
+        };
+        // clang-format on
+
+        RegisterHandlers(functions);
+
+        notification_event = service_context.CreateEvent("INotificationService:NotifyEvent");
+    }
+
+    ~INotificationService() override {
+        service_context.CloseEvent(notification_event);
+    }
+
+private:
+    void GetEvent(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_Friend, "called");
+
+        IPC::ResponseBuilder rb{ctx, 2, 1};
+        rb.Push(ResultSuccess);
+        rb.PushCopyObjects(ctx, notification_event->GetReadableEvent());
+    }
+
+    void Clear(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_Friend, "called");
+        while (!notifications.empty()) {
+            notifications.pop();
+        }
+        std::memset(&states, 0, sizeof(States));
+
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void Pop(HLERequestContext& ctx) {
+        LOG_DEBUG(Service_Friend, "called");
+
+        if (notifications.empty()) {
+            LOG_ERROR(Service_Friend, "No notifications in queue!");
+            IPC::ResponseBuilder rb{ctx, 2};
+            rb.Push(Account::ResultNoNotifications);
+            return;
+        }
+
+        const auto notification = notifications.front();
+        notifications.pop();
+
+        switch (notification.notification_type) {
+        case NotificationTypes::HasUpdatedFriendsList:
+            states.has_updated_friends = false;
+            break;
+        case NotificationTypes::HasReceivedFriendRequest:
+            states.has_received_friend_request = false;
+            break;
+        default:
+            // HOS seems not have an error case for an unknown notification
+            LOG_WARNING(Service_Friend, "Unknown notification {:08X}",
+                        notification.notification_type);
+            break;
+        }
+
+        IPC::ResponseBuilder rb{ctx, 6};
+        rb.Push(ResultSuccess);
+        rb.PushRaw<SizedNotificationInfo>(notification);
+    }
+
+    enum class NotificationTypes : u32 {
+        HasUpdatedFriendsList = 0x65,
+        HasReceivedFriendRequest = 0x1
+    };
+
+    struct SizedNotificationInfo {
+        NotificationTypes notification_type;
+        INSERT_PADDING_WORDS(
+            1); // TODO(ogniK): This doesn't seem to be used within any IPC returns as of now
+        u64_le account_id;
+    };
+    static_assert(sizeof(SizedNotificationInfo) == 0x10,
+                  "SizedNotificationInfo is an incorrect size");
+
+    struct States {
+        bool has_updated_friends;
+        bool has_received_friend_request;
+    };
+
+    Common::UUID uuid;
+    KernelHelpers::ServiceContext service_context;
+
+    Kernel::KEvent* notification_event;
+    std::queue<SizedNotificationInfo> notifications;
+    States states{};
 };
 
 void Module::Interface::CreateFriendService(HLERequestContext& ctx) {
-    LOG_DEBUG(Service_Friend, "called");
     IPC::ResponseBuilder rb{ctx, 2, 0, 1};
     rb.Push(ResultSuccess);
-    rb.PushIpcInterface(
-        ctx, ::Service::Friend::CreateFriendService(system, module->session, GetServiceName()));
+    rb.PushIpcInterface<IFriendService>(ctx, system);
+    LOG_DEBUG(Service_Friend, "called");
 }
 
 void Module::Interface::CreateNotificationService(HLERequestContext& ctx) {
     IPC::RequestParser rp{ctx};
-    const auto uuid = rp.PopRaw<Common::UUID>();
+    auto uuid = rp.PopRaw<Common::UUID>();
 
-    LOG_DEBUG(Service_Friend, "called");
-
-    // A queue is per user, and the module refuses one for nobody (2121-0002).
-    if (uuid.IsInvalid()) {
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(Result{ErrorModule::Friends, 2});
-        return;
-    }
+    LOG_DEBUG(Service_Friend, "called, uuid=0x{}", uuid.RawString());
 
     IPC::ResponseBuilder rb{ctx, 2, 0, 1};
     rb.Push(ResultSuccess);
-    rb.PushIpcInterface(ctx, ::Service::Friend::CreateNotificationService(
-                                 system, module->session, GetServiceName(), uuid));
-}
-
-void Module::Interface::CreateDaemonSuspendSessionService(HLERequestContext& ctx) {
-    LOG_DEBUG(Service_Friend, "called");
-    IPC::ResponseBuilder rb{ctx, 2, 0, 1};
-    rb.Push(ResultSuccess);
-    rb.PushIpcInterface<IDaemonSuspendSessionService>(ctx, system);
+    rb.PushIpcInterface<INotificationService>(ctx, system, uuid);
 }
 
 Module::Interface::Interface(std::shared_ptr<Module> module_, Core::System& system_, const char* name)
@@ -132,16 +869,10 @@ public:
 void LoopProcess(Core::System& system) {
     auto server_manager = std::make_unique<ServerManager>(system);
     auto module = std::make_shared<Module>();
-    // [OpenPak] The module's state for this emulation session: OpenPak's hooks reach the guest
-    // through it until the next session replaces it.
-    module->session = std::make_shared<FriendsSession>(system);
-    FriendsSession::Begin(module->session);
 
     server_manager->RegisterNamedService("nd:app", std::make_shared<IServiceForApplication>(system));
     server_manager->RegisterNamedService("nd:sys", std::make_shared<IServiceForSystem>(system));
 
-    // [OpenPak] With the firmware's friends program on the real-firmware list, these register
-    // nothing (server_manager leaves hosted names to it).
     server_manager->RegisterNamedService("friend:a", std::make_shared<Friend>(module, system, "friend:a"));
     server_manager->RegisterNamedService("friend:m", std::make_shared<Friend>(module, system, "friend:m"));
     server_manager->RegisterNamedService("friend:s", std::make_shared<Friend>(module, system, "friend:s"));

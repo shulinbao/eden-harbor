@@ -10,6 +10,7 @@ import org.yuzu.yuzu_emu.features.settings.model.view.SettingsItem
 import org.yuzu.yuzu_emu.features.settings.model.view.SingleChoiceSetting
 import org.yuzu.yuzu_emu.features.settings.model.view.StringSingleChoiceSetting
 import org.yuzu.yuzu_emu.features.settings.ui.SettingsAdapter
+import org.yuzu.yuzu_emu.utils.CompanionApp
 import org.yuzu.yuzu_emu.utils.ViewUtils.setVisible
 
 class SingleChoiceViewHolder(val binding: ListItemSettingBinding, adapter: SettingsAdapter) :
@@ -36,11 +37,20 @@ class SingleChoiceViewHolder(val binding: ListItemSettingBinding, adapter: Setti
             }
 
             is StringSingleChoiceSetting -> {
-                binding.textSettingValue.text = item.getSelectedValue()
+                // Eden Duo: the No Companion app picker shows the app's name, not its component.
+                binding.textSettingValue.text =
+                    CompanionApp.rowLabel(item) ?: item.getSelectedValue()
             }
 
             is IntSingleChoiceSetting -> {
-                binding.textSettingValue.text = item.getChoiceAt(item.getSelectedValue())
+                // Eden Duo fix: getSelectedValue() is the setting's stored *value* (e.g. -1 for
+                // Automatic), not its position in choices -- getChoiceAt() needs the latter.
+                // Every pre-existing IntSingleChoiceSetting row in this app happens to use an
+                // identity values array (values[i] == i), which hid this: for those,
+                // selectedValueIndex and getSelectedValue() are the same number. Eden Duo's Mode
+                // row (DualScreenMode, values -1/0/1/2) is the first one where they differ, which
+                // is what made the summary line lag one entry behind the real selection.
+                binding.textSettingValue.text = item.getChoiceAt(item.selectedValueIndex)
             }
         }
         if (binding.textSettingValue.text.isEmpty()) {

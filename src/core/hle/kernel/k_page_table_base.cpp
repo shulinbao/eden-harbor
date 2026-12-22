@@ -16,10 +16,7 @@ namespace Kernel {
 
 namespace {
 
-class KScopedLightLockPair {
-    YUZU_NON_COPYABLE(KScopedLightLockPair);
-    YUZU_NON_MOVEABLE(KScopedLightLockPair);
-
+class KScopedLightLockPair : Common::NonCopyable, Common::NonMoveable {
 private:
     KLightLock* m_lower;
     KLightLock* m_upper;
@@ -463,14 +460,7 @@ Result KPageTableBase::FinalizeProcess() {
 void KPageTableBase::Finalize() {
     this->FinalizeProcess();
 
-    auto BlockCallback = [&](KProcessAddress addr, u64 size, KMemoryState state) {
-        // A free block has no host mapping and no pages. It can also lie outside the fastmem
-        // arena: with NCE the arena covers 256 GiB from its host base while the block manager
-        // spans the whole 39-bit space, so unmapping the trailing free block overran the arena.
-        if (state == KMemoryState::Free) {
-            return;
-        }
-
+    auto BlockCallback = [&](KProcessAddress addr, u64 size) {
         if (m_impl.fastmem_arena) {
             m_system.DeviceMemory().buffer.Unmap(GetInteger(addr), size, false);
         }
@@ -2012,7 +2002,8 @@ Result KPageTableBase::SetMemoryPermission(KProcessAddress addr, size_t size,
 }
 
 Result KPageTableBase::SetProcessMemoryPermission(KProcessAddress addr, size_t size,
-                                                  Svc::MemoryPermission svc_perm) {
+                                                  Svc::MemoryPermission svc_perm,
+                                                  bool generated_code) {
     const size_t num_pages = size / PageSize;
 
     // Lock the table.
@@ -2039,6 +2030,15 @@ Result KPageTableBase::SetProcessMemoryPermission(KProcessAddress addr, size_t s
     const bool was_x =
         (old_perm & KMemoryPermission::UserExecute) == KMemoryPermission::UserExecute;
     ASSERT(!(is_w && is_x));
+
+    // Loader-only private helpers are executable allocations, not NSO modules.
+    // Require a one-way transition from freshly allocated Code directly to RX.
+    if (generated_code) {
+        R_UNLESS(old_state == KMemoryState::Code &&
+                     svc_perm == Svc::MemoryPermission::ReadExecute,
+                 ResultInvalidCurrentMemory);
+        new_state = KMemoryState::GeneratedCode;
+    }
 
     if (is_w) {
         switch (old_state) {

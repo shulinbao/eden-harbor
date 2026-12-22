@@ -6,26 +6,27 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
-#include <string>
-#include <utility>
-#include <vector>
 
 #include "common/bit_field.h"
 #include "common/common_types.h"
-#include "core/hle/service/nvdrv/nvdata.h"
+#include "common/nvnflinger/nvdata.h"
 #include "video_core/cdma_pusher.h"
+#include "video_core/dsmod/aux_routing.h"
 #include "video_core/framebuffer_config.h"
+#include "video_core/host.h"
 #include "video_core/rasterizer_download_area.h"
-
-namespace Core {
-class System;
-} // namespace Core
 
 namespace VideoCore {
 class RendererBase;
 class ShaderNotify;
 } // namespace VideoCore
+
+namespace VideoCore::DSMod {
+struct ReadbackRequest;
+struct ReadbackResult;
+} // namespace VideoCore::DSMod
 
 namespace Tegra {
 class DmaPusher;
@@ -140,15 +141,11 @@ class MemoryManager;
 
 class GPU final {
 public:
-    explicit GPU(Core::System& system, bool is_async, bool use_nvdec);
+    explicit GPU(VideoCore::Host& system, bool is_async, bool use_nvdec);
     ~GPU();
 
     /// Binds a renderer to the GPU.
     void BindRenderer(std::unique_ptr<VideoCore::RendererBase> renderer);
-
-    /// Harbor: the host GPU failed for good (device lost): stops the console with `reason`
-    /// (Core::System::StopForHostFailure). Any thread.
-    void StopConsoleForHostFailure(std::string reason);
 
     /// Flush all current written commands into the host GPU for execution.
     void FlushCommands();
@@ -163,18 +160,12 @@ public:
 
     void BindChannel(s32 channel_id);
 
-    /// Closes a channel: its queued work is dropped and the rasterizer forgets it. Must not be
-    /// called on the GPU thread.
     void ReleaseChannel(Control::ChannelState& to_release);
 
+    /// Releases a channel the guest closed (GPU thread only, see ReleaseChannel)
+    void ReleaseChannelOnGPUThread(s32 channel_id);
+
     void InitAddressSpace(Tegra::MemoryManager& memory_manager);
-
-    /// Drops the rasterizer's state for an address space about to be destroyed.
-    void ReleaseAddressSpace(Tegra::MemoryManager& memory_manager);
-
-    /// Drops every cache entry over device memory about to be unmapped because its process
-    /// exited. Must not be called on the GPU thread.
-    void ReleaseRegions(std::vector<std::pair<DAddr, u64>> regions);
 
     /// Request a host GPU memory flush from the CPU.
     [[nodiscard]] u64 RequestFlush(DAddr addr, std::size_t size);
@@ -214,6 +205,18 @@ public:
     [[nodiscard]] const Tegra::DmaPusher& DmaPusher() const;
 
     /// Returns a reference to the underlying renderer.
+    /// DSMod second-screen routing state shared by the renderer, dsm:u and the frontend
+    [[nodiscard]] VideoCore::DSMod::AuxRouting& DSModAux();
+
+    /// Eden Duo (runtime 24): whether module texture readbacks can run (asynchronous GPU and a
+    /// renderer that supports them), and queueing one on the GPU thread without waiting. False:
+    /// not queued, `callback` is never called.
+    [[nodiscard]] bool DSModTextureReadbackAvailable() const;
+    /// (gpu.h cannot include video_core/dsmod/texture_readback.h: surface.h includes gpu.h.)
+    bool DSModRequestTextureReadback(
+        const VideoCore::DSMod::ReadbackRequest& request,
+        std::function<void(VideoCore::DSMod::ReadbackResult&&)> callback);
+
     [[nodiscard]] VideoCore::RendererBase& Renderer();
 
     /// Returns a const reference to the underlying renderer.
@@ -264,11 +267,14 @@ public:
     void FlushRegion(DAddr addr, u64 size);
 
     /// Notify rasterizer that any caches of the specified region should be invalidated
-    void InvalidateRegion(DAddr addr, u64 size, bool preserve_gpu_writes = false);
+    void InvalidateRegion(DAddr addr, u64 size);
 
     /// Notify rasterizer that CPU is trying to write this area. It returns true if the area is
     /// sensible, false otherwise, addr and size must be a valid combination
     bool OnCPUWrite(DAddr addr, u64 size);
+
+    /// Check whether this range still has GPU writes that must be flushed to CPU memory.
+    bool MustFlushRegion(DAddr addr, u64 size);
 
     /// Notify rasterizer that any caches of the specified region should be flushed and invalidated
     void FlushAndInvalidateRegion(DAddr addr, u64 size);

@@ -36,12 +36,6 @@ private:
     Result ReleaseSleepLock();
     Result ReleaseSleepLockTransiently();
     Result GetAcquiredSleepLockEvent(OutCopyHandle<Kernel::KReadableEvent> out_event);
-    Result GetWakeupCount(Out<u64> out_count);
-    Result GetSleepSequenceIdleEvent(OutCopyHandle<Kernel::KReadableEvent> out_event);
-    Result DisableSleepTillShutdown();
-    Result SuppressDisablingSleepTemporarily(s64 duration_ns);
-    Result IsSleepEnabled(Out<bool> out_is_enabled);
-    Result IsDisablingSleepSuppressed(Out<bool> out_is_suppressed);
     Result GetReaderLockAccessorEx(Out<SharedPointer<ILockAccessor>> out_lock_accessor,
                                    u32 button_type);
     Result GetWriterLockAccessorEx(Out<SharedPointer<ILockAccessor>> out_lock_accessor,
@@ -71,10 +65,8 @@ private:
     Result PushToGeneralChannel(SharedPointer<IStorage> storage); // cmd 20
     Result GetHomeButtonReaderLockAccessor(Out<SharedPointer<ILockAccessor>> out_lock_accessor);
     Result SetHandlingHomeButtonShortPressedEnabled(bool enabled);
-    Result GetCradleFwVersion(Out<u32> out_pdc_h, Out<u32> out_pdc_a, Out<u32> out_mcu,
-                              Out<u32> out_dp2hdmi);
-    Result Unknown610(u32 argument);
-    Result Unknown611(u32 argument);
+    Result Unknown610(u64 unk);
+    Result Unknown611(u8 unk);
     Result BeginVrMode3d();
     Result EndVrMode3d();
     Result IsVrModeEnabled3d(Out<bool> out_is_vr_mode_enabled_3d);

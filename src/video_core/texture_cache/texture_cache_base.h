@@ -67,6 +67,7 @@ struct AsyncDecodeContext {
     boost::container::small_vector<BufferImageCopy, 16> copies;
     std::mutex mutex;
     std::atomic_bool complete;
+    bool cancelled{}; ///< Image was deleted while decoding, discard the result
 };
 
 using TextureCacheGPUMap = ::Common::unordered_map<u64, std::vector<ImageId>, Common::IdentityHash<u64>>;
@@ -92,7 +93,6 @@ public:
 
     TextureCacheGPUMap* gpu_page_table = nullptr;
     TextureCacheGPUMap* sparse_page_table = nullptr;
-    size_t gpu_page_table_id = 0;
 };
 
 template <class P>
@@ -162,6 +162,26 @@ public:
     /// Return a reference to the given image view id
     [[nodiscard]] ImageView& GetImageView(ImageViewId id) noexcept;
 
+    /// The view currently bound as colour attachment `index`, for reading a pass back.
+    [[nodiscard]] ImageViewId GetColorBufferId(size_t index) const noexcept {
+        return render_targets.color_buffer_ids[index];
+    }
+
+    /// The image behind a view. Needed to read a render target back off the GPU: DownloadMemory
+    /// lives on Image and handles the layout transitions the texture cache is already tracking.
+    [[nodiscard]] Image& GetImage(ImageId id) noexcept {
+        return slot_images[id];
+    }
+
+    /// Eden Duo (runtime 24): visit every live image as (id, image), to find the one a module
+    /// texture readback names. Call with `mutex` held.
+    template <typename Func>
+    void DSModForEachImage(Func&& func) {
+        for (auto [id, image] : slot_images) {
+            func(id, *image);
+        }
+    }
+
     /// Get the imageview from the graphics descriptor table in the specified index
     [[nodiscard]] ImageView& GetImageView(u32 index) noexcept;
 
@@ -203,6 +223,12 @@ public:
 
     /// Mark images in a range as modified from the CPU
     void WriteMemory(DAddr cpu_addr, size_t size);
+
+    /// Replaces the contents of the images fully inside a range that a GPU buffer wrote, with the
+    /// data of that buffer
+    template <typename BufferHandle>
+    void UpdateImagesFromBuffer(DAddr cpu_addr, size_t size, BufferHandle buffer,
+                                u64 buffer_offset);
 
     /// Download contents of host images to guest memory in a region
     void DownloadMemory(DAddr cpu_addr, size_t size);
@@ -294,9 +320,6 @@ private:
     }
 
     void OnGPUASRegister(size_t map_id) final override;
-
-    /// Deletes the images of a destroyed address space and empties its GPU page tables.
-    void OnGPUASUnregister(size_t map_id, size_t storage_id) final override;
 
     /// Runs the Garbage Collector.
     void RunGarbageCollector();
@@ -395,11 +418,18 @@ private:
     /// Mark an image as modified from the GPU
     void MarkModification(ImageBase& image) noexcept;
 
+    /// Queue an asynchronous download of an image the CPU reads back after GPU modifications
+    void QueuePreemptiveDownload(ImageId image_id);
+
     /// Synchronize image aliases, copying data if needed
     void SynchronizeAliases(ImageId image_id);
 
     /// Prepare an image view to be used
     void PrepareImageView(ImageViewId image_view_id, bool is_modification, bool invalidate);
+
+    /// Eden Duo: colour-target history flags (ImageFlagBits::ColorTarget / ColorTargetRedrawn)
+    void DSModMarkColorTarget(ImageViewId image_view_id) noexcept;
+    void DSModInheritColorTarget(ImageBase& image, const ImageBase& from) noexcept;
 
     /// Execute copies from one image to the other, even if they are incompatible
     void CopyImage(ImageId dst_id, ImageId src_id, std::vector<ImageCopy> copies);

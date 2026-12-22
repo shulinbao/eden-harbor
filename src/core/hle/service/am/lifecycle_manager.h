@@ -52,24 +52,6 @@ public:
         return m_is_application;
     }
 
-    // Applications learn focus changes through FocusStateChanged; every other applet through
-    // ChangeIntoForeground/ChangeIntoBackground. The starter (a system application) follows the
-    // application's suspension rules but takes the applet messages: its hand-offs to qlaunch wait
-    // for 2 and then 1, and it ignores 15.
-    bool UsesFocusStateChanged() const {
-        return m_uses_focus_state_changed;
-    }
-
-    void SetUsesFocusStateChanged(bool enabled) {
-        m_uses_focus_state_changed = enabled;
-    }
-
-    // While set, a pending ChangeIntoForeground stays queued (the focus state itself moves on).
-    void SetForegroundMessageHeld(Kernel::KernelCore& kernel, bool held) {
-        m_foreground_message_held = held;
-        this->SignalSystemEventIfNeeded(kernel);
-    }
-
     bool GetForcedSuspend() {
         return m_forced_suspend;
     }
@@ -118,26 +100,6 @@ public:
     }
 
     void OnOperationAndPerformanceModeChanged(Kernel::KernelCore& kernel);
-
-    // A sleep sequence asks a sleep-lock holder to get ready (RequestToPrepareSleep goes out
-    // once); the applet's release answers it.
-    void RequestToPrepareSleep(Kernel::KernelCore& kernel) {
-        m_has_requested_request_to_prepare_sleep = true;
-        m_has_acknowledged_request_to_prepare_sleep = false;
-        this->SignalSystemEventIfNeeded(kernel);
-    }
-
-    // idle's auto-sleep time was reached (spsm's notification 3 on a console).
-    void RequestAutoPowerDown(Kernel::KernelCore& kernel) {
-        m_has_auto_power_down = true;
-        this->SignalSystemEventIfNeeded(kernel);
-    }
-
-    void ClearRequestToPrepareSleep(Kernel::KernelCore& kernel) {
-        m_has_requested_request_to_prepare_sleep = false;
-        m_has_acknowledged_request_to_prepare_sleep = false;
-        this->SignalSystemEventIfNeeded(kernel);
-    }
 
 public:
     void SetFocusStateChangedNotificationEnabled(Kernel::KernelCore& kernel, bool enabled) {
@@ -192,7 +154,6 @@ private:
 private:
     AppletMessage PopMessageInOrderOfPriority();
     bool ShouldSignalSystemEvent();
-    bool HasFocusMessagePending() const;
 
 private:
     Event m_system_event;
@@ -202,8 +163,6 @@ private:
     std::list<AppletMessage> m_unordered_messages{};
 
     bool m_is_application{};
-    bool m_uses_focus_state_changed{};
-    bool m_foreground_message_held{};
     bool m_focus_state_changed_notification_enabled{true};
     bool m_operation_mode_changed_notification_enabled{true};
     bool m_hdcp_state_changed_notification_enabled{true};

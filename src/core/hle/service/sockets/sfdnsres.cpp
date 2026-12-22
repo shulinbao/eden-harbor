@@ -5,104 +5,26 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cstdio>
-#include <cstdlib>
-#include <filesystem>
-#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
 #include <string_view>
-#include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
-#include "common/fs/path_util.h"
 #include "common/string_util.h"
 #include "common/swap.h"
 #include "core/core.h"
-#include "core/hle/kernel/k_process.h"
-#include "core/hle/kernel/k_thread.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/sockets/sfdnsres.h"
 #include "core/hle/service/sockets/sfdnsres_redirect.h"
 #include "core/hle/service/sockets/sockets.h"
 #include "core/hle/service/sockets/sockets_translate.h"
-#include "core/hle/service/ssl/ssl_backend.h"
 #include "core/internal_network/network.h"
-#include "core/internal_network/sockets.h"
 #include "core/memory.h"
-#include "core/openpak/boot_connection.h"
 
 namespace Service::Sockets {
-
-namespace {
-
-// One TLS handshake to `address`:443 through the guest's own TLS backend, verifying `name`.
-void ProbeTls(const std::string& address, const std::string& name) {
-    unsigned a = 0, b = 0, c = 0, d = 0;
-    if (std::sscanf(address.c_str(), "%u.%u.%u.%u", &a, &b, &c, &d) != 4) {
-        LOG_WARNING(Service, "net test: no IPv4 address to probe TLS against");
-        return;
-    }
-    auto socket = std::make_shared<Network::Socket>();
-    if (socket->Initialize(Network::Domain::INET, Network::Type::STREAM,
-                           Network::Protocol::TCP) != Network::Errno::SUCCESS ||
-        socket->Connect({Network::Domain::INET,
-                         {static_cast<u8>(a), static_cast<u8>(b), static_cast<u8>(c),
-                          static_cast<u8>(d)},
-                         443}) != Network::Errno::SUCCESS) {
-        LOG_WARNING(Service, "net test: could not connect to the console server on 443");
-        return;
-    }
-    std::unique_ptr<SSL::SSLConnectionBackend> backend;
-    if (SSL::CreateSSLConnectionBackend(&backend) != ResultSuccess) {
-        return;
-    }
-    backend->SetSocket(socket);
-    backend->SetHostName(name.c_str());
-    const Result result = backend->DoHandshake();
-    LOG_INFO(Service, "net test: TLS to the console server as {}: {}", name,
-             result == ResultSuccess ? "verified" : "refused");
-}
-
-// Test only, for the harness, until the frontends call OpenPak::BootConnection::Run before boot
-// (wizard stream): under the harness (HARBOR_CONTROL set) and with a `harbor-net-test` file in
-// the user directory, the boot connection runs here, then one TLS handshake to the console server
-// under a redirected name, one under a name its chain does not carry and one under a name that is
-// not redirected. True when it connected.
-bool TestBootConnection() {
-    static std::once_flag once;
-    static bool connected = false;
-    std::call_once(once, [] {
-        const auto user_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir);
-        std::error_code ec;
-        if (std::getenv("HARBOR_CONTROL") == nullptr ||
-            !std::filesystem::exists(user_dir / "harbor-net-test", ec)) {
-            return;
-        }
-        const auto result = OpenPak::BootConnection::Run(user_dir);
-        LOG_INFO(Service, "net test: OpenPak {}, profile {} v{}, ceiling {} v{}",
-                 result.enabled ? "on" : "off", result.profile_source, result.profile_version,
-                 result.ceiling_source, result.ceiling_version);
-        const auto address = OpenPak::Network::RedirectFor("dauth-lp1.ndas.srv.nintendo.net");
-        if (!result.enabled || !address) {
-            return;
-        }
-        connected = true;
-        std::thread([address = *address] {
-            ProbeTls(address, "dauth-lp1.ndas.srv.nintendo.net");
-            // The server mints a leaf for any name it is asked for (SNI), so a wrong name is the
-            // address itself: no SNI goes out, and the default chain, rooted at the pinned CA,
-            // carries no IP SAN.
-            ProbeTls(address, address);
-            // A name that is not redirected: the server signs for it with the OpenPak CA, which
-            // vouches only for the names OpenPak answers.
-            ProbeTls(address, "www.example.org");
-        }).detach();
-    });
-    return connected;
-}
-
-void TestLookups();
-
-} // namespace
 
 SFDNSRES::SFDNSRES(Core::System& system_) : ServiceFramework{system_, "sfdnsres"} {
     static const FunctionInfo functions[] = {
@@ -119,33 +41,58 @@ SFDNSRES::SFDNSRES(Core::System& system_) : ServiceFramework{system_, "sfdnsres"
         {10, &SFDNSRES::GetHostByNameRequestWithOptions, "GetHostByNameRequestWithOptions"},
         {11, nullptr, "GetHostByAddrRequestWithOptions"},
         {12, &SFDNSRES::GetAddrInfoRequestWithOptions, "GetAddrInfoRequestWithOptions"},
-        {13, nullptr, "GetNameInfoRequestWithOptions"},
+        {13, &SFDNSRES::GetNameInfoRequestWithOptions, "GetNameInfoRequestWithOptions"},
         {14, &SFDNSRES::ResolverSetOptionRequest, "ResolverSetOptionRequest"},
         {15, nullptr, "ResolverGetOptionRequest"},
-        {16, &SFDNSRES::ReportTelemetry, "ReportTelemetry"},                         // 23.0.0+
-        {100, &SFDNSRES::QueryAddrInfoRequestWithOptions, "QueryAddrInfoRequestWithOptions"}, // 23.0.0+
-        {101, &SFDNSRES::QueryNameInfoRequestWithOptions, "QueryNameInfoRequestWithOptions"}, // 23.0.0+
-        {102, &SFDNSRES::FetchAddrInfoRequestWithOptions, "FetchAddrInfoRequestWithOptions"}, // 23.0.0+
-        {103, &SFDNSRES::FetchNameInfoRequestWithOptions, "FetchNameInfoRequestWithOptions"}, // 23.0.0+
-        {104, &SFDNSRES::CancelQuery, "CancelQuery"},                                 // 23.0.0+
     };
     RegisterHandlers(functions);
-
-    if (TestBootConnection()) {
-        TestLookups();
-    }
-    worker = std::thread([this] { WorkerLoop(); });
 }
 
-SFDNSRES::~SFDNSRES() {
-    {
-        std::scoped_lock lock{query_mutex};
-        stop_worker = true;
+SFDNSRES::~SFDNSRES() = default;
+
+// [OpenPak] See the declaration in sfdnsres.h.
+static std::mutex g_last_host_mutex;
+static std::unordered_map<std::string, std::string> g_last_host_for_ip;
+
+void SetLastHostForIp(const std::string& ip, const std::string& host) {
+    std::lock_guard lock(g_last_host_mutex);
+    g_last_host_for_ip[ip] = host;
+}
+
+std::string GetLastHostForIp(const std::string& ip) {
+    std::lock_guard lock(g_last_host_mutex);
+    auto it = g_last_host_for_ip.find(ip);
+    if (it != g_last_host_for_ip.end()) {
+        return it->second;
     }
-    query_cv.notify_all();
-    if (worker.joinable()) {
-        worker.join();
+    return "";
+}
+
+// [OpenPak] Ported from DEN's [Nextendo] hook: record "port -> resolved IP" at resolution time so
+// BSD::ConnectImpl can recover the address for that exact port when a title later connects with a
+// zeroed IP (Splatoon 3's gRPC stack). Keyed by port, not "last resolution overall"; port 0 is
+// never recorded or looked up.
+static std::mutex g_last_ip_for_port_mutex;
+static std::unordered_map<u16, Network::IPv4Address> g_last_ip_for_port;
+
+void SetLastIpForPort(u16 port, Network::IPv4Address ip) {
+    if (port == 0) {
+        return;
     }
+    std::lock_guard lock(g_last_ip_for_port_mutex);
+    g_last_ip_for_port[port] = ip;
+}
+
+std::optional<Network::IPv4Address> GetLastIpForPort(u16 port) {
+    if (port == 0) {
+        return std::nullopt;
+    }
+    std::lock_guard lock(g_last_ip_for_port_mutex);
+    auto it = g_last_ip_for_port.find(port);
+    if (it != g_last_ip_for_port.end()) {
+        return it->second;
+    }
+    return std::nullopt;
 }
 
 enum class NetDbError : s32 {
@@ -209,7 +156,7 @@ static void AppendNulTerminated(std::vector<u8>& vec, std::string_view str) {
 using LookupResult = std::variant<std::vector<Network::AddrInfo>, GetAddrInfoError>;
 
 // The answer for a redirected name: one IPv4 entry, OpenPak's address, the guest's port.
-static LookupResult RedirectAnswer(const std::string& address,
+static LookupResult RedirectAnswer(const std::string& address, const std::string& host,
                                    const std::optional<std::string>& service) {
     u32 port = 0;
     if (service.has_value()) {
@@ -235,8 +182,20 @@ static LookupResult RedirectAnswer(const std::string& address,
     Network::AddrInfo info{};
     info.family = Network::Domain::INET;
     info.socket_type = Network::Type::Unspecified;
-    info.protocol = Network::Protocol::IP; // 0, as Type::Unspecified: any socket type
-    info.addr = Network::SockAddrIn{.family = Network::Domain::INET, .ip = ip, .portno = static_cast<u16>(port)};
+    info.protocol = Network::Protocol::IP;
+    info.addr = Network::SockAddrIn{.family = Network::Domain::INET, .ip = ip,
+                                    .portno = static_cast<u16>(port)};
+    // [OpenPak] Ported from DEN's [Nextendo] hook: keep the canonical name as the real host, not
+    // the redirected address -- some titles build their HTTP/2 :authority header from it.
+    info.canon_name = host;
+    // [OpenPak] Remember the original hostname for this redirected address, so the SSL backend
+    // can recover it when the game connects to the raw IP.
+    SetLastHostForIp(Network::IPv4AddressToString(ip), host);
+    // [OpenPak] Ported from DEN's [Nextendo] hook: record the resolved IP for the requested port
+    // so BSD::ConnectImpl can recover a zeroed address later (Splatoon 3's gRPC stack).
+    if (port != 0) {
+        SetLastIpForPort(static_cast<u16>(port), ip);
+    }
     return std::vector<Network::AddrInfo>{info};
 }
 
@@ -248,7 +207,7 @@ static std::optional<LookupResult> DecideLookup(const Dns::Decision& decision,
     case Dns::Verdict::Redirect:
         LOG_INFO(Service, "sfdnsres: {} -> {} ({})", decision.host, decision.address,
                  decision.reason);
-        return RedirectAnswer(decision.address, service);
+        return RedirectAnswer(decision.address, decision.host, service);
     case Dns::Verdict::FailClosed:
         LOG_INFO(Service, "sfdnsres: {} fails closed ({}); the host resolver is not asked",
                  decision.host, decision.reason);
@@ -280,26 +239,6 @@ static LookupResult ResolveName(std::string host, const std::optional<std::strin
     }
     return HostLookup(decision.host, service);
 }
-
-namespace {
-
-// Test only (see TestBootConnection): names through the guest's resolve path, below the IPC
-// layer, as a GetAddrInfo with nsd resolution would send them. None of them reaches a host
-// resolver: each is redirected or fails closed.
-void TestLookups() {
-    for (const char* name : {"dauth-lp1.ndas.srv.nintendo.net", "api.accounts.nintendo.com",
-                             "nncs2-lp1.n.n.srv.nintendo.net", "www.nintendo.co.uk",
-                             "ctest.cdn.n.nintendoswitch.cn", "store.nintendo.co.jp"}) {
-        const LookupResult result = ResolveName(name, std::string{"443"}, true);
-        const auto* entries = std::get_if<std::vector<Network::AddrInfo>>(&result);
-        LOG_INFO(Service, "net test: lookup {} -> {}", name,
-                 entries != nullptr && !entries->empty()
-                     ? Network::IPv4AddressToString(entries->front().addr.ip)
-                     : std::string{"no answer"});
-    }
-}
-
-} // namespace
 
 // We implement gethostbyname using the host's getaddrinfo rather than the
 // host's gethostbyname, because it simplifies portability: e.g., getaddrinfo
@@ -411,8 +350,13 @@ static std::vector<u8> SerializeAddrInfo(const std::vector<Network::AddrInfo>& v
         Append<u32_be>(data, 16); // ai_addrlen
         // ^ *not* sizeof(SerializedSockAddrIn), not that it matters since they're the same size
 
-        // ai_addr:
-        Append<u16_be>(data, static_cast<u16>(Translate(addrinfo.addr.family))); // sin_family
+        // ai_addr: BSD-style sockaddr_in -- sin_len (16) then sin_family. Writing sin_family as a
+        // single u16_be left sin_len implicitly 0, so a guest resolver that trusts sin_len
+        // (Splatoon 3's gRPC stack) read a zero-length address and fell back to 0.0.0.0. DEN's own
+        // `sizeof(SockAddrIn)` is the 0x100 padded guest struct (so its u8 cast of it was 0); the
+        // correct sin_len is the real sockaddr_in size, 16.
+        Append<u8>(data, 16);                                                  // sin_len
+        Append<u8>(data, static_cast<u8>(Translate(addrinfo.addr.family)));    // sin_family
         // On the Switch, the following fields are passed through htonl despite
         // already being big-endian, so they end up as little-endian.
         Append<u16_le>(data, addrinfo.addr.portno);                            // sin_port
@@ -524,6 +468,76 @@ void SFDNSRES::GetAddrInfoRequestWithOptions(HLERequestContext& ctx) {
     });
 }
 
+void SFDNSRES::GetNameInfoRequestWithOptions(HLERequestContext& ctx) {
+    // getnameinfo: reverse a sockaddr into host + service strings. Answered numerically
+    // (NI_NUMERICHOST | NI_NUMERICSERV): host is the dotted-quad IPv4 and service the decimal port.
+    // A reverse PTR lookup would block on the host resolver and has no answer for OpenPak's
+    // console-server address, so the numeric form is deterministic and enough for a guest that only
+    // renders or logs the peer (Minecraft Dungeons II does this, and used to hit the
+    // unimplemented-function assert).
+    struct InputParameters {
+        u32 flags;
+        u32 cancel_handle;
+        u64 process_id;
+    };
+    static_assert(sizeof(InputParameters) == 0x10);
+
+    IPC::RequestParser rp{ctx};
+    rp.PopRaw<InputParameters>();
+
+    GetAddrInfoError gai_error = GetAddrInfoError::FAIL;
+    std::string host;
+    std::string service;
+
+    if (ctx.CanReadBuffer(0)) {
+        const std::span<const u8> sa = ctx.ReadBuffer(0);
+        // A BSD sockaddr_in: sin_len (1), sin_family (1, AF_INET=2), sin_port (2, network byte
+        // order), sin_addr (4, network byte order), sin_zero (8). Only IPv4 is supported.
+        if (sa.size() >= 8 && sa[1] == static_cast<u8>(Domain::INET)) {
+            const Network::IPv4Address ip{sa[4], sa[5], sa[6], sa[7]};
+            const u16 port = static_cast<u16>((sa[2] << 8) | sa[3]);
+            host = Network::IPv4AddressToString(ip);
+            service = std::to_string(port);
+            gai_error = GetAddrInfoError::SUCCESS;
+        } else {
+            gai_error = GetAddrInfoError::FAMILY;
+        }
+    }
+
+    if (gai_error == GetAddrInfoError::SUCCESS) {
+        LOG_INFO(Service, "[OpenPak] sfdnsres getnameinfo: host '{}', service '{}'", host,
+                 service);
+        // getnameinfo returns nul-terminated strings; WriteBuffer(std::string) writes only the
+        // string's own bytes, so include the terminator explicitly.
+        host.push_back('\0');
+        service.push_back('\0');
+        ctx.WriteBuffer(host, 0);
+        ctx.WriteBuffer(service, 1);
+    } else {
+        LOG_WARNING(Service,
+                    "[OpenPak] sfdnsres getnameinfo: malformed or missing sockaddr; answered EAI "
+                    "error {}",
+                    static_cast<u32>(gai_error));
+    }
+
+    struct OutputParameters {
+        u32 data_size;
+        GetAddrInfoError gai_error;
+        NetDbError netdb_error;
+        Errno bsd_errno;
+    };
+    static_assert(sizeof(OutputParameters) == 0x10);
+
+    IPC::ResponseBuilder rb{ctx, 6};
+    rb.Push(ResultSuccess);
+    rb.PushRaw(OutputParameters{
+        .data_size = 0,
+        .gai_error = gai_error,
+        .netdb_error = GetAddrInfoErrorToNetDbError(gai_error),
+        .bsd_errno = GetAddrInfoErrorToErrno(gai_error),
+    });
+}
+
 void SFDNSRES::ResolverSetOptionRequest(HLERequestContext& ctx) {
     LOG_WARNING(Service, "(STUBBED) called");
 
@@ -531,278 +545,6 @@ void SFDNSRES::ResolverSetOptionRequest(HLERequestContext& ctx) {
 
     rb.Push(ResultSuccess);
     rb.Push<s32>(0); // bsd errno
-}
-
-// ---------------------------------------------------------------------------------------------
-// The asynchronous resolver of firmware 23.0.0+. SDK 23.3 clients (account, friends, bcat, ns,
-// npns, eupld; their libcurl resolves through it) submit with 100 and name an eventfd of their own
-// bsd session, select() on that eventfd, and only then fetch with 102 or give up with 104.
-// Layouts: the Ryujinx Harbor (friends 23.0.1 client marshallers) and Atmosphere's dns_mitm
-// (f5cd91260) agree, and the console capture (dnsmitm/capture, 475 requests from account, bcat
-// and 0x25) shows 100's raw input as {fd 0, options version 13, option count 2, pad, pid 0} with
-// two 0x14-byte option entries. The answer is decided at once for redirected and refused names;
-// a host lookup runs on the resolver worker, never on the IPC thread. Behaviour follows the
-// Ryujinx Harbor (MIT-licensed Ryujinx base).
-
-void SFDNSRES::SetEventFdSignal(EventFdSignal signal) {
-    std::scoped_lock lock{EventFdMutex()};
-    EventFdStorage() = std::move(signal);
-}
-
-void SFDNSRES::SignalEventFd(u64 process_id, s32 fd) {
-    EventFdSignal signal;
-    {
-        std::scoped_lock lock{EventFdMutex()};
-        signal = EventFdStorage();
-    }
-    if (!signal || !signal(process_id, fd)) {
-        LOG_WARNING(Service, "sfdnsres: eventfd {} of process {} could not be signalled; the "
-                             "caller will time out",
-                    fd, process_id);
-    }
-}
-
-static u64 CallerProcessId(HLERequestContext& ctx) {
-    auto* const process = ctx.GetThread().GetOwnerProcess();
-    return process != nullptr ? process->GetProcessId() : ctx.GetPID();
-}
-
-u32 SFDNSRES::NewQueryHandle() {
-    // Under query_mutex.
-    do {
-        ++next_query;
-    } while (next_query == 0 || queries.contains(next_query));
-    return next_query;
-}
-
-void SFDNSRES::WorkerLoop() {
-    for (;;) {
-        PendingLookup job;
-        {
-            std::unique_lock lock{query_mutex};
-            query_cv.wait(lock, [this] { return stop_worker || !pending.empty(); });
-            if (stop_worker) {
-                return;
-            }
-            job = std::move(pending.front());
-            pending.pop_front();
-        }
-
-        LookupResult result = HostLookup(job.host, job.service);
-
-        bool signal = false;
-        {
-            std::scoped_lock lock{query_mutex};
-            const auto it = queries.find(job.handle);
-            // Cancelled meanwhile: nobody waits for it.
-            if (it != queries.end()) {
-                it->second.result = std::move(result);
-                it->second.ready = true;
-                signal = true;
-            }
-        }
-        if (signal) {
-            SignalEventFd(job.process_id, job.event_fd);
-        }
-    }
-}
-
-void SFDNSRES::ReportTelemetry(HLERequestContext& ctx) {
-    // Three resolver failure counters, sent only when one is non-zero. Nothing to report to.
-    LOG_DEBUG(Service, "called");
-    IPC::ResponseBuilder rb{ctx, 2};
-    rb.Push(ResultSuccess);
-}
-
-void SFDNSRES::QueryAddrInfoRequestWithOptions(HLERequestContext& ctx) {
-    struct InputParameters {
-        s32 event_fd;
-        u32 options_version;
-        u32 option_count;
-        INSERT_PADDING_WORDS(1);
-        u64 process_id;
-    };
-    static_assert(sizeof(InputParameters) == 0x18);
-
-    IPC::RequestParser rp{ctx};
-    const auto parameters = rp.PopRaw<InputParameters>();
-
-    const std::string host = Common::StringFromBuffer(ctx.ReadBuffer(0));
-    std::optional<std::string> service;
-    if (ctx.CanReadBuffer(1) && ctx.GetReadBufferSize(1) != 0) {
-        service = Common::StringFromBuffer(ctx.ReadBuffer(1));
-        if (service->empty()) {
-            service = std::nullopt;
-        }
-    }
-    // The hints (buffer 2) and the options (buffer 3; keys 0x7531 and 0x7533 seen) are not
-    // applied, as for 6 and 12.
-
-    const u64 process_id = CallerProcessId(ctx);
-    const Dns::Decision decision = Dns::Decide(host);
-    std::optional<LookupResult> answer = DecideLookup(decision, service);
-
-    u32 handle;
-    {
-        std::scoped_lock lock{query_mutex};
-        handle = NewQueryHandle();
-        Query& query = queries[handle];
-        query.host = decision.host;
-        if (answer.has_value()) {
-            query.result = std::move(*answer);
-            query.ready = true;
-        } else {
-            pending.push_back(PendingLookup{
-                .handle = handle,
-                .host = decision.host,
-                .service = service,
-                .process_id = process_id,
-                .event_fd = parameters.event_fd,
-            });
-        }
-    }
-
-    if (answer.has_value()) {
-        SignalEventFd(process_id, parameters.event_fd);
-    } else {
-        query_cv.notify_one();
-    }
-
-    struct OutputParameters {
-        u32 query_handle;
-        s32 ret;
-        Errno bsd_errno;
-    };
-    static_assert(sizeof(OutputParameters) == 0xc);
-
-    IPC::ResponseBuilder rb{ctx, 5};
-    rb.Push(ResultSuccess);
-    rb.PushRaw(OutputParameters{
-        .query_handle = handle,
-        .ret = 0,
-        .bsd_errno = Errno::SUCCESS,
-    });
-}
-
-void SFDNSRES::FetchAddrInfoRequestWithOptions(HLERequestContext& ctx) {
-    struct InputParameters {
-        u32 query_handle;
-        u32 options_version;
-        u64 process_id;
-    };
-    static_assert(sizeof(InputParameters) == 0x10);
-
-    IPC::RequestParser rp{ctx};
-    const auto parameters = rp.PopRaw<InputParameters>();
-
-    struct OutputParameters {
-        u32 data_size;
-        GetAddrInfoError gai_error;
-        Errno bsd_errno;
-    };
-    static_assert(sizeof(OutputParameters) == 0xc);
-
-    std::optional<Query> query;
-    {
-        std::scoped_lock lock{query_mutex};
-        const auto it = queries.find(parameters.query_handle);
-        if (it != queries.end() && it->second.ready) {
-            query = std::move(it->second);
-            queries.erase(it);
-        } else if (it != queries.end()) {
-            query = Query{};
-        }
-    }
-
-    OutputParameters out{.data_size = 0, .gai_error = GetAddrInfoError::FAIL,
-                         .bsd_errno = Errno::SUCCESS};
-    if (!query.has_value()) {
-        LOG_WARNING(Service, "unknown contract: sfdnsres 102 for unknown query {}; answered "
-                             "EAI_FAIL",
-                    parameters.query_handle);
-    } else if (!query->ready) {
-        // The caller fetched before its eventfd fired.
-        LOG_WARNING(Service, "unknown contract: sfdnsres 102 before query {} completed; answered "
-                             "EAI_AGAIN",
-                    parameters.query_handle);
-        out.gai_error = GetAddrInfoError::AGAIN;
-    } else if (auto* res = std::get_if<std::vector<Network::AddrInfo>>(&query->result)) {
-        const std::vector<u8> data = SerializeAddrInfo(*res, query->host);
-        out.data_size = static_cast<u32>(ctx.WriteBuffer(data, 0));
-        out.gai_error = GetAddrInfoError::SUCCESS;
-    } else {
-        out.gai_error = std::get<GetAddrInfoError>(query->result);
-        out.bsd_errno = GetAddrInfoErrorToErrno(out.gai_error);
-    }
-
-    IPC::ResponseBuilder rb{ctx, 5};
-    rb.Push(ResultSuccess);
-    rb.PushRaw(out);
-}
-
-void SFDNSRES::CancelQuery(HLERequestContext& ctx) {
-    struct InputParameters {
-        u32 query_handle;
-        INSERT_PADDING_WORDS(1);
-        u64 process_id;
-    };
-    static_assert(sizeof(InputParameters) == 0x10);
-
-    IPC::RequestParser rp{ctx};
-    const auto parameters = rp.PopRaw<InputParameters>();
-    {
-        std::scoped_lock lock{query_mutex};
-        queries.erase(parameters.query_handle);
-    }
-
-    IPC::ResponseBuilder rb{ctx, 2};
-    rb.Push(ResultSuccess);
-}
-
-// The name-info pair (getnameinfo, address to name). No client in the 23.0.1 boot uses it, and a
-// reverse lookup of an arbitrary address would go to the host resolver, so the submit completes
-// at once and the fetch answers EAI_NONAME. The raw layout is assumed to match 100's (eventfd
-// first) from the buffer table (in 0x18, out 0x0c; fetch in 0x10, out 0x08).
-void SFDNSRES::QueryNameInfoRequestWithOptions(HLERequestContext& ctx) {
-    IPC::RequestParser rp{ctx};
-    const s32 event_fd = rp.Pop<s32>();
-
-    LOG_WARNING(Service, "unknown contract: sfdnsres 101 QueryNameInfoRequestWithOptions, "
-                         "answered EAI_NONAME at fetch");
-
-    u32 handle;
-    {
-        std::scoped_lock lock{query_mutex};
-        handle = NewQueryHandle();
-        Query& query = queries[handle];
-        query.result = GetAddrInfoError::NONAME;
-        query.ready = true;
-        query.name_info = true;
-    }
-    SignalEventFd(CallerProcessId(ctx), event_fd);
-
-    IPC::ResponseBuilder rb{ctx, 5};
-    rb.Push(ResultSuccess);
-    rb.Push<u32>(handle);
-    rb.Push<s32>(0);
-    rb.Push<u32>(0);
-}
-
-void SFDNSRES::FetchNameInfoRequestWithOptions(HLERequestContext& ctx) {
-    IPC::RequestParser rp{ctx};
-    const u32 handle = rp.Pop<u32>();
-
-    LOG_WARNING(Service, "unknown contract: sfdnsres 103 FetchNameInfoRequestWithOptions, "
-                         "answered EAI_NONAME");
-    {
-        std::scoped_lock lock{query_mutex};
-        queries.erase(handle);
-    }
-
-    IPC::ResponseBuilder rb{ctx, 4};
-    rb.Push(ResultSuccess);
-    rb.PushEnum(GetAddrInfoError::NONAME);
-    rb.Push<u32>(0);
 }
 
 

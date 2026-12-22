@@ -405,9 +405,7 @@ void WriteOutArgument(bool is_domain, CallArguments& args, u8* raw_data, HLERequ
         } else if constexpr (ArgumentTraits<ArgType>::Type == ArgumentType::OutLargeData) {
             constexpr size_t BufferSize = sizeof(typename ArgType::Type);
 
-            ASSERT_MSG(ctx.CanWriteBuffer(OutBufferIndex),
-                       "the guest sent no out buffer {} for command {:#x} ({})", OutBufferIndex,
-                       u32(ctx.GetCommand()), ctx.Description());
+            ASSERT(ctx.CanWriteBuffer(OutBufferIndex));
             if constexpr (ArgType::Attr & BufferAttr_HipcAutoSelect) {
                 ctx.WriteBuffer(std::get<ArgIndex>(args), OutBufferIndex);
             } else if constexpr (ArgType::Attr & BufferAttr_HipcMapAlias) {
@@ -474,10 +472,6 @@ void CmifReplyWrapImpl(HLERequestContext& ctx, T& t, Result (T::*f)(A...)) {
     // Write result.
     const RequestLayout layout = GetReplyOutLayout<MethodArguments>(is_domain);
     IPC::ResponseBuilder rb{ctx, 2 + Common::DivCeil(layout.cmif_raw_data_size, sizeof(u32)), layout.copy_handle_count, layout.move_handle_count + layout.domain_interface_count};
-    if (is_domain && layout.domain_interface_count > 0 &&
-        (layout.cmif_raw_data_size % sizeof(u32)) != 0) {
-        rb.SetDomainObjectOffsetAfterRawBytes(ctx, layout.cmif_raw_data_size);
-    }
     rb.Push(res);
 
     // Write out arguments.

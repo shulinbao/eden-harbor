@@ -684,9 +684,7 @@ struct Memory::Impl {
         if (!gpu_device_memory) [[unlikely]] {
             gpu_device_memory = &system.Host1x().MemoryManager();
         }
-        // Threads that are not guest cores (the debug dump, frontends) have ids past the array.
-        const size_t core =
-            (std::min)(system.GetCurrentHostThreadID(), size_t{Core::Hardware::NUM_CPU_CORES} - 1);
+        const size_t core = system.GetCurrentHostThreadID();
         auto& current_area = rasterizer_read_areas[core];
         gpu_device_memory->ApplyOpOnPointer(p, scratch_buffers[core], [&](DAddr address) {
             const DAddr end_address = address + size;
@@ -741,7 +739,7 @@ struct Memory::Impl {
         PAddr last_address;
     };
 
-    void InvalidateGPUMemory(u8* p, size_t size) {
+    bool TryInvalidateGPUMemory(const u8* p, size_t size) {
         constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;
         const size_t core = (std::min)(system.GetCurrentHostThreadID(),
                                      sys_core); // any other calls threads go to syscore.
@@ -757,9 +755,13 @@ struct Memory::Impl {
                 sys_core_guard.unlock();
             }
         };
+        bool has_pending_writes = false;
         auto& gpu = system.GPU();
         gpu_device_memory->ApplyOpOnPointer(
-            p, scratch_buffers[core], [&](DAddr address) { gpu.InvalidateRegion(address, size, true); });
+            p, scratch_buffers[core], [&](DAddr address) { has_pending_writes |= gpu.MustFlushRegion(address, size); });
+        if (has_pending_writes) return false;
+        gpu_device_memory->ApplyOpOnPointer(p, scratch_buffers[core], [&](DAddr address) { gpu.InvalidateRegion(address, size); });
+        return true;
     }
 
     Core::System& system;
@@ -963,7 +965,7 @@ void Memory::MarkRegionDebug(Common::ProcessAddress vaddr, u64 size, bool debug)
     impl->MarkRegionDebug(GetInteger(vaddr), size, debug);
 }
 
-NCEFaultResult Memory::InvalidateNCE(Common::ProcessAddress vaddr, size_t size) {
+NCEAccessFaultAction Memory::InvalidateNCE(Common::ProcessAddress vaddr, size_t size) {
     [[maybe_unused]] bool mapped = true;
     [[maybe_unused]] bool rasterizer = false;
 
@@ -975,43 +977,18 @@ NCEFaultResult Memory::InvalidateNCE(Common::ProcessAddress vaddr, size_t size) 
             mapped = false;
         },
         [&] { rasterizer = true; });
-    if (rasterizer) {
-        impl->InvalidateGPUMemory(ptr, size);
-    }
-
 #ifdef __ANDROID__
     if (!rasterizer && mapped) {
         impl->host_buffer->DeferredMapSeparateHeap(GetInteger(vaddr));
     }
 #endif
 
-    // Repeated faults mean cache invalidation did not release host protection.
-    // Never expose a GPU-cached page to untracked native writes. Let NCE emulate
-    // the faulting instruction through Memory's cache-aware accesses instead.
-    if (mapped && ptr != nullptr && impl->current_page_table->fastmem_arena) {
-        thread_local u64 last_page = ~0ULL;
-        thread_local u32 repeats = 0;
-        const u64 page = GetInteger(vaddr) & ~YUZU_PAGEMASK;
-        repeats = page == last_page ? repeats + 1 : 0;
-        last_page = page;
-        if (repeats == 64) {
-            repeats = 0;
-            if (rasterizer) {
-                LOG_WARNING(HW_Memory,
-                            "NCE: cached page {:#x} remains protected after invalidation; "
-                            "emulating the faulting access",
-                            page);
-                return NCEFaultResult::Emulate;
-            }
-            LOG_WARNING(HW_Memory,
-                        "NCE: uncached page {:#x} remains protected; restoring host access", page);
-            impl->host_buffer->Protect(page, YUZU_PAGESIZE,
-                                       Common::MemoryPermission::Read |
-                                           Common::MemoryPermission::Write);
+    if (rasterizer) {
+        if (!impl->TryInvalidateGPUMemory(ptr, size)) {
+            return NCEAccessFaultAction::Instruction;
         }
     }
-
-    return mapped && ptr != nullptr ? NCEFaultResult::Retry : NCEFaultResult::Unhandled;
+    return mapped && ptr != nullptr ? NCEAccessFaultAction::Retry : NCEAccessFaultAction::Unmapped;
 }
 
 bool Memory::InvalidateSeparateHeap(void* fault_address) {

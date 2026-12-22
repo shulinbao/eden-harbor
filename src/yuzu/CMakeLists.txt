@@ -37,12 +37,16 @@ add_executable(yuzu
     applets/qt_web_browser_scripts.h
     bootmanager.cpp
     bootmanager.h
+    cheat_overlay.cpp
+    cheat_overlay.h
     configuration/configuration_shared.cpp
     configuration/configuration_shared.h
     configuration/configure.ui
     configuration/configure_applets.cpp
     configuration/configure_applets.h
     configuration/configure_applets.ui
+    configuration/configure_modern_per_game.cpp
+    configuration/configure_modern_per_game.h
     configuration/configure_audio.cpp
     configuration/configure_audio.h
     configuration/configure_audio.ui
@@ -90,6 +94,8 @@ add_executable(yuzu
     configuration/configure_input_advanced.cpp
     configuration/configure_input_advanced.h
     configuration/configure_input_advanced.ui
+    configuration/configure_player_assignment.cpp
+    configuration/configure_player_assignment.h
     configuration/configure_input_per_game.cpp
     configuration/configure_input_per_game.h
     configuration/configure_input_per_game.ui
@@ -160,26 +166,17 @@ add_executable(yuzu
     game/game_card.h game/game_card.cpp
     game/search_field.h game/search_field.cpp
 
-    harbor_control.cpp
-    harbor_desktop.cpp
-    harbor_desktop.h
-    harbor_control.h
-    harbor_menu.cpp
-    harbor_menu.h
-    harbor_test_pad.cpp
-    harbor_test_pad.h
-    harbor_test_drivers.cpp
-    harbor_test_drivers.h
-    harbor_system_keys.cpp
-    harbor_system_keys.h
     hotkeys.cpp
     hotkeys.h
     install_dialog.cpp
     install_dialog.h
     loading_screen.cpp
     loading_screen.h
+    loading_screen.ui
 
     main.cpp
+    memory_scanner.cpp
+    memory_scanner.h
 
     multiplayer/chat_room.cpp
     multiplayer/chat_room.h
@@ -205,6 +202,8 @@ add_executable(yuzu
     multiplayer/state.cpp
     multiplayer/state.h
     multiplayer/validation.h
+    overlay_panel.cpp
+    overlay_panel.h
     startup_checks.cpp
     startup_checks.h
     set_play_time_dialog.cpp
@@ -215,13 +214,15 @@ add_executable(yuzu
     util/controller_navigation.h
     util/limitable_input_dialog.cpp
     util/limitable_input_dialog.h
+    util/gamescope.cpp
+    util/gamescope.h
     util/overlay_dialog.cpp
     util/overlay_dialog.h
     util/overlay_dialog.ui
+    util/runtime_cheat_menu.cpp
+    util/runtime_cheat_menu.h
     util/sequence_dialog/sequence_dialog.cpp
     util/sequence_dialog/sequence_dialog.h
-    util/url_request_interceptor.cpp
-    util/url_request_interceptor.h
     util/util.cpp
     util/util.h
 
@@ -245,12 +246,11 @@ add_executable(yuzu
     configuration/addon/mod_select_dialog.h configuration/addon/mod_select_dialog.cpp configuration/addon/mod_select_dialog.ui
 
     render/performance_overlay.h render/performance_overlay.cpp render/performance_overlay.ui
-    updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui
     game/common.h
     game/carousel.h game/carousel.cpp
 )
 
-set_target_properties(yuzu PROPERTIES OUTPUT_NAME "harbor")
+set_target_properties(yuzu PROPERTIES OUTPUT_NAME "eden")
 
 if (YUZU_CRASH_DUMPS)
     target_sources(yuzu PRIVATE
@@ -259,12 +259,6 @@ if (YUZU_CRASH_DUMPS)
 
     target_link_libraries(yuzu PRIVATE libbreakpad_client)
     target_compile_definitions(yuzu PRIVATE YUZU_CRASH_DUMPS)
-endif()
-
-if (ENABLE_LSFG)
-    target_sources(yuzu PRIVATE
-        harbor_frame_gen.cpp
-        harbor_frame_gen.h)
 endif()
 
 if (ENABLE_RESHADE)
@@ -283,6 +277,9 @@ file(GLOB_RECURSE THEMES ${PROJECT_SOURCE_DIR}/dist/qt_themes/*)
 
 if (ENABLE_UPDATE_CHECKER)
     target_compile_definitions(yuzu PUBLIC ENABLE_UPDATE_CHECKER)
+    target_sources(yuzu PRIVATE
+        updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui)
+    target_link_libraries(yuzu PRIVATE QuaZip::QuaZip)
 endif()
 
 if (ENABLE_QT_TRANSLATION)
@@ -378,16 +375,17 @@ if (APPLE)
     # Xcode will automatically generate the Assets.car and icns file for us.
     set(_dist "${CMAKE_SOURCE_DIR}/dist")
     if (CMAKE_GENERATOR MATCHES "Xcode")
-        set(_icons "${_dist}/harbor/harbor.icns")
+        set(_icons "${_dist}/eden.icon")
 
-        set_target_properties(yuzu PROPERTIES
-            MACOSX_BUNDLE_ICON_FILE harbor.icns
+        set_target_properties(eden PROPERTIES
+            XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME eden
+            MACOSX_BUNDLE_ICON_FILE eden
             # Also force xcode to manage signing for us.
             XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED ON
             XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED ON)
     # Otherwise, we'll use our own.
     else()
-        set(_icons "${_dist}/harbor/harbor.icns")
+        set(_icons "${_dist}/eden.icns" "${_dist}/Assets.car")
     endif()
 
     set_source_files_properties(${_icons} PROPERTIES
@@ -417,10 +415,11 @@ elseif(WIN32)
     endif()
 endif()
 
-target_link_libraries(yuzu PRIVATE nlohmann_json::nlohmann_json)
-# Harbor's first-run setup, run before Qt (main.cpp) and read at the console boot (main_window.cpp).
-target_link_libraries(yuzu PRIVATE harbor_setup)
+target_link_libraries(yuzu PRIVATE hydro::carbon jacinth::jacinth)
 target_link_libraries(yuzu PRIVATE common core input_common frontend_common network video_core qt_common)
+if (ENABLE_WEB_SERVICE)
+    target_link_libraries(yuzu PRIVATE web_service)
+endif()
 target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Charts Qt6::Concurrent)
 target_link_libraries(yuzu PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 if (ENABLE_OPENGL)
@@ -441,6 +440,10 @@ if (YUZU_USE_QT_MULTIMEDIA)
 endif ()
 
 if (YUZU_USE_QT_WEB_ENGINE)
+    target_sources(yuzu PRIVATE
+        util/url_request_interceptor.cpp
+        util/url_request_interceptor.h)
+
     target_link_libraries(yuzu PRIVATE Qt6::WebEngineCore Qt6::WebEngineWidgets)
     target_compile_definitions(yuzu PRIVATE YUZU_USE_QT_WEB_ENGINE)
 endif ()
@@ -451,7 +454,7 @@ endif()
 
 if (WIN32 AND NOT YUZU_USE_BUNDLED_QT)
     set(YUZU_EXE_DIR "$<TARGET_FILE_DIR:yuzu>")
-    add_custom_command(TARGET yuzu POST_BUILD COMMAND ${WINDEPLOYQT_EXECUTABLE} "$<TARGET_FILE:yuzu>" --dir "${YUZU_EXE_DIR}" --libdir "${YUZU_EXE_DIR}" --plugindir "${YUZU_EXE_DIR}/plugins" --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations --verbose 0)
+    add_custom_command(TARGET yuzu POST_BUILD COMMAND ${WINDEPLOYQT_EXECUTABLE} "${YUZU_EXE_DIR}/eden.exe" --dir "${YUZU_EXE_DIR}" --libdir "${YUZU_EXE_DIR}" --plugindir "${YUZU_EXE_DIR}/plugins" --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations --verbose 0)
 endif()
 
 if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64)
@@ -476,6 +479,23 @@ target_link_libraries(yuzu PRIVATE OpenSSL::SSL OpenSSL::Crypto SDL3::SDL3)
 
 create_target_directory_groups(yuzu)
 
-# The Harbor menu's console backup zips the NAND with qt_common's QuaZip helpers.
-target_sources(yuzu PRIVATE harbor_console_menu.cpp harbor_console_menu.h)
-target_link_libraries(yuzu PRIVATE QuaZip::QuaZip)
+# Small updater shim.
+if (WIN32 AND ENABLE_UPDATE_CHECKER)
+    add_executable(updater updater/updater.cpp)
+    set_target_properties(updater PROPERTIES OUTPUT_NAME "eden-updater")
+    target_link_libraries(updater PRIVATE Boost::process Boost::asio ws2_32)
+
+    RemovePGO(updater)
+
+    # need to link to stdc++exp (on glibc++ only) for std::print on mingw
+    if (MINGW)
+        include(CheckCXXSymbolExists)
+
+        check_cxx_symbol_exists(__GLIBCXX__ "version" HAS_LIBSTDCXX)
+
+        if(HAS_LIBSTDCXX)
+            message(STATUS "MinGW libstdc++ needs stdc++exp")
+            target_link_libraries(updater PUBLIC stdc++exp)
+        endif()
+    endif()
+endif()

@@ -4,36 +4,14 @@
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "core/core.h"
 #include "core/hle/service/am/service/lock_accessor.h"
 #include "core/hle/service/cmif_serialization.h"
 
 namespace Service::AM {
 
-LockState::LockState(Core::System& system)
-    : context{system, "ILockAccessor"}, reader_event{context}, writer_event{context} {
-    reader_event.Signal(system.Kernel());
-    writer_event.Signal(system.Kernel());
-}
-
-void LockState::UpdateEventsLocked(Kernel::KernelCore& kernel) {
-    // qlaunch waits on the event before it tries the lock (a zero-timeout wait, else a real one).
-    if (writer) {
-        reader_event.Clear(kernel);
-    } else {
-        reader_event.Signal(kernel);
-    }
-    if (writer || readers != 0) {
-        writer_event.Clear(kernel);
-    } else {
-        writer_event.Signal(kernel);
-    }
-}
-
-ILockAccessor::ILockAccessor(Core::System& system_, std::shared_ptr<LockState> state,
-                             LockKind kind)
-    : ServiceFramework{system_, "ILockAccessor"},
-      m_state{state ? std::move(state) : std::make_shared<LockState>(system_)}, m_kind{kind} {
+ILockAccessor::ILockAccessor(Core::System& system_)
+    : ServiceFramework{system_, "ILockAccessor"}, m_context{system_, "ILockAccessor"},
+      m_event{m_context} {
     // clang-format off
     static const FunctionInfo functions[] = {
         {1, D<&ILockAccessor::TryLock>, "TryLock"},
@@ -44,88 +22,56 @@ ILockAccessor::ILockAccessor(Core::System& system_, std::shared_ptr<LockState> s
     // clang-format on
 
     RegisterHandlers(functions);
+
+    m_event.Signal(system.Kernel());
 }
 
-ILockAccessor::~ILockAccessor() {
-    // An accessor closed while it holds the lock lets it go.
-    std::scoped_lock lk{m_state->mutex};
-    if (m_held == 0) {
-        return;
-    }
-    if (m_kind == LockKind::Writer) {
-        m_state->writer = false;
-    } else if (m_state->readers != 0) {
-        --m_state->readers;
-    }
-    m_held = 0;
-    m_state->UpdateEventsLocked(system.Kernel());
-}
-
-Event& ILockAccessor::KindEvent() {
-    return m_kind == LockKind::Writer ? m_state->writer_event : m_state->reader_event;
-}
+ILockAccessor::~ILockAccessor() = default;
 
 Result ILockAccessor::TryLock(Out<bool> out_is_locked,
                               OutCopyHandle<Kernel::KReadableEvent> out_handle,
                               bool return_handle) {
-    {
-        std::scoped_lock lk{m_state->mutex};
-        bool acquired = m_held != 0;
-        if (!acquired) {
-            if (m_kind == LockKind::Writer) {
-                acquired = !m_state->writer && m_state->readers == 0;
-                m_state->writer |= acquired;
-            } else {
-                acquired = !m_state->writer;
-                m_state->readers += acquired ? 1 : 0;
-            }
-        }
-        if (acquired) {
-            ++m_held;
-        }
-        *out_is_locked = acquired;
-        m_state->UpdateEventsLocked(system.Kernel());
+    LOG_INFO(Service_AM, "called, return_handle={}", return_handle);
 
-        // qlaunch takes and drops the HOME lock to decide whether a friend invitation pop-up
-        // may be acted on, and holds a reader lock across a title's launch.
-        LOG_DEBUG(Service_AM, "called, {} return_handle={} acquired={} (readers {}, writer {})",
-                  m_kind == LockKind::Writer ? "writer" : "reader", return_handle, acquired,
-                  m_state->readers, m_state->writer);
+    {
+        std::scoped_lock lk{m_mutex};
+        if (m_is_locked) {
+            *out_is_locked = false;
+        } else {
+            m_is_locked = true;
+            *out_is_locked = true;
+        }
     }
 
     if (return_handle) {
-        *out_handle = KindEvent().GetHandle();
+        *out_handle = m_event.GetHandle();
     }
 
     R_SUCCEED();
 }
 
 Result ILockAccessor::Unlock() {
-    std::scoped_lock lk{m_state->mutex};
-    if (m_held != 0 && --m_held == 0) {
-        if (m_kind == LockKind::Writer) {
-            m_state->writer = false;
-        } else if (m_state->readers != 0) {
-            --m_state->readers;
-        }
+    LOG_INFO(Service_AM, "called");
+
+    {
+        std::scoped_lock lk{m_mutex};
+        m_is_locked = false;
     }
-    m_state->UpdateEventsLocked(system.Kernel());
-    LOG_DEBUG(Service_AM, "called, {} (readers {}, writer {})",
-              m_kind == LockKind::Writer ? "writer" : "reader", m_state->readers,
-              m_state->writer);
+
+    m_event.Signal(system.Kernel());
     R_SUCCEED();
 }
 
 Result ILockAccessor::GetEvent(OutCopyHandle<Kernel::KReadableEvent> out_handle) {
-    LOG_DEBUG(Service_AM, "called");
-    *out_handle = KindEvent().GetHandle();
+    LOG_INFO(Service_AM, "called");
+    *out_handle = m_event.GetHandle();
     R_SUCCEED();
 }
 
 Result ILockAccessor::IsLocked(Out<bool> out_is_locked) {
-    LOG_DEBUG(Service_AM, "called");
-    std::scoped_lock lk{m_state->mutex};
-    *out_is_locked = m_state->writer || m_state->readers != 0;
+    LOG_INFO(Service_AM, "called");
+    std::scoped_lock lk{m_mutex};
+    *out_is_locked = m_is_locked;
     R_SUCCEED();
 }
 

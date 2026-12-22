@@ -140,11 +140,9 @@
     <string name="multiplayer_lobby_type">ロビータイプ</string>
     <string name="multiplayer_room_name_error">3〜20文字で入力してください</string>
     <string name="multiplayer_required">必須</string>
-    <string name="multiplayer_token_required">ウェブトークンが必要です。詳細設定 -> システム -> ネットワークに移動してください</string>
     <string name="multiplayer_ip_error">無効なIP形式</string>
     <string name="multiplayer_username_error">4～20文字の英数字、ピリオド、ハイフン、アンダースコア、スペースのみ使用可能</string>
     <string name="multiplayer_nickname_invalid">無効なユーザー名です。システム→ネットワークで正しく設定されていることを確認してください</string>
-    <string name="multiplayer_token_error">48文字で、小文字のa-zのみ使用可能</string>
     <string name="multiplayer_port_error">1〜65535の間で入力してください</string>
     <string name="cancel">キャンセル</string>
     <string name="ok">OK</string>
@@ -155,7 +153,7 @@
 
     <!-- Setup strings -->
     <string name="welcome">ようこそ!</string>
-    <string name="welcome_description">&lt;b>Harbor&lt;/b> のセットアップ方法を学び、エミュレーションに飛び込みましょう。</string>
+    <string name="welcome_description">&lt;b>Eden&lt;/b> のセットアップ方法を学び、エミュレーションに飛び込みましょう。</string>
     <string name="get_started">はじめる</string>
     <string name="keys">キー</string>
     <string name="keys_description">下のボタンから &lt;b>prod.keys&lt;/b> ファイルを選択してください。</string>
@@ -182,7 +180,7 @@
     <string name="home_settings">設定</string>
     <string name="empty_gamelist">ファイルが存在しないかゲームフォルダが選択されていません。</string>
     <string name="manage_game_folders">ゲームフォルダの管理</string>
-    <string name="select_games_folder_description">ゲームをHarborのゲームリストに追加します</string>
+    <string name="select_games_folder_description">ゲームをEdenのゲームリストに追加します</string>
     <string name="add_games_warning">ゲームフォルダの選択をスキップしますか?</string>
     <string name="add_games_warning_description">フォルダを選択しないと、ゲームがリストに表示されません。</string>
     <string name="home_search_games">ゲームを検索</string>
@@ -212,10 +210,10 @@
     <string name="settings_description">エミュレーターの設定を構成します</string>
     <string name="search_recently_played">最近プレイした</string>
     <string name="search_recently_added">最近追加された</string>
-    <string name="open_user_folder">Harbor フォルダを開く</string>
-    <string name="open_user_folder_description">Harbor内部のファイルを管理します</string>
+    <string name="open_user_folder">Eden フォルダを開く</string>
+    <string name="open_user_folder_description">Eden内部のファイルを管理します</string>
     <string name="no_file_manager">ファイルマネージャーが見つかりませんでした</string>
-    <string name="notification_no_directory_link">Harborのディレクトリを開けません</string>
+    <string name="notification_no_directory_link">Edenのディレクトリを開けません</string>
     <string name="notification_no_directory_link_description">ファイルマネージャのサイドパネルでユーザーフォルダを手動で探してください。</string>
     <string name="manage_save_data">セーブデータ</string>
     <string name="manage_save_data_description">セーブデータが見つかりました。操作を選択してください。</string>
@@ -233,7 +231,7 @@
     <string name="firmware_installed_failure_description">ファームウェアのncaだけはzipの中にある事を確認して機能を再び行ってください</string>
     <string name="firmware_uninstalled_failure">ファームウェアのアンインストールで失敗しました</string>
     <string name="share_log">デバッグログを共有</string>
-    <string name="share_log_description">Harborのログファイルを共有して問題をデバッグします</string>
+    <string name="share_log_description">Edenのログファイルを共有して問題をデバッグします</string>
     <string name="share_log_missing">ログが見つかりません</string>
     <string name="install_game_content">追加コンテンツ</string>
     <string name="install_game_content_description">更新データやDLCをインストールします</string>
@@ -246,7 +244,7 @@
     <string name="install_game_content_success_install">%1$d のインストールに成功しました</string>
     <string name="install_game_content_success_overwrite">%1$d の上書きに成功しました</string>
     <string name="custom_driver_not_supported">カスタムドライバはサポートされていません</string>
-    <string name="manage_yuzu_data">Harbor データを管理</string>
+    <string name="manage_yuzu_data">Eden データを管理</string>
     <string name="manage_yuzu_data_description">ファームウェア、キー、ユーザデータなどのインポート・エクスポート</string>
     <string name="game_folders">ゲームフォルダ</string>
     <string name="deep_scan">詳細スキャン</string>
@@ -300,12 +298,12 @@
     <string name="copied_to_clipboard">クリップボードにコピーしました</string>
     <string name="about_app_description">オープンソースのSwitchエミュレータ</string>
     <string name="contributors">貢献者</string>
-    <string name="licenses_description">Harbor for Androidの作成を可能にしたプロジェクト</string>
+    <string name="licenses_description">Eden for Androidの作成を可能にしたプロジェクト</string>
     <string name="build">ビルド</string>
     <string name="user_data">ユーザデータ</string>
     <string name="exporting_user_data">ユーザデータをエクスポート中...</string>
     <string name="importing_user_data">ユーザデータをインポート中...</string>
-    <string name="invalid_yuzu_backup">Harborのバックアップは無効</string>
+    <string name="invalid_yuzu_backup">Edenのバックアップは無効</string>
     <string name="user_data_export_success">ユーザデータのエクスポートに成功しました</string>
     <string name="user_data_import_success">ユーザデータのインポートに成功しました</string>
     <string name="user_data_export_cancelled">エクスポートをキャンセルしました</string>
@@ -337,8 +335,6 @@
     <string name="generate">生成</string>
 
     <!-- Network settings strings -->
-    <string name="web_token">ウェブトークン</string>
-    <string name="web_token_description">公開ルームを作成するために使用されるウェブトークン。a-zの小文字のみを含む48文字の文字列です。</string>
     <string name="web_username">ウェブユーザー名</string>
     <string name="web_username_description">マルチプレイヤールームに表示されるユーザー名。4～20文字の英数字、ハイフン、ピリオド、アンダースコア、スペースのみ使用可能。</string>
     <string name="network">ネットワーク</string>

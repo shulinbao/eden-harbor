@@ -18,11 +18,11 @@
 #include <shared_mutex>
 
 #include "common/container/unordered_map.h"
-#include <fmt/format.h>
+#include <format>
+#include <print>
 #include <sys/mman.h>
 
 #include "common/assert.h"
-#include "common/harbor_crash.h"
 #include "common/logging.h"
 #include "common/common_types.h"
 #include "dynarmic/backend/exception_handler.h"
@@ -72,7 +72,7 @@ public:
         signal_stack.ss_size = stack_size;
         signal_stack.ss_flags = 0;
         if (sigaltstack(&signal_stack, nullptr) != 0) {
-            fmt::print(stderr, "dynarmic: POSIX SigHandler: init failure at sigaltstack\n");
+            std::print(stderr, "dynarmic: POSIX SigHandler: init failure at sigaltstack\n");
             supports_fast_mem = false;
             return;
         }
@@ -83,13 +83,13 @@ public:
         sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
         sigemptyset(&sa.sa_mask);
         if (sigaction(SIGSEGV, &sa, &old_sa_segv) != 0) {
-            fmt::print(stderr, "dynarmic: POSIX SigHandler: could not set SIGSEGV handler\n");
+            std::print(stderr, "dynarmic: POSIX SigHandler: could not set SIGSEGV handler\n");
             supports_fast_mem = false;
             return;
         }
 #if defined(__APPLE__)
         if (sigaction(SIGBUS, &sa, &old_sa_bus) != 0) {
-            fmt::print(stderr, "dynarmic: POSIX SigHandler: could not set SIGBUS handler\n");
+            std::print(stderr, "dynarmic: POSIX SigHandler: could not set SIGBUS handler\n");
             supports_fast_mem = false;
             return;
         }
@@ -144,11 +144,6 @@ void SigHandler::SigAction(int sig, siginfo_t* info, void* raw_context) {
             return;
         }
     }
-    // Harbor: a dump of the fault for the next start's log (crash-reports/native-fault.txt), then
-    // the watchdog that kills the process if logging (a lock the faulting thread may hold) or the
-    // chained handlers wedge, and only then the log line.
-    ::Common::HarborCrash::DumpFault(sig, info, raw_context, "dynarmic unhandled fault");
-    ::Common::HarborCrash::ArmDeathWatchdog();
     LOG_ERROR(Core, "Unhandled {} at {:#018x}\n", sig == SIGSEGV ? "SIGSEGV" : "SIGBUS", CTX_PC);
 
     struct sigaction* retry_sa = sig == SIGSEGV ? &sig_handler->old_sa_segv : &sig_handler->old_sa_bus;

@@ -8,7 +8,6 @@
 
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
 #include "common/container/unordered_map.h"
 #include <utility>
@@ -333,24 +332,17 @@ public:
 
     // Sets the function to be triggered when input changes
     void SetCallback(InputCallback callback_) {
-        std::scoped_lock lock{callback_mutex};
         callback = std::move(callback_);
     }
 
     // Triggers the function set in the callback
     void TriggerOnChange(const CallbackStatus& status) {
-        InputCallback current_callback;
-        {
-            std::scoped_lock lock{callback_mutex};
-            current_callback = callback;
-        }
-        if (current_callback.on_change) {
-            current_callback.on_change(status);
+        if (callback.on_change) {
+            callback.on_change(status);
         }
     }
 
 private:
-    mutable std::mutex callback_mutex;
     InputCallback callback;
 };
 

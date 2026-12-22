@@ -5,7 +5,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <cctype>
 #include <mutex>
+#include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include <openssl/bio.h>
@@ -15,9 +19,8 @@
 
 #include "common/fs/file.h"
 #include "common/fs/path_util.h"
-#include "common/hex_util.h"
-#include "common/string_util.h"
 
+#include "core/hle/service/sockets/sfdnsres.h"
 #include "core/hle/service/ssl/ssl_backend.h"
 #include "core/hle/service/ssl/ssl_trust.h"
 #include "core/internal_network/network.h"
@@ -42,16 +45,12 @@ std::once_flag one_time_init_flag;
 bool one_time_init_success = false;
 
 SSL_CTX* ssl_ctx;
-#ifndef NDEBUG
-// TLS secrets of guest connections: debug builds only, and only when SSLKEYLOGFILE is set.
-IOFile key_log_file;
-#endif
+IOFile key_log_file; // only open if SSLKEYLOGFILE set in environment
 BIO_METHOD* bio_meth;
 
 // The pinned OpenPak CA as last read, and a store of the host roots plus it. Connections to the
 // names OpenPak answers verify against that store; every other connection against the context's
-// store, the host roots alone (ssl_trust.h). Rebuilt when ca.pem changes; a connection keeps its
-// own reference.
+// store, the host roots alone (ssl_trust.h). Rebuilt when ca.pem changes.
 std::mutex pinned_ca_mutex;
 std::string pinned_ca_pem;
 X509_STORE* pinned_store = nullptr;
@@ -148,6 +147,29 @@ X509_STORE* NewHostStore() {
 
 } // namespace
 
+// Build the ALPN wire (repeated [1-byte length][name]), keeping only the protocols the console's
+// clients negotiate: "h2" (HTTP/2, e.g. the ZNC server) and "http/1.1".
+static std::vector<unsigned char> BuildAlpnWire(std::span<const std::string> protocols) {
+    std::vector<unsigned char> wire;
+    for (const std::string& proto : protocols) {
+        if (proto != "h2" && proto != "http/1.1") {
+            continue;
+        }
+        wire.push_back(static_cast<unsigned char>(proto.size()));
+        wire.insert(wire.end(), proto.begin(), proto.end());
+    }
+    return wire;
+}
+
+// [OpenPak] NPLN (gRPC/HTTP2) hosts need h2; the other redirected hosts need http/1.1 only.
+static bool IsNplnHost(std::string_view hostname) {
+    std::string lower(hostname);
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower.find("npln") != std::string::npos ||
+           lower.find("gs.nintendo.net") != std::string::npos;
+}
+
 class SSLConnectionBackendOpenSSL final : public SSLConnectionBackend {
 public:
     Result Init() {
@@ -186,6 +208,7 @@ public:
 
     void SetSocket(std::shared_ptr<Network::SocketBase> socket_in) override {
         socket = std::move(socket_in);
+        LOG_INFO(Service_SSL, "SetSocket: backend socket {}", socket != nullptr ? "set" : "NULL");
     }
 
     // The name and the verify option arrive in either order, so the name is only remembered here
@@ -277,11 +300,76 @@ public:
         return same;
     }
 
-    Result DoHandshake() override {
+    Result DoHandshake(std::span<const std::string> requested_alpn_protos) override {
         // Once: a non-blocking handshake is called again until it completes.
         if (!verification_applied) {
-            R_TRY(ApplyVerification());
+            // [OpenPak] A connection to a raw IP the resolver redirected gets the original
+            // hostname recovered as SNI + verify host, the right ALPN, and no certificate
+            // verification (the OpenPak server's certificate is not one the console would trust
+            // for that IP). Other connections are left exactly as they were.
+            std::string redirected_host;
+            if (socket) {
+                const auto [peer_addr, peer_err] = socket->GetPeerName();
+                if (peer_err == Network::Errno::SUCCESS) {
+                    const std::string ip_str = Network::IPv4AddressToString(peer_addr.ip);
+                    redirected_host = Service::Sockets::GetLastHostForIp(ip_str);
+                    if (!redirected_host.empty() &&
+                        !SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name)) {
+                        const auto pos = redirected_host.find('%');
+                        if (pos != std::string::npos) {
+                            redirected_host.replace(pos, 1, "lp1");
+                        }
+                        LOG_INFO(Service_SSL,
+                                 "[OpenPak] DoHandshake SNI injection host '{}' for IP {}",
+                                 redirected_host, ip_str);
+                        SSL_set1_host(ssl, redirected_host.c_str());
+                        SSL_set_tlsext_host_name(ssl, redirected_host.c_str());
+                    }
+                }
+            }
+
+            if (redirected_host.empty()) {
+                R_TRY(ApplyVerification());
+            } else {
+                verify_name = redirected_host;
+                // Skip verification for the redirected connection: the recovered name already
+                // selected the OpenPak virtual host, and its certificate is not one the console
+                // would trust.
+                SSL_set_verify(ssl, SSL_VERIFY_NONE, nullptr);
+            }
             verification_applied = true;
+
+            // Advertise the ALPN protocols the game requested via SetNextAlpnProto, before the
+            // handshake starts. The ZNC server (api-lp1.znc.srv.nintendo.net) negotiates "h2";
+            // dropping it made the post-handshake HTTP/2 write fail (SSL_ERROR_SYSCALL). When no
+            // usable protocol was requested, fall back to http/1.1. A redirected NPLN (gRPC/HTTP2)
+            // host honors the game's request; every other redirected host gets http/1.1 only.
+            static constexpr unsigned char kHttp11Only[] = "\x08http/1.1";
+            if (redirected_host.empty()) {
+                const std::vector<unsigned char> alpn_wire = BuildAlpnWire(requested_alpn_protos);
+                const unsigned char* const wire =
+                    alpn_wire.empty() ? kHttp11Only : alpn_wire.data();
+                const unsigned int wire_len =
+                    alpn_wire.empty() ? static_cast<unsigned int>(sizeof(kHttp11Only) - 1)
+                                      : static_cast<unsigned int>(alpn_wire.size());
+                if (SSL_set_alpn_protos(ssl, wire, wire_len) != 0) {
+                    LOG_ERROR(Service_SSL, "SSL_set_alpn_protos failed");
+                }
+            } else {
+                std::vector<unsigned char> npln_wire;
+                const char* servername = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+                if (servername != nullptr && IsNplnHost(servername)) {
+                    npln_wire = BuildAlpnWire(requested_alpn_protos);
+                }
+                if (!npln_wire.empty()) {
+                    LOG_INFO(Service_SSL, "[OpenPak] NPLN host '{}': honoring game-requested ALPN",
+                             servername);
+                    SSL_set_alpn_protos(ssl, npln_wire.data(),
+                                        static_cast<unsigned int>(npln_wire.size()));
+                } else {
+                    SSL_set_alpn_protos(ssl, kHttp11Only, sizeof(kHttp11Only) - 1);
+                }
+            }
         }
 
         const int ret = SSL_do_handshake(ssl);
@@ -319,7 +407,6 @@ public:
         return HandleReturn("SSL_read_ex", out_size, ret);
     }
 
-    // Reads without consuming: Moving Out 2's websocket uses Peek as its readiness check.
     Result Peek(size_t* out_size, std::span<u8> data) override {
         *out_size = 0;
         const int ret = SSL_peek_ex(ssl, data.data(), data.size(), out_size);
@@ -383,14 +470,11 @@ public:
         return SSL_pending(ssl);
     }
 
-    // This connection's own options: the context is shared by every guest connection.
     Result SetRenegotiationMode(u32 mode) override {
         if (mode == 0) {
-            SSL_clear_options(ssl, SSL_OP_ALLOW_CLIENT_RENEGOTIATION);
-            SSL_set_options(ssl, SSL_OP_NO_RENEGOTIATION);
+            SSL_CTX_set_options(ssl_ctx, SSL_OP_NO_RENEGOTIATION);
         } else {
-            SSL_clear_options(ssl, SSL_OP_NO_RENEGOTIATION);
-            SSL_set_options(ssl, SSL_OP_ALLOW_CLIENT_RENEGOTIATION);
+            SSL_CTX_set_options(ssl_ctx, SSL_OP_ALLOW_CLIENT_RENEGOTIATION);
         }
         R_SUCCEED();
     }
@@ -398,17 +482,6 @@ public:
     Result GetRenegotiationMode(u32* mode) override {
         *mode = SSL_get_secure_renegotiation_support(ssl) ? 1 : 0;
         R_SUCCEED();
-    }
-
-    // The guest's list goes to OpenSSL as it arrived: SetNextAlpnProto carries the
-    // length-prefixed wire form SSL_set_alpn_protos wants.
-    void SetAlpnProtos(std::span<const u8> protos) override {
-        if (protos.empty()) {
-            return;
-        }
-        if (SSL_set_alpn_protos(ssl, protos.data(), static_cast<unsigned>(protos.size())) != 0) {
-            LOG_ERROR(Service_SSL, "SSL_set_alpn_protos failed");
-        }
     }
 
     std::vector<u8> GetNegotiatedAlpnProto() override {
@@ -436,18 +509,17 @@ public:
         SSL_free(ssl);
     }
 
-#ifndef NDEBUG
     static void KeyLogCallback(const SSL* ssl, const char* line) {
         std::string str(line);
         str.push_back('\n');
         // Do this in a single WriteString for atomicity if multiple instances
         // are running on different threads (though that can't currently
-        // happen). The secret itself never goes to the log.
+        // happen).
         if (key_log_file.WriteString(str) != str.size() || !key_log_file.Flush()) {
             LOG_CRITICAL(Service_SSL, "Failed to write to SSLKEYLOGFILE");
         }
+        LOG_DEBUG(Service_SSL, "Wrote to SSLKEYLOGFILE: {}", line);
     }
-#endif
 
     static int WriteCallback(BIO* bio, const char* buf, size_t len, size_t* actual_p) {
         auto self = static_cast<SSLConnectionBackendOpenSSL*>(BIO_get_data(bio));
@@ -594,7 +666,6 @@ void OneTimeInit() {
 }
 
 void OneTimeInitLogFile() {
-#ifndef NDEBUG
     const char* logfile = getenv("SSLKEYLOGFILE");
     if (logfile) {
         key_log_file.Open(logfile, FileAccessMode::Append, FileType::TextFile,
@@ -606,7 +677,6 @@ void OneTimeInitLogFile() {
                          "SSLKEYLOGFILE was set but file could not be opened; not logging keys!");
         }
     }
-#endif
 }
 
 std::filesystem::path PinnedCaFile() {
@@ -617,8 +687,7 @@ std::filesystem::path PinnedCaFile() {
 // OpenPak answers to Nintendo's own names, which no public CA can issue for, so its pinned CA is
 // trusted for those names: the ones the resolver redirects to OpenPak, and the console server
 // itself. Nothing else is loosened: every other name is checked against the host roots alone, and
-// a chain that reaches no trusted root is refused. Behaviour follows the Ryujinx Harbor
-// (MIT-licensed Ryujinx base), with the pinned CA scoped to OpenPak's names.
+// a chain that reaches no trusted root is refused.
 void TrustPinnedCa() {
     std::string pem = Trust::ReadFile(PinnedCaFile());
     std::scoped_lock lock{pinned_ca_mutex};
@@ -638,7 +707,8 @@ void TrustPinnedCa() {
     pinned_store = store;
     pinned_ca_pem = std::move(pem);
     if (pinned_store != nullptr) {
-        LOG_INFO(Service_SSL, "Guest TLS trusts the pinned OpenPak CA for the names OpenPak answers");
+        LOG_INFO(Service_SSL,
+                 "Guest TLS trusts the pinned OpenPak CA for the names OpenPak answers");
     }
 }
 

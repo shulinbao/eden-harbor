@@ -4,17 +4,13 @@
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "common/redact.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/olsc/daemon_controller.h"
-#include "core/hle/service/olsc/transfer_runner.h"
-#include "core/openpak/olsc.h"
 
 namespace Service::OLSC {
 
-IDaemonController::IDaemonController(Core::System& system_, std::shared_ptr<TransferQueue> queue_)
-    : ServiceFramework{system_, "IDaemonController"}, queue{std::move(queue_)},
-      settings{queue->Settings()} {
+IDaemonController::IDaemonController(Core::System& system_)
+    : ServiceFramework{system_, "IDaemonController"} {
     // clang-format off
     static const FunctionInfo functions[] = {
         {0, D<&IDaemonController::GetApplicationAutoTransferSetting>, "GetApplicationAutoTransferSetting"},
@@ -39,82 +35,72 @@ IDaemonController::~IDaemonController() = default;
 Result IDaemonController::GetApplicationAutoTransferSetting(Out<bool> out_is_enabled,
                                                             Common::UUID user_id,
                                                             u64 application_id) {
-    LOG_INFO(Service_OLSC, "called, user_id={} application_id={:016X}", Common::Redact(user_id),
+    LOG_INFO(Service_OLSC, "called, user_id={} application_id={:016X}", user_id.FormattedString(),
              application_id);
-    *out_is_enabled = settings->ApplicationAutoTransfer(user_id.RawString(), application_id);
+    AppKey key{user_id, application_id};
+    const auto it = app_auto_transfer_.find(key);
+    *out_is_enabled = (it != app_auto_transfer_.end()) ? it->second : false;
     R_SUCCEED();
 }
 
-Result IDaemonController::SetApplicationAutoTransferSetting(
-    SetApplicationSettingParameters params) {
+Result IDaemonController::SetApplicationAutoTransferSetting(bool is_enabled, Common::UUID user_id,
+                                                            u64 application_id) {
     LOG_INFO(Service_OLSC, "called, user_id={} application_id={:016X} is_enabled={}",
-             Common::Redact(params.user_id), params.application_id, params.is_enabled);
-    settings->SetApplicationAutoTransfer(params.user_id.RawString(), params.application_id,
-                                         params.is_enabled);
-    if (!params.is_enabled) {
-        // 0x1eff00: the title's queued automatic tasks go.
-        queue->RemoveQueued(params.user_id, params.application_id, 0);
-        queue->RemoveQueued(params.user_id, params.application_id, 1);
-    }
+             user_id.FormattedString(), application_id, is_enabled);
+    AppKey key{user_id, application_id};
+    app_auto_transfer_[key] = is_enabled;
     R_SUCCEED();
 }
 
 Result IDaemonController::GetGlobalAutoUploadSetting(Out<bool> out_is_enabled,
                                                      Common::UUID user_id) {
-    LOG_INFO(Service_OLSC, "called, user_id={}", Common::Redact(user_id));
-    *out_is_enabled = settings->GlobalAutoUpload(user_id.RawString());
-    LOG_DEBUG(Service_OLSC, "global auto upload is {}", *out_is_enabled);
+    LOG_INFO(Service_OLSC, "called, user_id={}", user_id.FormattedString());
+    const auto it = global_auto_upload_.find(user_id);
+    *out_is_enabled = (it != global_auto_upload_.end()) ? it->second : false;
     R_SUCCEED();
 }
 
-Result IDaemonController::SetGlobalAutoUploadSetting(SetGlobalSettingParameters params) {
-    LOG_INFO(Service_OLSC, "called, user_id={} is_enabled={}", Common::Redact(params.user_id),
-             params.is_enabled);
-    settings->SetGlobalAutoUpload(params.user_id.RawString(), params.is_enabled);
-    if (!params.is_enabled) {
-        queue->RemoveQueued(params.user_id, std::nullopt, 0); // 0x1aa5e0
-    }
+Result IDaemonController::SetGlobalAutoUploadSetting(bool is_enabled, Common::UUID user_id) {
+    LOG_INFO(Service_OLSC, "called, user_id={} is_enabled={}", user_id.FormattedString(), is_enabled);
+    global_auto_upload_[user_id] = is_enabled;
     R_SUCCEED();
 }
 
 Result IDaemonController::RunTransferTaskAutonomyRegistration(Common::UUID user_id,
                                                               u64 application_id) {
-    LOG_INFO(Service_OLSC, "called, user_id={} application_id={:016X}", Common::Redact(user_id),
+    LOG_INFO(Service_OLSC, "called, user_id={} application_id={:016X}", user_id.FormattedString(),
              application_id);
-    // 0x1f0330: the user's periodic autonomy sweep is due now.
-    queue->MakeDue(user_id);
+    // Simulate starting an autonomy task: set status to 1 (running) then back to 0 (idle)
+    AppKey key{user_id, application_id};
+    autonomy_task_status_[key] = 1; // running
+    // TODO: In a real implementation this would be asynchronous. We'll immediately set to idle.
+    autonomy_task_status_[key] = 0; // idle
     R_SUCCEED();
 }
 
 Result IDaemonController::GetGlobalAutoDownloadSetting(Out<bool> out_is_enabled,
                                                        Common::UUID user_id) {
-    LOG_INFO(Service_OLSC, "called, user_id={}", Common::Redact(user_id));
-    *out_is_enabled = settings->GlobalAutoDownload(user_id.RawString());
-    LOG_DEBUG(Service_OLSC, "global auto download is {}", *out_is_enabled);
+    LOG_INFO(Service_OLSC, "called, user_id={}", user_id.FormattedString());
+    const auto it = global_auto_download_.find(user_id);
+    *out_is_enabled = (it != global_auto_download_.end()) ? it->second : false;
     R_SUCCEED();
 }
 
-Result IDaemonController::SetGlobalAutoDownloadSetting(SetGlobalSettingParameters params) {
-    LOG_INFO(Service_OLSC, "called, user_id={} is_enabled={}", Common::Redact(params.user_id),
-             params.is_enabled);
-    settings->SetGlobalAutoDownload(params.user_id.RawString(), params.is_enabled);
-    if (!params.is_enabled) {
-        queue->RemoveQueued(params.user_id, std::nullopt, 1); // 0x1aa720
-    }
+Result IDaemonController::SetGlobalAutoDownloadSetting(bool is_enabled, Common::UUID user_id) {
+    LOG_INFO(Service_OLSC, "called, user_id={} is_enabled={}", user_id.FormattedString(), is_enabled);
+    global_auto_download_[user_id] = is_enabled;
     R_SUCCEED();
 }
 
 Result IDaemonController::StopAutonomyTaskExecution(Out<SharedPointer<IStopperObject>> out_stopper) {
-    // While the stopper is open the autonomy agent registers nothing.
-    LOG_DEBUG(Service_OLSC, "called");
-    queue->HoldAutonomy(true);
-    *out_stopper = std::make_shared<IStopperObject>(
-        system, [queue = queue] { queue->HoldAutonomy(false); });
+    LOG_WARNING(Service_OLSC, "(STUBBED) called");
+
+    *out_stopper = std::make_shared<IStopperObject>(system);
     R_SUCCEED();
 }
 
 Result IDaemonController::GetAutonomyTaskStatus(Out<u8> out_status, Common::UUID user_id) {
-    LOG_INFO(Service_OLSC, "called, user_id={}", Common::Redact(user_id));
+    LOG_INFO(Service_OLSC, "called, user_id={}", user_id.FormattedString());
 
     *out_status = 0;
     R_SUCCEED();

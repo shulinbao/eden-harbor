@@ -317,6 +317,13 @@ abstract class SettingsItem(
                 )
             )
             put(
+                SwitchSetting(
+                    BooleanSetting.ENABLE_CHEATS_BY_DEFAULT,
+                    titleId = R.string.enable_cheats_by_default,
+                    descriptionId = R.string.enable_cheats_by_default_description
+                )
+            )
+            put(
                 SingleChoiceSetting(
                     IntSetting.REGION_INDEX,
                     titleId = R.string.emulated_region,
@@ -337,19 +344,6 @@ abstract class SettingsItem(
                     BooleanSetting.USE_CUSTOM_RTC,
                     titleId = R.string.use_custom_rtc,
                     descriptionId = R.string.use_custom_rtc_description
-                )
-            )
-            put(
-                StringInputSetting(
-                    StringSetting.WEB_TOKEN,
-                    titleId = R.string.web_token,
-                    descriptionId = R.string.web_token_description,
-                    onGenerate = {
-                        val chars = "abcdefghijklmnopqrstuvwxyz"
-                        (1..48).map { chars.random() }.joinToString("")
-                    },
-                    validator = NetDataValidators::token,
-                    errorId = R.string.multiplayer_token_error
                 )
             )
 
@@ -861,13 +855,6 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
-                    BooleanSetting.NCE_INVALIDATION_GPU_READBACK,
-                    titleId = R.string.nce_invalidation_gpu_readback,
-                    descriptionId = R.string.nce_invalidation_gpu_readback_description
-                )
-            )
-            put(
-                SwitchSetting(
                     BooleanSetting.FIX_BLOOM_EFFECTS,
                     titleId = R.string.fix_bloom_effects,
                     descriptionId = R.string.fix_bloom_effects_description
@@ -1012,13 +999,6 @@ abstract class SettingsItem(
                     BooleanSetting.RENDERER_PATCH_OLD_QCOM_DRIVERS,
                     titleId = R.string.patch_old_qcom_drivers,
                     descriptionId = R.string.patch_old_qcom_drivers_description
-                )
-            )
-            put(
-                SwitchSetting(
-                    BooleanSetting.RENDERER_TURNIP_GEOMETRY_SUBGROUP_EMULATION,
-                    titleId = R.string.turnip_geometry_subgroup_emulation,
-                    descriptionId = R.string.turnip_geometry_subgroup_emulation_description
                 )
             )
             put(

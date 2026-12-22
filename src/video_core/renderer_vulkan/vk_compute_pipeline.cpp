@@ -8,7 +8,7 @@
 #include <vector>
 
 #include <boost/container/small_vector.hpp>
-#include <fmt/format.h>
+#include <format>
 
 #include "video_core/renderer_vulkan/pipeline_helper.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
@@ -174,40 +174,36 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     const auto read_handle{[&](const auto& desc, u32 index) {
         ASSERT(((qmd.const_buffer_enable_mask >> desc.cbuf_index) & 1) != 0);
         const u32 index_offset{index << desc.size_shift};
-        const u32 offset{desc.cbuf_offset + index_offset};
+        u32 offset{desc.cbuf_offset + index_offset};
+        if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&>) {
+            if (desc.has_index_cbuf) {
+                ASSERT(((qmd.const_buffer_enable_mask >> desc.index_cbuf_index) & 1) != 0);
+                offset += gpu_memory.Read<u32>(cbufs[desc.index_cbuf_index].Address() +
+                                               desc.index_cbuf_offset)
+                          << desc.index_shift;
+            }
+        }
         const GPUVAddr addr{cbufs[desc.cbuf_index].Address() + offset};
         if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
                       std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
-            if (desc.storage_stride != 0) {
-                const GPUVAddr pointer_addr{addr - index_offset};
-                const GPUVAddr storage_addr{gpu_memory.Read<u64>(pointer_addr)};
-                const u64 byte_offset = static_cast<u64>(desc.storage_offset) +
-                                        static_cast<u64>(index) * desc.storage_stride;
-                const u32 raw =
-                    storage_addr != 0 && byte_offset + sizeof(u32) <=
-                                             gpu_memory.GetMemoryLayoutSize(storage_addr)
-                        ? gpu_memory.Read<u32>(storage_addr + byte_offset)
-                        : 0;
-                const auto handle = TexturePair(raw, via_header_index);
-                const u32 sampler_limit = via_header_index ? kepler_compute.regs.tic.limit
-                                                           : kepler_compute.regs.tsc.limit;
-                // Unused records can contain arbitrary data; bind the null texture for them.
-                return handle.first <= kepler_compute.regs.tic.limit &&
-                               handle.second <= sampler_limit
-                           ? handle
-                           : TexturePair(0, via_header_index);
-            }
             if (desc.has_secondary) {
                 ASSERT(((qmd.const_buffer_enable_mask >> desc.secondary_cbuf_index) & 1) != 0);
-                const u32 secondary_offset{desc.secondary_cbuf_offset + index_offset};
+                const u32 secondary_offset{desc.secondary_cbuf_offset};
                 const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].Address() +
                                              secondary_offset};
-                const u32 lhs_raw{gpu_memory.Read<u32>(addr) << desc.shift_left};
-                const u32 rhs_raw{gpu_memory.Read<u32>(separate_addr) << desc.secondary_shift_left};
+                const u32 lhs_raw{(gpu_memory.Read<u32>(addr) << desc.shift_left) & desc.mask};
+                const u32 rhs_raw{(gpu_memory.Read<u32>(separate_addr)
+                                   << desc.secondary_shift_left) &
+                                  desc.secondary_mask};
                 return TexturePair(lhs_raw | rhs_raw, via_header_index);
             }
         }
-        return TexturePair(gpu_memory.Read<u32>(addr), via_header_index);
+        u32 raw{gpu_memory.Read<u32>(addr)};
+        if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
+                      std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
+            raw &= desc.mask;
+        }
+        return TexturePair(raw, via_header_index);
     }};
     const auto add_image{[&](const auto& desc, bool blacklist) {
         for (u32 index = 0; index < desc.count; ++index) {

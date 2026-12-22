@@ -161,6 +161,20 @@ std::string DauthToken(const std::string& client_id, const std::string& vendor);
 /// with no console server. Blocking: run it from an AsyncWorker task only.
 std::string ApplicationAuthToken(const std::string& application_id);
 
+/// aauth's per-title verdict for an explicit (application_id, application_version), queried
+/// independently of the running title: whether the server accepted the version, refused it as
+/// "application update is required" (0111), or the answer was anything else (OpenPak off, no
+/// device token, network error, another refusal). `application_id` is 16 hex digits and
+/// `application_version` is `%08x` of the title's u32 version, as a console sends them. Blocking;
+/// run it from an AsyncWorker task only.
+enum class ApplicationVersionCheck {
+    Ok,             ///< aauth minted a token for this version.
+    UpdateRequired, ///< aauth answered 0111 (a software update is required).
+    Error,          ///< no verdict: OpenPak off, a non-0111 refusal, or the request failed.
+};
+ApplicationVersionCheck CheckApplicationVersion(const std::string& application_id,
+                                                const std::string& application_version);
+
 /// Whether `uid` has a device account at the configured server, from the secret store alone: no
 /// network, no sign-in. False with no server configured.
 bool HasDeviceAccount(const std::string& uid);

@@ -4,34 +4,35 @@
 // SPDX-FileCopyrightText: 2017 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+module;
+
 #include <array>
+#include <chrono>
+#include <format>
 #include <mutex>
 #include <string>
-
-#include <fmt/ranges.h>
-#include "common/httplib.h"
+#include <utility>
 
 #ifdef YUZU_BUNDLED_OPENSSL
 #include <openssl/cert.h>
 #endif
 
 #include "common/logging.h"
-#include "web_service/web_backend.h"
-#include "web_service/web_result.h"
+#include "common/web_result.h"
+
+import hydrocarbon;
+
+module web_service;
+
+import :backend;
 
 namespace WebService {
 
 constexpr std::array<const char, 1> API_VERSION{'1'};
 
-constexpr std::size_t TIMEOUT_SECONDS = 30;
-
 struct Client::Impl {
-    Impl(std::string host_, std::string username_, std::string token_)
-        : host{std::move(host_)}, username{std::move(username_)}, token{std::move(token_)} {
-        std::scoped_lock lock{jwt_cache.mutex};
-        if (this->username == jwt_cache.username && this->token == jwt_cache.token) {
-            jwt = jwt_cache.jwt;
-        }
+    Impl(std::string host_, std::string username_)
+        : host{std::move(host_)}, username{std::move(username_)} {
 
         // Normalize host expression
         if (!this->host.empty() && this->host.back() == '/') {
@@ -39,168 +40,85 @@ struct Client::Impl {
         }
     }
 
-    /// A generic function handles POST, GET and DELETE request together
-    WebResult GenericRequest(const std::string& method, const std::string& path,
-                             const std::string& data, bool allow_anonymous,
-                             const std::string& accept) {
-        if (jwt.empty()) {
-            UpdateJWT();
-        }
-
-        if (jwt.empty() && !allow_anonymous) {
-            LOG_ERROR(WebService, "Credentials must be provided for authenticated requests");
-            return WebResult{WebResult::Code::CredentialsMissing, "Credentials needed", ""};
-        }
-
-        auto result = GenericRequest(method, path, data, accept, jwt);
-        if (result.result_string == "401") {
-            // Try again with new JWT
-            UpdateJWT();
-            result = GenericRequest(method, path, data, accept, jwt);
-        }
-
-        return result;
-    }
-
     /**
      * A generic function with explicit authentication method specified
-     * JWT is used if the jwt parameter is not empty
-     * username + token is used if jwt is empty but username and token are
-     * not empty anonymous if all of jwt, username and token are empty
      */
     WebResult GenericRequest(const std::string& method, const std::string& path,
                              const std::string& data, const std::string& accept,
-                             const std::string& jwt_ = "", const std::string& username_ = "",
-                             const std::string& token_ = "") {
-        if (cli == nullptr) {
-            cli = std::make_unique<httplib::Client>(host.c_str());
-            cli->set_connection_timeout(TIMEOUT_SECONDS);
-            cli->set_read_timeout(TIMEOUT_SECONDS);
-            cli->set_write_timeout(TIMEOUT_SECONDS);
+                             const std::string& username_ = "") {
+        hydro::RequestOptions opts;
 #ifdef YUZU_BUNDLED_OPENSSL
-            cli->load_ca_cert_store(kCert, sizeof(kCert));
+        opts.connect.cert = std::string{kCert};
 #endif
-        }
-        if (!cli->is_valid()) {
-            LOG_ERROR(WebService, "Invalid URL {}", host + path);
-            return WebResult{WebResult::Code::InvalidURL, "Invalid URL", ""};
+
+        opts.connect.connectionTimeout = std::chrono::milliseconds{10000};
+
+        if (!username_.empty()) {
+            opts.headers.add("x-username", username_);
         }
 
-        httplib::Headers params;
-        if (!jwt_.empty()) {
-            params = {
-                {std::string("Authorization"), fmt::format("Bearer {}", jwt_)},
-            };
-        } else if (!username_.empty()) {
-            params = {
-                {std::string("x-username"), username_},
-                {std::string("x-token"), token_},
-            };
-        }
-
-        params.emplace(std::string("api-version"),
-                       std::string(API_VERSION.begin(), API_VERSION.end()));
+        opts.headers.add("api-version", std::string(API_VERSION.begin(), API_VERSION.end()));
         if (method != "GET") {
-            params.emplace(std::string("Content-Type"), std::string("application/json"));
+            opts.headers.add("Content-Type", "application/json");
         }
 
-        httplib::Request request;
-        request.method = method;
-        request.path = path;
-        request.headers = params;
-        request.body = data;
+        opts.body = data;
 
-        httplib::Result result = cli->send(request);
+        auto res = hydro::perform(method, std::format("{}{}", host, path), opts);
 
-        if (!result) {
-            LOG_ERROR(WebService, "{} to {} returned null", method, host + path);
+        if (!res) {
+            LOG_ERROR(WebService, "{} to {} returned error {}", method, host + path, res.error());
             return WebResult{WebResult::Code::LibError, "Null response", ""};
         }
 
-        httplib::Response response = result.value();
-
-        if (response.status >= 400) {
+        if (res->status_code >= hydro::Status::BadRequest) {
             LOG_ERROR(WebService, "{} to {} returned error status code: {}", method, host + path,
-                      response.status);
-            return WebResult{WebResult::Code::HttpError, std::to_string(response.status), ""};
+                      res->status_code);
+            return WebResult{WebResult::Code::HttpError, std::format("{}", res->status_code), ""};
         }
 
-        auto content_type = response.headers.find("content-type");
+        auto content_type = res->headers.get("content-type");
 
-        if (content_type == response.headers.end()) {
+        if (!content_type) {
             LOG_ERROR(WebService, "{} to {} returned no content", method, host + path);
             return WebResult{WebResult::Code::WrongContent, "", ""};
         }
 
-        if (content_type->second.find(accept) == std::string::npos) {
+        if (content_type->find(accept) == std::string::npos) {
             LOG_ERROR(WebService, "{} to {} returned wrong content: {}", method, host + path,
-                      content_type->second);
+                      content_type.value());
             return WebResult{WebResult::Code::WrongContent, "Wrong content", ""};
         }
-        return WebResult{WebResult::Code::Success, "", response.body};
-    }
-
-    // Retrieve a new JWT from given username and token
-    void UpdateJWT() {
-        if (username.empty() || token.empty()) {
-            return;
-        }
-
-        auto result = GenericRequest("POST", "/jwt/internal", "", "text/html", "", username, token);
-        if (result.result_code != WebResult::Code::Success) {
-            LOG_ERROR(WebService, "UpdateJWT failed");
-        } else {
-            std::scoped_lock lock{jwt_cache.mutex};
-            jwt_cache.username = username;
-            jwt_cache.token = token;
-            jwt_cache.jwt = jwt = result.returned_data;
-        }
+        return WebResult{WebResult::Code::Success, "", res->body};
     }
 
     std::string host;
     std::string username;
-    std::string token;
-    std::string jwt;
-    std::unique_ptr<httplib::Client> cli;
-
-    struct JWTCache {
-        std::mutex mutex;
-        std::string username;
-        std::string token;
-        std::string jwt;
-    };
-    static inline JWTCache jwt_cache;
 };
 
-Client::Client(std::string host, std::string username, std::string token)
-    : impl{std::make_unique<Impl>(std::move(host), std::move(username), std::move(token))} {}
+Client::Client(std::string host, std::string username)
+    : impl{std::make_unique<Impl>(std::move(host), std::move(username))} {}
 
 Client::~Client() = default;
 
-WebResult Client::PostJson(const std::string& path, const std::string& data, bool allow_anonymous) {
-    return impl->GenericRequest("POST", path, data, allow_anonymous, "application/json");
+WebResult Client::PostJson(const std::string& path, const std::string& data) {
+    return impl->GenericRequest("POST", path, data, "application/json");
 }
 
-WebResult Client::GetJson(const std::string& path, bool allow_anonymous) {
-    return impl->GenericRequest("GET", path, "", allow_anonymous, "application/json");
+WebResult Client::GetJson(const std::string& path) {
+    return impl->GenericRequest("GET", path, "", "application/json");
 }
 
-WebResult Client::DeleteJson(const std::string& path, const std::string& data,
-                             bool allow_anonymous) {
-    return impl->GenericRequest("DELETE", path, data, allow_anonymous, "application/json");
+WebResult Client::DeleteJson(const std::string& path, const std::string& data) {
+    return impl->GenericRequest("DELETE", path, data, "application/json");
 }
 
-WebResult Client::GetPlain(const std::string& path, bool allow_anonymous) {
-    return impl->GenericRequest("GET", path, "", allow_anonymous, "text/plain");
+WebResult Client::GetPlain(const std::string& path) {
+    return impl->GenericRequest("GET", path, "", "text/plain");
 }
 
-WebResult Client::GetImage(const std::string& path, bool allow_anonymous) {
-    return impl->GenericRequest("GET", path, "", allow_anonymous, "image/png");
-}
-
-WebResult Client::GetExternalJWT(const std::string& audience) {
-    return impl->GenericRequest("POST", fmt::format("/jwt/external/{}", audience), "", false,
-                                "text/html");
+WebResult Client::GetImage(const std::string& path) {
+    return impl->GenericRequest("GET", path, "", "image/png");
 }
 
 } // namespace WebService

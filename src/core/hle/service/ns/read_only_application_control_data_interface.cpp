@@ -5,26 +5,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#include <cstring>
 #include <vector>
 #include <optional>
 #include <string>
 
-#include "common/redact.h"
 #include "common/stb.h"
 #include "common/logging.h"
 #include "common/settings.h"
-#include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
-#include "core/file_sys/registered_cache.h"
 #include "core/file_sys/patch_manager.h"
-#include "core/file_sys/vfs/vfs_vector.h"
-#include "core/openpak/baas.h"
-#include "core/openpak/platform_titles.h"
 #include "core/file_sys/vfs/vfs.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_transfer_memory.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/hle_ipc.h"
@@ -38,27 +31,6 @@
 namespace Service::NS {
 
 namespace {
-
-FileSys::PatchManager::Metadata GetApplicationControlMetadata(Core::System& system,
-                                                              u64 application_id) {
-    auto metadata = FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, application_id);
-    if (metadata.first == nullptr && application_id != 0) {
-        // A title this machine does not have: ask the server to name it, as a console does (a
-        // friend's platform is one: the server serves it as a title of its own). Nothing here
-        // knows which ids the server uses. What came back last time answers now; the first ask
-        // is in the background and redraws the friend list when it lands.
-        if (auto nca = OpenPak::PlatformTitles::Cached(application_id); !nca.empty()) {
-            const FileSys::PatchManager pm{application_id, system.GetFileSystemController(),
-                                           system.GetContentProvider()};
-            metadata = pm.ParseControlNCA(
-                FileSys::NCA{std::make_shared<FileSys::VectorVfsFile>(std::move(nca))});
-        } else {
-            OpenPak::PlatformTitles::Prefetch(application_id,
-                                              [] { OpenPak::Baas::NotifyFriendListChanged(); });
-        }
-    }
-    return metadata;
-}
 
 void JPGToMemory(void* context, void* data, int size) {
     auto* buffer = static_cast<std::vector<u8>*>(context);
@@ -164,15 +136,13 @@ IReadOnlyApplicationControlDataInterface::IReadOnlyApplicationControlDataInterfa
         {0, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData>, "GetApplicationControlData"},
         {1, D<&IReadOnlyApplicationControlDataInterface::GetApplicationDesiredLanguage>, "GetApplicationDesiredLanguage"},
         {2, D<&IReadOnlyApplicationControlDataInterface::ConvertApplicationLanguageToLanguageCode>, "ConvertApplicationLanguageToLanguageCode"},
-        {3, D<&IReadOnlyApplicationControlDataInterface::ConvertLanguageCodeToApplicationLanguage>, "ConvertLanguageCodeToApplicationLanguage"},
-        {4, D<&IReadOnlyApplicationControlDataInterface::SelectApplicationDesiredLanguage>, "SelectApplicationDesiredLanguage"},
+        {3, nullptr, "ConvertLanguageCodeToApplicationLanguage"},
+        {4, nullptr, "SelectApplicationDesiredLanguage"},
         {5, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData2>, "GetApplicationControlData"},
         {10, &IReadOnlyApplicationControlDataInterface::ListApplicationIcon, "ListApplicationIcon"},
         {13, &IReadOnlyApplicationControlDataInterface::ListApplicationTitle, "ListApplicationTitle"},
         {19, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>, "GetApplicationControlData"},
-        {20, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData4>, "GetApplicationControlData4"}, //21.0.0+
         {23, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>, "GetApplicationControlData"}, //23.0.0+
-        {28, D<&IReadOnlyApplicationControlDataInterface::RequestApplicationControlDataDownload>, "RequestApplicationControlDataDownload"}, //23.0.0+
     };
     // clang-format on
 
@@ -187,7 +157,8 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData(
     LOG_INFO(Service_NS, "called with control_source={}, application_id={:016X}",
              application_control_source, application_id);
 
-    const auto control = GetApplicationControlMetadata(system, application_id);
+    const FileSys::PatchManager pm{application_id, system.GetFileSystemController(), system.GetContentProvider()};
+    const auto control = pm.GetControlMetadata();
     const auto size = out_buffer.size();
 
     const auto icon_size = control.second ? control.second->GetSize() : 0;
@@ -250,35 +221,6 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationDesiredLanguage(
     R_THROW(Service::NS::ResultApplicationLanguageNotFound);
 }
 
-// 4: the input is an array of nn::settings::LanguageCode (u64 each; myPage passes the languages an
-// invitation has messages in, "en-US" for Dinkum). The answer is the first language of the system
-// language's priority list that is among them, as an ApplicationLanguage like 1 answers. The input
-// is observed; the output type is inferred (with one candidate an index would be the same 0).
-Result IReadOnlyApplicationControlDataInterface::SelectApplicationDesiredLanguage(
-    Out<ApplicationLanguage> out_desired_language, InBuffer<BufferAttr_HipcMapAlias> candidates) {
-    std::vector<u64> codes(candidates.size() / sizeof(u64));
-    std::memcpy(codes.data(), candidates.data(), codes.size() * sizeof(u64));
-    LOG_WARNING(Service_NS,
-                "unknown contract: IReadOnlyApplicationControlDataInterface 4, {} candidate(s)",
-                codes.size());
-
-    const auto language_code =
-        Set::GetLanguageCodeFromIndex(static_cast<s32>(Settings::values.language_index.GetValue()));
-    const auto application_language = ConvertToApplicationLanguage(language_code);
-    R_UNLESS(application_language.has_value(), Service::NS::ResultApplicationLanguageNotFound);
-    const auto priority_list = GetApplicationLanguagePriorityList(*application_language);
-    R_UNLESS(priority_list != nullptr, Service::NS::ResultApplicationLanguageNotFound);
-
-    for (const auto lang : *priority_list) {
-        const auto code = ConvertToLanguageCode(lang);
-        if (code && std::find(codes.begin(), codes.end(), static_cast<u64>(*code)) != codes.end()) {
-            *out_desired_language = lang;
-            R_SUCCEED();
-        }
-    }
-    R_THROW(Service::NS::ResultApplicationLanguageNotFound);
-}
-
 Result IReadOnlyApplicationControlDataInterface::ConvertApplicationLanguageToLanguageCode(
     Out<u64> out_language_code, ApplicationLanguage application_language) {
     const auto language_code = ConvertToLanguageCode(application_language);
@@ -297,7 +239,9 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData2(
     LOG_INFO(Service_NS, "called with control_source={}, flags=({:02X},{:02X}), application_id={:016X}",
              application_control_source, flag1, flag2, application_id);
 
-    const auto control = GetApplicationControlMetadata(system, application_id);
+    const FileSys::PatchManager pm{application_id, system.GetFileSystemController(),
+                                   system.GetContentProvider()};
+    const auto control = pm.GetControlMetadata();
     const auto size = out_buffer.size();
 
     const auto nacp_size = sizeof(FileSys::RawNACP);
@@ -354,50 +298,6 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData2(
     R_SUCCEED();
 }
 
-Result IReadOnlyApplicationControlDataInterface::ConvertLanguageCodeToApplicationLanguage(
-    Out<ApplicationLanguage> out_application_language, u64 language_code) {
-    const auto application_language =
-        ConvertToApplicationLanguage(static_cast<Set::LanguageCode>(language_code));
-    if (application_language == std::nullopt) {
-        LOG_ERROR(Service_NS, "Language code not found! language_code={:#x}", language_code);
-        R_THROW(Service::NS::ResultApplicationLanguageNotFound);
-    }
-
-    *out_application_language = *application_language;
-    R_SUCCEED();
-}
-
-// 23.0.1 ns (handler 0x1805d4, impl 0x15e294): in {u8 flag, u64 application id}, no output. ns
-// queues a background download of that title's control data (name, icon) into its cache and
-// answers at once; only a full queue fails. qlaunch asks for every title whose control data and
-// icon it lacks (an account's titles right after "Importing a User") and ignores the answer.
-// Nintendo's control-data download is not reached from here, so nothing is queued; the name is
-// Harbor's (the firmware's is not known).
-Result IReadOnlyApplicationControlDataInterface::RequestApplicationControlDataDownload(
-    u8 flag, u64 application_id) {
-    LOG_UNKNOWN_CONTRACT(Service_NS,
-                         "IReadOnlyApplicationControlDataInterface 28 for {:016X}, flag {}: "
-                         "answered success, no control-data download queued (the flag's meaning "
-                         "is not established)",
-                         application_id, flag);
-    R_SUCCEED();
-}
-
-Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData4(
-    OutBuffer<BufferAttr_HipcMapAlias> out_buffer, Out<u32> out_flags_a, Out<u32> out_flags_b,
-    Out<u32> out_actual_size, GetApplicationControlData4Input input) {
-    // Unnamed (21.0.0+). overlayDisp calls it on a "friend is online" pop-up with the input of 19
-    // plus a trailing u32 (seen as 1) and a 0x14000 map buffer; answered as 19 (as the Ryujinx
-    // Harbor does).
-    LOG_WARNING(Service_NS,
-                "unknown contract: IReadOnlyApplicationControlDataInterface 20 for {:016X} "
-                "(source {}, flags {}/{}, extra {:#x}); answered as 19",
-                input.application_id, input.control_source, input.flag1, input.flag2, input.extra);
-    R_RETURN(GetApplicationControlData3(out_buffer, out_flags_a, out_flags_b, out_actual_size,
-                                        input.control_source, input.flag1, input.flag2,
-                                        input.application_id));
-}
-
 void IReadOnlyApplicationControlDataInterface::ListApplicationIcon(HLERequestContext& ctx) {
     LOG_WARNING(Service_NS, "(stubbed)");
     const auto app_ids_buffer = ctx.ReadBuffer();
@@ -415,7 +315,8 @@ void IReadOnlyApplicationControlDataInterface::ListApplicationIcon(HLERequestCon
         // [list of u64] - size of icons
         for (size_t i = 0; i < app_count; ++i) {
             const u64 app_id = app_ids_buffer[i];
-            if (const auto control = GetApplicationControlMetadata(system, app_id); control.second) {
+            const FileSys::PatchManager pm{app_id, system.GetFileSystemController(), system.GetContentProvider()};
+            if (const auto control = pm.GetControlMetadata(); control.second) {
                 u64 full_size = control.second->GetSize();
                 memory.WriteBlock(t_mem_address + out_length, &full_size, sizeof(u64));
             }
@@ -425,7 +326,8 @@ void IReadOnlyApplicationControlDataInterface::ListApplicationIcon(HLERequestCon
         // [list of raw icon data]
         for (size_t i = 0; i < app_count; ++i) {
             const u64 app_id = app_ids_buffer[i];
-            if (const auto control = GetApplicationControlMetadata(system, app_id); control.second) {
+            const FileSys::PatchManager pm{app_id, system.GetFileSystemController(), system.GetContentProvider()};
+            if (const auto control = pm.GetControlMetadata(); control.second) {
                 if (auto const full_size = control.second->GetSize(); full_size > 0) {
                     std::vector<u8> full_icon_data(full_size);
                     control.second->Read(full_icon_data.data(), full_size, 0);
@@ -462,7 +364,9 @@ void IReadOnlyApplicationControlDataInterface::ListApplicationTitle(HLERequestCo
         const auto t_mem_address = t_mem->GetSourceAddress();
         for (size_t i = 0; i < app_count; ++i) {
             const u64 app_id = application_ids[i];
-            const auto control = GetApplicationControlMetadata(system, app_id);
+            const FileSys::PatchManager pm{app_id, system.GetFileSystemController(),
+                                           system.GetContentProvider()};
+            const auto control = pm.GetControlMetadata();
             FileSys::LanguageEntry entry{};
             if (control.first != nullptr) {
                 entry = control.first->GetLanguageEntry();
@@ -482,7 +386,9 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData3(OutB
     LOG_INFO(Service_NS, "called with control_source={}, flags=({:02X},{:02X}), application_id={:016X}",
              application_control_source, flag1, flag2, application_id);
 
-    const auto control = GetApplicationControlMetadata(system, application_id);
+    const FileSys::PatchManager pm{application_id, system.GetFileSystemController(),
+                                   system.GetContentProvider()};
+    const auto control = pm.GetControlMetadata();
     const auto size = out_buffer.size();
 
     const auto nacp_size = sizeof(FileSys::RawNACP);

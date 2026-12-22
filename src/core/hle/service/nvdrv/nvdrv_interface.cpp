@@ -5,10 +5,6 @@
 // SPDX-FileCopyrightText: 2021 Skyline Team and Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <algorithm>
-#include <utility>
-#include <vector>
-
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
@@ -17,10 +13,9 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/service/ipc_helpers.h"
-#include "core/hle/service/nvdrv/nvdata.h"
+#include "common/nvnflinger/nvdata.h"
 #include "core/hle/service/nvdrv/nvdrv.h"
 #include "core/hle/service/nvdrv/nvdrv_interface.h"
-#include "video_core/gpu.h"
 
 namespace Service::Nvidia {
 
@@ -49,9 +44,6 @@ void NVDRV::Open(HLERequestContext& ctx) {
     }
 
     DeviceFD fd = nvdrv->Open(device_name, session_id);
-    if (fd != INVALID_NVDRV_FD) {
-        open_fds.push_back(fd);
-    }
 
     rb.Push<DeviceFD>(fd);
     rb.PushEnum(fd != INVALID_NVDRV_FD ? NvResult::Success : NvResult::FileOperationFailed);
@@ -156,7 +148,6 @@ void NVDRV::Close(HLERequestContext& ctx) {
     IPC::RequestParser rp{ctx};
     const auto fd = rp.Pop<DeviceFD>();
     const auto result = nvdrv->Close(fd);
-    std::erase(open_fds, fd);
 
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
@@ -276,32 +267,8 @@ NVDRV::NVDRV(Core::System& system_, std::shared_ptr<Module> nvdrv_, const char* 
 
 NVDRV::~NVDRV() {
     if (is_initialized) {
-        LOG_INFO(Service_NVDRV, "{} client closed: nvcore session {}, {} device files left open",
-                 GetServiceName(), session_id.id, open_fds.size());
-    }
-    // Teardown in the order nvservices and the GPU driver use when a client process exits:
-    // first its channels (the GPU stops running its work), then the GPU caches over its memory,
-    // then its address spaces and remaining files, and last its memory mappings and process.
-    std::ranges::stable_partition(open_fds, [this](DeviceFD fd) { return nvdrv->IsChannel(fd); });
-    auto fd_it = open_fds.begin();
-    for (; fd_it != open_fds.end() && nvdrv->IsChannel(*fd_it); ++fd_it) {
-        nvdrv->Close(*fd_it);
-    }
-    std::vector<std::pair<DAddr, u64>> released_regions;
-    if (is_initialized) {
-        released_regions = nvdrv->GetContainer().GetRegionsReleasedOnClose(session_id);
-        if (!released_regions.empty()) {
-            system.GPU().ReleaseRegions(released_regions);
-        }
-    }
-    for (; fd_it != open_fds.end(); ++fd_it) {
-        nvdrv->Close(*fd_it);
-    }
-    if (is_initialized) {
         auto& container = nvdrv->GetContainer();
         container.CloseSession(session_id);
-        LOG_INFO(Service_NVDRV, "{} client closed: nvcore session {} released ({} memory regions)",
-                 GetServiceName(), session_id.id, released_regions.size());
     }
 }
 

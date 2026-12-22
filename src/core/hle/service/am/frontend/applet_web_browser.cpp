@@ -9,7 +9,6 @@
 #include "common/fs/file.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
-#include "common/redact.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/string_util.h"
@@ -23,7 +22,7 @@
 #include "core/file_sys/system_archive/system_archive.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/frontend/applets/web_browser.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/am/frontend/applet_web_browser.h"
 #include "core/hle/service/am/service/storage.h"
@@ -320,7 +319,7 @@ void WebBrowser::Execute() {
     }
 
     if (Settings::values.disable_web_applet) {
-        LOG_WARNING(Service_AM, "web applet disabled in the settings; closed. shim_kind={}",
+        LOG_WARNING(Service_AM, "(STUBBED) called, Web Browser Applet is disabled. shim_kind={}",
                     web_arg_header.shim_kind);
         WebBrowserExit(WebExitReason::EndButtonPressed);
         return;
@@ -360,7 +359,7 @@ void WebBrowser::Execute() {
 
 void WebBrowser::ExtractOfflineRomFS() {
     LOG_DEBUG(Service_AM, "Extracting RomFS to {}",
-              Common::RedactPath(Common::FS::PathToUTF8String(offline_cache_dir)));
+              Common::FS::PathToUTF8String(offline_cache_dir));
 
     const auto extracted_romfs_dir = FileSys::ExtractRomFS(offline_romfs);
 
@@ -378,7 +377,7 @@ void WebBrowser::WebBrowserExit(WebExitReason exit_reason, std::string last_url)
 
     // https://switchbrew.org/wiki/Internet_Browser#TLVs
     if (use_tlv_output) {
-        LOG_DEBUG(Service_AM, "Using TLV output: exit_reason={}, last_url={}, last_url_size={}", exit_reason, Common::RedactUrl(last_url), last_url.size());
+        LOG_DEBUG(Service_AM, "Using TLV output: exit_reason={}, last_url={}, last_url_size={}", exit_reason, last_url, last_url.size());
 
         // storage size for TLVs is 0x2000 bytes (as per switchbrew documentation)
         constexpr size_t TLV_STORAGE_SIZE = 0x2000;
@@ -463,9 +462,8 @@ void WebBrowser::WebBrowserExit(WebExitReason exit_reason, std::string last_url)
                 (std::min)(last_url.size(), web_common_return_value.last_url.size()));
     web_common_return_value.last_url_size = last_url.size();
 
-    // The last URL can be the sign-in callback with its code and state: the host only.
     LOG_DEBUG(Service_AM, "WebCommonReturnValue: exit_reason={}, last_url={}, last_url_size={}",
-              exit_reason, Common::RedactUrl(last_url), last_url.size());
+              exit_reason, last_url, last_url.size());
 
     complete = true;
     std::vector<u8> out_data(sizeof(WebCommonReturnValue));
@@ -530,11 +528,11 @@ void WebBrowser::InitializeOffline() {
     };
 
     offline_cache_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) /
-                        fmt::format("offline_web_applet_{}/{:016X}",
+                        std::format("offline_web_applet_{}/{:016X}",
                                     RESOURCE_TYPES[static_cast<u32>(document_kind) - 1], title_id);
 
     offline_document = Common::FS::ConcatPathSafe(
-        offline_cache_dir, fmt::format("{}/{}", additional_paths, document_path));
+        offline_cache_dir, std::format("{}/{}", additional_paths, document_path));
 }
 
 void WebBrowser::InitializeShare() {}
@@ -551,12 +549,12 @@ void WebBrowser::InitializeWifi() {}
 void WebBrowser::InitializeLobby() {}
 
 void WebBrowser::ExecuteShop() {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "web applet shop shim: no host frontend; closed as by the end button");
+    LOG_WARNING(Service_AM, "(STUBBED) called, Shop Applet is not implemented");
     WebBrowserExit(WebExitReason::EndButtonPressed);
 }
 
 void WebBrowser::ExecuteLogin() {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "web applet login shim: no host frontend; closed as by the end button");
+    LOG_WARNING(Service_AM, "(STUBBED) called, Login Applet is not implemented");
     WebBrowserExit(WebExitReason::EndButtonPressed);
 }
 
@@ -584,7 +582,7 @@ void WebBrowser::ExecuteOffline() {
     }
 
     LOG_INFO(Service_AM, "Opening offline document at {}",
-             Common::RedactPath(Common::FS::PathToUTF8String(offline_document)));
+             Common::FS::PathToUTF8String(offline_document));
 
     frontend.OpenLocalWebPage(
         Common::FS::PathToUTF8String(offline_document), [this] { ExtractOfflineRomFS(); },
@@ -594,12 +592,12 @@ void WebBrowser::ExecuteOffline() {
 }
 
 void WebBrowser::ExecuteShare() {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "web applet share shim: no host frontend; closed as by the end button");
+    LOG_WARNING(Service_AM, "(STUBBED) called, Share Applet is not implemented");
     WebBrowserExit(WebExitReason::EndButtonPressed);
 }
 
 void WebBrowser::ExecuteWeb() {
-    LOG_INFO(Service_AM, "Opening external URL at {}", Common::RedactUrl(external_url));
+    LOG_INFO(Service_AM, "Opening external URL at {}", external_url);
     frontend.OpenExternalWebPage(external_url, [this](WebExitReason exit_reason, std::string last_url) {
         // Offline and web applets must be explicitly exited from because they respect exit state
         // Unlike the other web stuffs
@@ -611,19 +609,19 @@ void WebBrowser::ExecuteWeb() {
 }
 
 void WebBrowser::ExecuteWifi() {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "web applet wifi shim: no host frontend; closed as by the end button");
+    LOG_WARNING(Service_AM, "(STUBBED) called, Wifi Applet is not implemented");
     WebBrowserExit(WebExitReason::EndButtonPressed);
 }
 
 void WebBrowser::ExecuteLobby() {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "web applet lobby shim: no host frontend; closed as by the end button");
+    LOG_WARNING(Service_AM, "(STUBBED) called, Lobby Applet is not implemented");
     WebBrowserExit(WebExitReason::EndButtonPressed);
 }
 
 void WebBrowser::InitializeLhub() {}
 
 void WebBrowser::ExecuteLhub() {
-    LOG_UNKNOWN_CONTRACT(Service_AM, "web applet lhub shim: no host frontend; closed as by the end button");
+    LOG_INFO(Service_AM, "(STUBBED) called, Lhub Applet is not implemented");
     WebBrowserExit(WebExitReason::EndButtonPressed);
 }
 

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -14,7 +15,6 @@
 #include "core/hle/service/server_manager.h"
 #include "core/internal_network/network.h"
 #include "core/internal_network/network_interface.h"
-#include "core/online_speed_lock.h"
 #include "network/network.h"
 
 // This is defined by synchapi.h and conflicts with ServiceContext::CreateEvent
@@ -68,14 +68,12 @@ IUserLocalCommunicationService::IUserLocalCommunicationService(Core::System& sys
 }
 
 IUserLocalCommunicationService::~IUserLocalCommunicationService() {
-    HoldSpeedLock(false);
     if (is_initialized) {
         if (auto room_member = Network::GetRoomMember().lock()) {
             room_member->Unbind(ldn_packet_received);
         }
     }
 
-    lan_discovery.Finalize();
     service_context.CloseEvent(state_change_event);
 }
 
@@ -108,8 +106,12 @@ Result IUserLocalCommunicationService::GetIpv4Address(Out<Ipv4Address> out_curre
     *out_current_address = {Network::TranslateIPv4(network_interface->ip_address)};
     *out_subnet_mask = {Network::TranslateIPv4(network_interface->subnet_mask)};
 
-    // Keep this consistent with the transport selected at Initialize.
-    *out_current_address = lan_discovery.GetLocalAddress();
+    // When we're connected to a room, spoof the hosts IP address
+    if (auto room_member = Network::GetRoomMember().lock()) {
+        if (room_member->IsConnected()) {
+            *out_current_address = room_member->GetFakeIpAddress();
+        }
+    }
 
     std::reverse(std::begin(*out_current_address), std::end(*out_current_address)); // ntohl
     std::reverse(std::begin(*out_subnet_mask), std::end(*out_subnet_mask));         // ntohl
@@ -208,19 +210,14 @@ Result IUserLocalCommunicationService::OpenAccessPoint() {
 Result IUserLocalCommunicationService::CloseAccessPoint() {
     LOG_INFO(Service_LDN, "called");
 
-    const Result result = lan_discovery.CloseAccessPoint();
-    UpdateSpeedLock();
-    R_RETURN(result);
+    R_RETURN(lan_discovery.CloseAccessPoint());
 }
 
 Result IUserLocalCommunicationService::CreateNetwork(const CreateNetworkConfig& create_config) {
     LOG_INFO(Service_LDN, "called");
 
-    const Result result =
-        lan_discovery.CreateNetwork(create_config.security_config, create_config.user_config,
-                                    create_config.network_config);
-    UpdateSpeedLock();
-    R_RETURN(result);
+    R_RETURN(lan_discovery.CreateNetwork(create_config.security_config, create_config.user_config,
+                                         create_config.network_config));
 }
 
 Result IUserLocalCommunicationService::CreateNetworkPrivate(
@@ -228,19 +225,14 @@ Result IUserLocalCommunicationService::CreateNetworkPrivate(
     InArray<AddressEntry, BufferAttr_HipcPointer> address_list) {
     LOG_INFO(Service_LDN, "called");
 
-    const Result result =
-        lan_discovery.CreateNetwork(create_config.security_config, create_config.user_config,
-                                    create_config.network_config);
-    UpdateSpeedLock();
-    R_RETURN(result);
+    R_RETURN(lan_discovery.CreateNetwork(create_config.security_config, create_config.user_config,
+                                         create_config.network_config));
 }
 
 Result IUserLocalCommunicationService::DestroyNetwork() {
     LOG_INFO(Service_LDN, "called");
 
-    const Result result = lan_discovery.DestroyNetwork();
-    UpdateSpeedLock();
-    R_RETURN(result);
+    R_RETURN(lan_discovery.DestroyNetwork());
 }
 
 Result IUserLocalCommunicationService::SetAdvertiseData(
@@ -269,9 +261,7 @@ Result IUserLocalCommunicationService::OpenStation() {
 Result IUserLocalCommunicationService::CloseStation() {
     LOG_INFO(Service_LDN, "called");
 
-    const Result result = lan_discovery.CloseStation();
-    UpdateSpeedLock();
-    R_RETURN(result);
+    R_RETURN(lan_discovery.CloseStation());
 }
 
 Result IUserLocalCommunicationService::Connect(
@@ -283,19 +273,14 @@ Result IUserLocalCommunicationService::Connect(
              connect_data.security_config.passphrase_size,
              connect_data.security_config.security_mode, connect_data.local_communication_version);
 
-    const Result result =
-        lan_discovery.Connect(*network_info, connect_data.user_config,
-                              static_cast<u16>(connect_data.local_communication_version));
-    UpdateSpeedLock();
-    R_RETURN(result);
+    R_RETURN(lan_discovery.Connect(*network_info, connect_data.user_config,
+                                   static_cast<u16>(connect_data.local_communication_version)));
 }
 
 Result IUserLocalCommunicationService::Disconnect() {
     LOG_INFO(Service_LDN, "called");
 
-    const Result result = lan_discovery.Disconnect();
-    UpdateSpeedLock();
-    R_RETURN(result);
+    R_RETURN(lan_discovery.Disconnect());
 }
 
 Result IUserLocalCommunicationService::Initialize(ClientProcessId aruid) {
@@ -304,12 +289,15 @@ Result IUserLocalCommunicationService::Initialize(ClientProcessId aruid) {
     const auto network_interface = Network::GetSelectedNetworkInterface();
     R_UNLESS(network_interface, ResultAirplaneModeEnabled);
 
-    R_TRY(lan_discovery.Initialize([&]() { OnEventFired(); }));
     if (auto room_member = Network::GetRoomMember().lock()) {
         ldn_packet_received = room_member->BindOnLdnPacketReceived(
             [this](const Network::LDNPacket& packet) { OnLDNPacketReceived(packet); });
+    } else {
+        LOG_ERROR(Service_LDN, "Couldn't bind callback!");
+        R_RETURN(ResultAirplaneModeEnabled);
     }
 
+    lan_discovery.Initialize([&]() { OnEventFired(); });
     is_initialized = true;
     R_SUCCEED();
 }
@@ -322,9 +310,7 @@ Result IUserLocalCommunicationService::Finalize() {
 
     is_initialized = false;
 
-    const Result result = lan_discovery.Finalize();
-    UpdateSpeedLock();
-    R_RETURN(result);
+    R_RETURN(lan_discovery.Finalize());
 }
 
 Result IUserLocalCommunicationService::Initialize2(u32 version, ClientProcessId process_id) {
@@ -337,28 +323,7 @@ void IUserLocalCommunicationService::OnLDNPacketReceived(const Network::LDNPacke
 }
 
 void IUserLocalCommunicationService::OnEventFired() {
-    UpdateSpeedLock();
     state_change_event->Signal(system.Kernel());
-}
-
-// [Harbor] Local wireless play holds the guest at real time while a network is up, like online
-// play does (core/online_speed_lock.h).
-void IUserLocalCommunicationService::UpdateSpeedLock() {
-    const auto state = lan_discovery.GetState();
-    HoldSpeedLock(state == State::AccessPointCreated || state == State::StationConnected);
-}
-
-void IUserLocalCommunicationService::HoldSpeedLock(bool hold) {
-    std::scoped_lock lk{speed_lock_mutex};
-    if (hold == speed_lock_held) {
-        return;
-    }
-    speed_lock_held = hold;
-    if (hold) {
-        speed_lock_ticket = Core::OnlineSpeedLock::Acquire("local wireless");
-    } else {
-        Core::OnlineSpeedLock::Release("local wireless", speed_lock_ticket);
-    }
 }
 
 } // namespace Service::LDN

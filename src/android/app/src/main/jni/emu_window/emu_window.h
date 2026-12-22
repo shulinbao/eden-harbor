@@ -11,8 +11,8 @@
 #include <memory>
 #include <span>
 
-#include "core/frontend/emu_window.h"
-#include "core/frontend/graphics_context.h"
+#include "common/frontend/emu_window.h"
+#include "common/frontend/graphics_context.h"
 #include "input_common/main.h"
 
 struct ANativeWindow;
@@ -36,7 +36,8 @@ class EmuWindow_Android final : public Core::Frontend::EmuWindow {
 
 public:
     EmuWindow_Android(ANativeWindow* surface,
-                      std::shared_ptr<Common::DynamicLibrary> driver_library);
+                      std::shared_ptr<Common::DynamicLibrary> driver_library,
+                      bool is_aux = false);
 
     ~EmuWindow_Android() = default;
 
@@ -66,6 +67,7 @@ private:
 
     float m_window_width{};
     float m_window_height{};
+    bool m_is_aux{};
 
     std::shared_ptr<Common::DynamicLibrary> m_driver_library;
 

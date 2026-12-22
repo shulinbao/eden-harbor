@@ -7,7 +7,6 @@
 #pragma once
 
 #include <cstddef>
-#include <functional>
 #include <memory>
 #include <utility>
 
@@ -25,7 +24,7 @@
 #include <qobjectdefs.h>
 
 #include "common/common_types.h"
-#include "core/frontend/emu_window.h"
+#include "common/frontend/emu_window.h"
 
 class MainWindow;
 class QCamera;
@@ -117,8 +116,7 @@ public:
 
     bool IsLoadingComplete() const;
 
-    /// `done` (optional) is called with whether the PNG was written.
-    void CaptureScreenshot(const QString& screenshot_path, std::function<void(bool)> done = {});
+    void CaptureScreenshot(const QString& screenshot_path);
 
     /**
      * Instructs the window to re-launch the application using the specified program_index.

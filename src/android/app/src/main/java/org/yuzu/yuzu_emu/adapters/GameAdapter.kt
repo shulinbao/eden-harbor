@@ -30,6 +30,7 @@ import org.yuzu.yuzu_emu.databinding.CardGameCarouselBinding
 import org.yuzu.yuzu_emu.model.Game
 import org.yuzu.yuzu_emu.model.GamesViewModel
 import org.yuzu.yuzu_emu.utils.GameIconUtils
+import org.yuzu.yuzu_emu.utils.GameMetadata
 import org.yuzu.yuzu_emu.utils.ViewUtils.marquee
 import org.yuzu.yuzu_emu.viewholder.AbstractViewHolder
 import androidx.core.net.toUri
@@ -51,6 +52,43 @@ class GameAdapter(private val activity: AppCompatActivity) :
     }
 
     private var viewType = 0
+
+    // [OpenPak] lowercase 16-digit hex title id -> players currently online, refreshed from
+    // openpak.org/api/v1/status (see GamesFragment.fetchOpenPakOnlineCounts).
+    private var onlineCounts: Map<String, Int> = emptyMap()
+
+    fun setOnlineCounts(counts: Map<String, Int>) {
+        if (counts != onlineCounts) {
+            onlineCounts = counts
+            notifyDataSetChanged()
+        }
+    }
+
+    // [OpenPak] lowercase 16-digit hex title ids supported by OpenPak (console "Switch"),
+    // fetched from openpak.org/api/v1/titles (see GamesFragment.fetchOpenPakTitles).
+    private var supportedTitles: Set<String> = emptySet()
+
+    fun setSupportedTitles(titles: Set<String>) {
+        if (titles != supportedTitles) {
+            supportedTitles = titles
+            notifyDataSetChanged()
+        }
+    }
+
+    // [OpenPak] per-title aauth verdict, cached so the list does not re-ask the server per bind.
+    // Key = "16hex-title-id:08x-cnmt-version"; value = NativeLibrary.OPENPAK_VERSION_* (ok /
+    // update required / error). A missing key means "not checked yet".
+    private val versionStates = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val versionChecksInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    // Eden Duo: companion badges on the cards (DualScreenBadges).
+    val dualScreenBadges = org.yuzu.yuzu_emu.duo.DualScreenBadges(this, activity)
+
+    override fun onBindViewHolder(holder: GameViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (!dualScreenBadges.bindPayload(holder.binding.root, position, payloads)) {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
 
     fun setViewType(type: Int) {
         viewType = type
@@ -147,6 +185,89 @@ class GameAdapter(private val activity: AppCompatActivity) :
         private val viewType: Int
     ) : AbstractViewHolder<Game>(binding) {
 
+        // [OpenPak] The authoritative "is this version accepted" signal is aauth, not a hardcoded
+        // version table: POST /v5/application_auth_token answers 400
+        // {"errors":[{"code":"0111"}]} ("application update is required") when the version is
+        // behind. The verdict is resolved asynchronously (network) and cached per
+        // (program id + CNMT version) in versionStates.
+
+        private fun displayTitle(model: Game): CharSequence {
+            val base = model.title.replace("[\\t\\n\\r]+".toRegex(), " ")
+            val id = (model.programId.toLongOrNull() ?: 0L).toString(16).padStart(16, '0')
+
+            // Not in the OpenPak Switch catalog: show only the "unsupported" yellow badge.
+            if (id !in supportedTitles) {
+                val badge = "\u26A0 " + binding.root.context.getString(R.string.openpak_badge_unsupported)
+                val text = android.text.SpannableStringBuilder(base).append("  ").append(badge)
+                text.setSpan(
+                    android.text.style.ForegroundColorSpan(0xFFFF9800.toInt()),
+                    text.length - badge.length,
+                    text.length,
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                return text
+            }
+
+            val count = onlineCounts[id] ?: 0
+            val text = android.text.SpannableStringBuilder(base)
+
+            // Yellow "version wrong" badge: only once aauth has answered 0111 for the game's CNMT
+            // version. It coexists with the green online badge below (as in DEN).
+            if (resolveVersionState(model, id) == NativeLibrary.OPENPAK_VERSION_UPDATE_REQUIRED) {
+                val badge = "\u26A0 " + binding.root.context.getString(R.string.openpak_badge_version_wrong)
+                val start = text.length + 2
+                text.append("  ").append(badge)
+                text.setSpan(
+                    android.text.style.ForegroundColorSpan(0xFFFF9800.toInt()),
+                    start,
+                    start + badge.length,
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            if (count > 0) {
+                val badge = "\u2022 " + binding.root.context.getString(R.string.openpak_badge_online, count)
+                val start = text.length + 2
+                text.append("  ").append(badge)
+                text.setSpan(
+                    android.text.style.ForegroundColorSpan(0xFF4CAF50.toInt()),
+                    start,
+                    start + badge.length,
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            return text
+        }
+
+        /// Returns the cached aauth verdict for this game, kicking off the (network) check on a
+        /// background thread the first time. Never blocks; an unchecked game returns
+        /// [NativeLibrary.OPENPAK_VERSION_OK] so no yellow badge shows until the answer lands.
+        private fun resolveVersionState(model: Game, id: String): Int {
+            val cnmt = GameMetadata.getTitleVersion(model.path)
+            // A CNMT version of 0 is a real "base game with no update" case (e.g. Big Brain
+            // Academy v0) that aauth answers 0111 for — so do NOT skip it. Only skip when the
+            // title is clearly not a real game (no valid program id).
+            if (cnmt <= 0L && (id.isEmpty() || id.all { it == '0' })) {
+                return NativeLibrary.OPENPAK_VERSION_OK
+            }
+            val versionHex = "%08x".format(cnmt and 0xFFFFFFFFL)
+            val key = "$id:$versionHex"
+            versionStates[key]?.let { return it }
+
+            if (versionChecksInFlight.add(key)) {
+                Thread {
+                    val result = try {
+                        NativeLibrary.openPakCheckVersion(id, versionHex)
+                    } catch (e: Exception) {
+                        NativeLibrary.OPENPAK_VERSION_ERROR
+                    }
+                    versionStates[key] = result
+                    versionChecksInFlight.remove(key)
+                    activity.runOnUiThread { notifyDataSetChanged() }
+                }.start()
+            }
+            return NativeLibrary.OPENPAK_VERSION_OK
+        }
+
         override fun bind(model: Game) {
             when (viewType) {
                 VIEW_TYPE_LIST -> bindListView(model)
@@ -154,6 +275,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 VIEW_TYPE_CAROUSEL -> bindCarouselView(model)
                 VIEW_TYPE_GRID_COMPACT -> bindGridCompactView(model)
             }
+            dualScreenBadges.bind(binding.root, model)
         }
 
         private fun bindListView(model: Game) {
@@ -162,7 +284,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             listBinding.imageGameScreen.scaleType = ImageView.ScaleType.CENTER_CROP
             GameIconUtils.loadGameIcon(model, listBinding.imageGameScreen)
 
-            listBinding.textGameTitle.text = model.title.replace("[\\t\\n\\r]+".toRegex(), " ")
+            listBinding.textGameTitle.text = displayTitle(model)
             listBinding.textGameDeveloper.text = model.developer
 
             listBinding.textGameTitle.marquee()
@@ -180,7 +302,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             gridBinding.imageGameScreen.scaleType = ImageView.ScaleType.CENTER_CROP
             GameIconUtils.loadGameIcon(model, gridBinding.imageGameScreen)
 
-            gridBinding.textGameTitle.text = model.title.replace("[\\t\\n\\r]+".toRegex(), " ")
+            gridBinding.textGameTitle.text = displayTitle(model)
 
             gridBinding.textGameTitle.marquee()
             gridBinding.cardGameGrid.setOnClickListener { onClick(model) }
@@ -197,7 +319,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             gridCompactBinding.imageGameScreenCompact.scaleType = ImageView.ScaleType.CENTER_CROP
             GameIconUtils.loadGameIcon(model, gridCompactBinding.imageGameScreenCompact)
 
-            gridCompactBinding.textGameTitleCompact.text = model.title.replace("[\\t\\n\\r]+".toRegex(), " ")
+            gridCompactBinding.textGameTitleCompact.text = displayTitle(model)
 
             gridCompactBinding.textGameTitleCompact.marquee()
             gridCompactBinding.cardGameGridCompact.setOnClickListener { onClick(model) }
@@ -214,7 +336,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             carouselBinding.imageGameScreen.scaleType = ImageView.ScaleType.CENTER_CROP
             GameIconUtils.loadGameIcon(model, carouselBinding.imageGameScreen)
 
-            carouselBinding.textGameTitle.text = model.title.replace("[\\t\\n\\r]+".toRegex(), " ")
+            carouselBinding.textGameTitle.text = displayTitle(model)
             carouselBinding.textGameTitle.marquee()
             carouselBinding.cardGameCarousel.setOnClickListener { onClick(model) }
             carouselBinding.cardGameCarousel.setOnLongClickListener { onLongClick(model) }

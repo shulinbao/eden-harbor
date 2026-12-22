@@ -8,14 +8,13 @@
 #include "core/hle/service/caps/caps_a.h"
 #include "core/hle/service/caps/caps_c.h"
 #include "core/hle/service/caps/caps_manager.h"
-#include "core/hle/service/caps/caps_overlay_screenshot.h"
 #include "core/hle/service/caps/caps_sc.h"
 #include "core/hle/service/caps/caps_ss.h"
 #include "core/hle/service/caps/caps_su.h"
 #include "core/hle/service/caps/caps_u.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
-#include "frontend_common/firmware_manager.h"
+#include "core/hle/service/set/system_settings_server.h"
 
 namespace Service::Capture {
 
@@ -36,7 +35,6 @@ public:
 void LoopProcess(Core::System& system) {
     auto server_manager = std::make_unique<ServerManager>(system);
     auto album_manager = std::make_shared<AlbumManager>(system);
-    SetOverlayScreenShotAlbum(album_manager);
 
     server_manager->RegisterNamedService("caps:a", std::make_shared<IAlbumAccessorService>(system, album_manager));
     server_manager->RegisterNamedService("caps:c", std::make_shared<IAlbumControlService>(system, album_manager));
@@ -45,7 +43,7 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("caps:sc", std::make_shared<IScreenShotControlService>(system));
     server_manager->RegisterNamedService("caps:su", std::make_shared<IScreenShotApplicationService>(system, album_manager));
     // +4.0.0
-    if (FirmwareManager::GetFirmwareVersion(system).first.major >= 4) {
+    if (Service::Set::GetInstalledFirmwareVersion(system).first.major >= 4) {
         server_manager->RegisterNamedService("caps:dc", std::make_shared<IDecoderControlService>(system));
     }
     ServerManager::RunServer(std::move(server_manager));

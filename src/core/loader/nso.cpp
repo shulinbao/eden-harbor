@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -24,8 +25,8 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/loader/nso.h"
-#include "core/loader/pico_park.h"
 #include "core/memory.h"
+#include "core/mods/mod_load_plan.h"
 
 #ifdef HAS_NCE
 #include "core/arm/nce/patcher.h"
@@ -69,15 +70,42 @@ FileType AppLoader_NSO::IdentifyType(const FileSys::VirtualFile& in_file) {
     return FileType::NSO;
 }
 
-std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::System& system, const FileSys::VfsFile& nso_file, VAddr load_base, bool should_pass_arguments, bool load_into_process, std::optional<FileSys::PatchManager> pm, std::vector<Core::NCE::Patcher>* patches, s32 patch_index) {
+std::optional<std::string> AppLoader_NSO::LoadPlanTargetModule(Core::System& system,
+                                                               u64 title_id) {
+    return Core::Mods::LoadPlanTargetModule(system, title_id);
+}
+
+u64 AppLoader_NSO::PeekLoadPlanMailboxSize(Core::System& system, const FileSys::VfsFile& nso_file,
+                                           u64 title_id) {
+    NSOHeader nso_header{};
+    if (nso_file.GetSize() < sizeof(NSOHeader) ||
+        sizeof(NSOHeader) != nso_file.ReadObject(&nso_header) ||
+        nso_header.magic != Common::MakeMagic('N', 'S', 'O', '0')) {
+        return 0;
+    }
+    Core::Mods::LoadPlanLayout layout;
+    for (size_t i = 0; i < layout.segments.size(); ++i) {
+        layout.segments[i] = {nso_header.segments[i].location, nso_header.segments[i].size};
+    }
+    layout.bss_size = nso_header.segments[2].bss_size;
+    const auto discovery = Core::Mods::DiscoverModLoadPlan(system, title_id, nso_header.build_id,
+                                                           nso_file.GetName(), layout);
+    return discovery.plan ? discovery.plan->MailboxSize() : 0;
+}
+
+std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::System& system,
+                                               const FileSys::VfsFile& nso_file, VAddr load_base,
+                                               bool should_pass_arguments, bool load_into_process,
+                                               std::optional<FileSys::PatchManager> pm,
+                                               std::vector<Core::NCE::Patcher>* patches,
+                                               s32 patch_index, std::optional<u64> title_id,
+                                               DualScreenMailboxSlot* mailbox_slot) {
     if (nso_file.GetSize() < sizeof(NSOHeader))
         return std::nullopt;
     NSOHeader nso_header{};
     if (sizeof(NSOHeader) != nso_file.ReadObject(&nso_header))
         return std::nullopt;
     if (nso_header.magic != Common::MakeMagic('N', 'S', 'O', '0'))
-        return std::nullopt;
-    if (nso_header.segments.empty())
         return std::nullopt;
 
     // Allocate some space at the beginning if we are patching in PreText mode.
@@ -157,14 +185,30 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
 
     codeset.DataSegment().size += nso_header.segments[2].bss_size;
     u32 image_size = PageAlignSize(u32(codeset.memory.size()) + nso_header.segments[2].bss_size);
+    codeset.memory.resize(image_size);
 
-    // The BSS (and the page alignment after it) stays out of the host image as a zero range: it
-    // is zero in the process's freshly cleared code pages already. Materialised it was a host
-    // vector as large as the BSS, zero-filled on both the layout and the load pass and then
-    // copied into guest memory; Don't Starve Together's 3.1 GiB BSS took the process past 8 GiB
-    // resident while its main module loaded and the phone's low-memory killer ended it.
-    codeset.zero_offset = codeset.memory.size();
-    codeset.zero_size = image_size - codeset.memory.size();
+    const bool mailbox_host =
+        mailbox_slot && mailbox_slot->size != 0 && nso_file.GetName() == mailbox_slot->host;
+    if (mailbox_host) {
+        if (mailbox_slot->size > std::numeric_limits<u32>::max() - image_size) {
+            LOG_ERROR(Loader, "Dual-screen mailbox is too large for {}", nso_file.GetName());
+            return std::nullopt;
+        }
+        if (!load_into_process) {
+            // Relative to this module: under NCE the layout pass spaces modules differently from
+            // the load pass, so the loader turns it into an address itself.
+            mailbox_slot->layout_end = image_size;
+        } else if (mailbox_slot->address != load_base + image_size) {
+            LOG_ERROR(Loader, "Dual-screen mailbox moved: planned {:#x}, {} ends at {:#x}",
+                      mailbox_slot->address, nso_file.GetName(), load_base + image_size);
+            return std::nullopt;
+        }
+        // Data segment and image end are page aligned here, so the mailbox starts on a page.
+        codeset.DataSegment().size = image_size - static_cast<u32>(GetInteger(codeset.DataSegment().addr));
+        codeset.memory.resize(image_size + mailbox_slot->size);
+        codeset.DataSegment().size += static_cast<u32>(mailbox_slot->size);
+        image_size += static_cast<u32>(mailbox_slot->size);
+    }
 
     for (std::size_t i = 0; i < nso_header.segments.size(); ++i) {
         codeset.segments[i].size = PageAlignSize(codeset.segments[i].size);
@@ -173,10 +217,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
     // Apply patches if necessary
     const auto name = nso_file.GetName();
     if (pm && (pm->HasNSOPatch(nso_header.build_id, name) || Settings::values.dump_nso)) {
-        // IPS patches and NSO dumps see the whole image, BSS included, as before.
-        codeset.memory.resize(image_size);
-        codeset.zero_offset = 0;
-        codeset.zero_size = 0;
         std::span<u8> patchable_section(codeset.memory.data() + module_start, codeset.memory.size() - module_start);
         std::vector<u8> pi_header(sizeof(NSOHeader) + patchable_section.size());
         std::memcpy(pi_header.data(), &nso_header, sizeof(NSOHeader));
@@ -188,15 +228,115 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         std::copy(pi_header.begin() + sizeof(NSOHeader), pi_header.end(), patchable_section.data());
     }
 
-    // Run after user mods and before either CPU backend sees the module. The network
-    // profile may still be loading here, especially on direct game launches.
-    if (pm && load_into_process) {
-        const auto& text = nso_header.segments[0];
-        auto image = std::span<u8>{codeset.memory}.subspan(module_start);
-        if (text.location <= image.size() && text.size <= image.size() - text.location &&
-            FixPicoParkSearchTimer(pm->GetTitleID(), name, image.subspan(text.location, text.size))) {
-            LOG_INFO(Loader, "PICO PARK: reset private lobby timer on each search");
+    // OpenPak: swap the RSA-4096 public-key PEM a target title pins for /entitlements/nintendo
+    // RS256 JWT verification (fixes 2-BC6TA-0005 for Minecraft Dungeons and Minecraft Dungeons II).
+    // The key may live in any segment (text/rodata/data) of any module, so every segment of every
+    // loaded NSO is scanned and the loader decides from content, not a hardcoded offset. Runs only
+    // on the load pass (pm is present); the base or update NSO whichever is effective gets searched
+    // by content.
+    if (pm) {
+        const auto make_segment = [&](size_t i) -> std::span<u8> {
+            const size_t seg_offset = module_start + nso_header.segments[i].location;
+            const size_t seg_size = nso_header.segments[i].size;
+            if (seg_offset <= codeset.memory.size() &&
+                seg_size <= codeset.memory.size() - seg_offset) {
+                return std::span<u8>{codeset.memory}.subspan(seg_offset, seg_size);
+            }
+            return {};
+        };
+        pm->ApplyOpenPakEntitlementsKey(make_segment(0), make_segment(1), make_segment(2), name);
+    }
+
+    std::optional<Core::Mods::ModLoadPlan> load_plan;
+    VAddr mailbox_address{};
+    // Set when the plan's bytes do not match the loaded executable (another game version, or an
+    // ExeFS patch that changes the same code). Its pages stay reserved so this pass keeps the
+    // layout pass's addresses, but nothing is written and no mailbox is published.
+    bool plan_skipped = false;
+    std::string plan_package;
+    std::string plan_build;
+    const auto skip_plan = [&](std::string_view reason) {
+        LOG_WARNING(Loader,
+                    "Dual-screen package '{}' load plan not applied to {} (build {}): {}. "
+                    "Starting the game without it; companion guest actions are off",
+                    plan_package, name, plan_build, reason);
+        plan_skipped = true;
+    };
+    if (title_id) {
+        Core::Mods::LoadPlanLayout layout;
+        for (size_t i = 0; i < layout.segments.size(); ++i) {
+            layout.segments[i] = {nso_header.segments[i].location, nso_header.segments[i].size};
         }
+        layout.bss_size = nso_header.segments[2].bss_size;
+        auto discovery =
+            Core::Mods::DiscoverModLoadPlan(system, *title_id, nso_header.build_id, name, layout);
+        plan_package = discovery.package;
+        plan_build = discovery.build;
+        if (discovery.status == Core::Mods::LoadPlanDiscovery::Status::Unsupported ||
+            discovery.status == Core::Mods::LoadPlanDiscovery::Status::Invalid) {
+            // A companion's load plan is optional for the game: start it without the plan (no
+            // guest helper, no mailbox) rather than failing to load the executable. The
+            // companion still runs and sees no mailbox. Logged on the load pass only.
+            if (load_into_process) {
+                LOG_WARNING(Loader,
+                            "Dual-screen package '{}' {} load plan for {} (build {}): {}. "
+                            "Starting the game without it; companion guest actions are off",
+                            discovery.package,
+                            discovery.status == Core::Mods::LoadPlanDiscovery::Status::Invalid
+                                ? "has an invalid"
+                                : "has no matching",
+                            name, discovery.build, discovery.error);
+            }
+        }
+        if (discovery.plan) {
+            load_plan = std::move(discovery.plan);
+            if (load_plan->MailboxSize() > std::numeric_limits<u32>::max() - image_size ||
+                load_plan->MailboxSize() >
+                    std::numeric_limits<u32>::max() - codeset.DataSegment().size ||
+                load_base > std::numeric_limits<VAddr>::max() - image_size) {
+                LOG_ERROR(Loader, "Dual-screen mailbox is too large for {}", name);
+                return std::nullopt;
+            }
+            const bool reserved = mailbox_slot && mailbox_slot->size != 0;
+            if (reserved && load_into_process &&
+                (mailbox_slot->address == 0 || mailbox_slot->size < load_plan->MailboxSize())) {
+                skip_plan("its mailbox was not reserved");
+            }
+            mailbox_address = reserved ? mailbox_slot->address : load_base + image_size;
+            if (load_into_process && !plan_skipped && load_plan->GuestCodeSize() == 0) {
+                auto module_image = std::span<u8>{codeset.memory}.subspan(module_start);
+                if (!load_plan->Apply(module_image, load_base + module_start, mailbox_address)) {
+                    skip_plan("the executable's bytes differ from the plan (another game "
+                              "version or an ExeFS patch)");
+                }
+            }
+            if (!reserved) {
+                codeset.memory.resize(codeset.memory.size() + load_plan->MailboxSize());
+                codeset.DataSegment().size += static_cast<u32>(load_plan->MailboxSize());
+                image_size += static_cast<u32>(load_plan->MailboxSize());
+            }
+        }
+    }
+
+    // Reserve the helper's RX pages before NCE sees the image in either pass. PatchText records
+    // the complete module size to relocate branches to a patch section shared by later modules.
+    // Appending these pages after RelocateAndCopy would leave earlier modules' branch targets
+    // short by this size (for example, rtld would branch into sdk's data instead of its patches).
+    if (load_plan && load_plan->GuestCodeSize() != 0) {
+        const u64 code_size = load_plan->GuestCodeSize();
+        if (code_size > std::numeric_limits<u32>::max() - image_size ||
+            load_base > std::numeric_limits<VAddr>::max() - image_size - code_size) {
+            LOG_ERROR(Loader, "Dual-screen guest code is too large for {}", name);
+            return std::nullopt;
+        }
+        const auto offset = codeset.memory.size();
+        if (offset % Core::Memory::YUZU_PAGESIZE != 0) {
+            LOG_ERROR(Loader, "Dual-screen guest code placement is unaligned for {}", name);
+            return std::nullopt;
+        }
+        codeset.memory.resize(offset + code_size);
+        codeset.CompanionCodeSegment() = {offset, offset, static_cast<u32>(code_size)};
+        image_size += static_cast<u32>(code_size);
     }
 
 #ifdef HAS_NCE
@@ -207,16 +347,15 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         //Set module ID using build_id from the NSO header
         patch->SetModuleID(nso_header.build_id);
         // Patch SVCs and MRS calls in the guest code
-        while (!patch->PatchText(codeset.memory, codeset.zero_size, code)) {
+        while (!patch->PatchText(codeset.memory, code)) {
             patch = &patches->emplace_back();
             patch->SetModuleID(nso_header.build_id);  // In case the patcher is changed for big modules, the new patcher should also have the build_id
         }
     } else if (patch) {
         // Relocate code patch and copy to the program image.
         // Save size before RelocateAndCopy (which may resize)
-        const size_t size_before_relocate = codeset.ImageSize();
-        if (patch->RelocateAndCopy(load_base, code, codeset.memory, codeset.zero_size,
-                                   &process.GetPostHandlers())) {
+        const size_t size_before_relocate = codeset.memory.size();
+        if (patch->RelocateAndCopy(load_base, code, codeset.memory, &process.GetPostHandlers())) {
             // Update patch section.
             auto& patch_segment = codeset.PatchSegment();
             auto& post_patch_segment = codeset.PostPatchSegment();
@@ -237,9 +376,22 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         }
 
         // Refresh image_size to take account the patch section if it was added by RelocateAndCopy
-        image_size = static_cast<u32>(codeset.ImageSize());
+        image_size = static_cast<u32>(codeset.memory.size());
     }
 #endif
+
+    if (load_plan && load_plan->GuestCodeSize() != 0) {
+        if (load_into_process) {
+            const auto offset = codeset.CompanionCodeSegment().offset;
+            auto module_image = std::span<u8>{codeset.memory}.subspan(module_start);
+            if (!plan_skipped &&
+                !load_plan->Apply(module_image, load_base + module_start, mailbox_address,
+                                  load_base + offset)) {
+                skip_plan("the executable's bytes differ from the plan (another game version "
+                          "or an ExeFS patch)");
+            }
+        }
+    }
 
     // If we aren't actually loading (i.e. just computing the process code layout), we are done
     if (!load_into_process) {
@@ -264,10 +416,22 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         if (name == "main")
             system.SetApplicationProcessBuildID(nso_header.build_id);
 
-        const auto cheats = pm->CreateCheatList(nso_header.build_id);
-        if (!cheats.empty()) {
-            system.RegisterCheatList(cheats, nso_header.build_id, load_base, image_size);
+        auto cheat_list = pm->CreateCheatList(nso_header.build_id);
+        if (!cheat_list.cheats.empty()) {
+            system.RegisterCheatList(process, std::move(cheat_list), nso_header.build_id, load_base,
+                                     image_size);
         }
+        // Only "main" matters: its build id names the package's data file and its base is what
+        // "main+..." offsets are relative to. rtld loads first, so taking the first module is wrong.
+        if (nso_file.GetName() == "main") {
+            system.RegisterDualScreenMod(nso_header.build_id, load_base + module_start,
+                                         image_size - module_start);
+        }
+    }
+
+    if (load_plan && !plan_skipped) {
+        system.SetDualScreenGuestMailbox(mailbox_address, load_plan->MailboxSize(),
+                                         load_plan->MailboxEpochOffset());
     }
 
     // Load codeset for current process

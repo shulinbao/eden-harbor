@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <format>
 #include <map>
 #include <string>
 #include <utility>
@@ -21,7 +22,7 @@
 #include "common/common_types.h"
 #include "common/logging.h"
 #include "common/string_util.h"
-#include "frontend_common/play_time_manager.h"
+#include "core/play_time_manager.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/qt_common.h"
 
@@ -136,7 +137,7 @@ public:
             const std::array<QString, 4> row_data{{
                 QString::fromStdString(filename),
                 data(FileTypeRole).toString(),
-                QString::fromStdString(fmt::format("{:#016x}", data(ProgramIdRole).toULongLong())),
+                QString::fromStdString(std::format("{:#016x}", data(ProgramIdRole).toULongLong())),
                 data(TitleRole).toString(),
             }};
 

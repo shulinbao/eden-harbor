@@ -84,9 +84,8 @@ Errno Translate(Network::Errno value) {
     case Network::Errno::HOSTDOWN:
         return Errno::HOSTDOWN;
     default:
-        // [Harbor] An unmapped host error is EINVAL, never SUCCESS: a failed call reported as a
-        // success hands the guest a result it then trusts.
-        // Written from: emulator-parity-ledger §2 Sockets ("Unmapped host errno is EINVAL").
+        // An unmapped host error is EINVAL, never SUCCESS: a failed call reported as a success
+        // hands the guest a result it then trusts.
         return Errno::INVAL;
     }
 }
@@ -178,7 +177,6 @@ Network::Domain Translate(Domain domain) {
     case Domain::Unspecified:
         return Network::Domain::Unspecified;
     case Domain::INET:
-    case Domain::INET6: // [Harbor] host IPv4; bsd translates the v4-mapped addresses
         return Network::Domain::INET;
     default:
         UNIMPLEMENTED_MSG("Unimplemented domain={}", domain);

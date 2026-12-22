@@ -39,10 +39,6 @@ static u64 MakeCbufKey(u32 index, u32 offset) {
     return (static_cast<u64>(index) << 32) | offset;
 }
 
-static u64 MakeStorageKey(u32 index, u32 cbuf_offset, u32 byte_offset) {
-    return (static_cast<u64>(index) << 48) | (static_cast<u64>(cbuf_offset) << 32) | byte_offset;
-}
-
 static Shader::TextureType ConvertTextureType(const Tegra::Texture::TICEntry& entry) {
     switch (entry.texture_type) {
     case Tegra::Texture::TextureType::Texture1D:
@@ -106,7 +102,7 @@ static void DumpImpl(u64 /*pipeline_hash*/, u64 shader_hash, std::span<const u64
     }
     const auto prefix = StageToPrefix(stage);
     const auto name{dump_dir /
-                    fmt::format("{:016x}_{:016x}_{}.ash",
+                    std::format("{:016x}_{:016x}_{}.ash",
                                 Settings::GetCurrentProgramID(), shader_hash, prefix)};
     std::fstream shader_file(name, std::ios::out | std::ios::binary);
     ASSERT(initial_offset % sizeof(u64) == 0);
@@ -129,14 +125,6 @@ GenericEnvironment::GenericEnvironment(Tegra::MemoryManager& gpu_memory_, GPUVAd
 }
 
 GenericEnvironment::~GenericEnvironment() = default;
-
-u32 GenericEnvironment::ReadStorageBufferValue(u32 cbuf_index, u32 cbuf_offset, u32 byte_offset) {
-    const u64 address = static_cast<u64>(ReadCbufValue(cbuf_index, cbuf_offset)) |
-                        (static_cast<u64>(ReadCbufValue(cbuf_index, cbuf_offset + 4)) << 32);
-    const u32 value = address != 0 ? gpu_memory->Read<u32>(address + byte_offset) : 0;
-    storage_values.emplace(MakeStorageKey(cbuf_index, cbuf_offset, byte_offset), value);
-    return value;
-}
 
 u32 GenericEnvironment::TextureBoundBuffer() const {
     return texture_bound;
@@ -215,7 +203,6 @@ void GenericEnvironment::Serialize(std::ofstream& file) const {
     const u64 num_texture_pixel_formats{static_cast<u64>(texture_pixel_formats.size())};
     const u64 num_cbuf_values{static_cast<u64>(cbuf_values.size())};
     const u64 num_cbuf_replacement_values{static_cast<u64>(cbuf_replacements.size())};
-    const u64 num_storage_values{static_cast<u64>(storage_values.size())};
 
     file.write(reinterpret_cast<const char*>(&code_size), sizeof(code_size))
         .write(reinterpret_cast<const char*>(&num_texture_types), sizeof(num_texture_types))
@@ -224,7 +211,6 @@ void GenericEnvironment::Serialize(std::ofstream& file) const {
         .write(reinterpret_cast<const char*>(&num_cbuf_values), sizeof(num_cbuf_values))
         .write(reinterpret_cast<const char*>(&num_cbuf_replacement_values),
                sizeof(num_cbuf_replacement_values))
-        .write(reinterpret_cast<const char*>(&num_storage_values), sizeof(num_storage_values))
         .write(reinterpret_cast<const char*>(&local_memory_size), sizeof(local_memory_size))
         .write(reinterpret_cast<const char*>(&texture_bound), sizeof(texture_bound))
         .write(reinterpret_cast<const char*>(&start_address), sizeof(start_address))
@@ -249,10 +235,6 @@ void GenericEnvironment::Serialize(std::ofstream& file) const {
     for (const auto& [key, type] : cbuf_replacements) {
         file.write(reinterpret_cast<const char*>(&key), sizeof(key))
             .write(reinterpret_cast<const char*>(&type), sizeof(type));
-    }
-    for (const auto& [key, value] : storage_values) {
-        file.write(reinterpret_cast<const char*>(&key), sizeof(key))
-            .write(reinterpret_cast<const char*>(&value), sizeof(value));
     }
     if (stage == Shader::Stage::Compute) {
         file.write(reinterpret_cast<const char*>(&workgroup_size), sizeof(workgroup_size))
@@ -302,24 +284,7 @@ std::optional<u64> GenericEnvironment::TryFindSize() {
 Tegra::Texture::TICEntry GenericEnvironment::ReadTextureInfo(GPUVAddr tic_addr, u32 tic_limit,
                                                              bool via_header_index, u32 raw) {
     const auto handle{Tegra::Texture::TexturePair(raw, via_header_index)};
-    if (handle.first > tic_limit) {
-        // A handle past the TIC pool limit (stale constant buffer, or a channel whose pool is not
-        // set up yet) must not read whatever lies behind the table: that yields random texture
-        // types and formats and makes the compiled shader differ from run to run. Hand the
-        // compiler a plain 2D RGBA8 texture, the same fallback it would pick for a bad entry.
-        LOG_DEBUG(HW_GPU, "texture handle {} beyond TIC limit {}, assuming 2D RGBA8", handle.first,
-                  tic_limit);
-        Tegra::Texture::TICEntry fallback{};
-        fallback.format.Assign(Tegra::Texture::TextureFormat::A8B8G8R8);
-        fallback.r_type.Assign(Tegra::Texture::ComponentType::UNORM);
-        fallback.g_type.Assign(Tegra::Texture::ComponentType::UNORM);
-        fallback.b_type.Assign(Tegra::Texture::ComponentType::UNORM);
-        fallback.a_type.Assign(Tegra::Texture::ComponentType::UNORM);
-        fallback.header_version.Assign(Tegra::Texture::TICHeaderVersion::BlockLinear);
-        fallback.texture_type.Assign(Tegra::Texture::TextureType::Texture2D);
-        fallback.normalized_coords.Assign(1);
-        return fallback;
-    }
+    ASSERT(handle.first <= tic_limit);
     const GPUVAddr descriptor_addr{tic_addr + handle.first * sizeof(Tegra::Texture::TICEntry)};
     Tegra::Texture::TICEntry entry;
     gpu_memory->ReadBlock(descriptor_addr, &entry, sizeof(entry));
@@ -499,7 +464,6 @@ void FileEnvironment::Deserialize(std::ifstream& file) {
     u64 num_texture_pixel_formats{};
     u64 num_cbuf_values{};
     u64 num_cbuf_replacement_values{};
-    u64 num_storage_values{};
     file.read(reinterpret_cast<char*>(&code_size), sizeof(code_size))
         .read(reinterpret_cast<char*>(&num_texture_types), sizeof(num_texture_types))
         .read(reinterpret_cast<char*>(&num_texture_pixel_formats),
@@ -507,7 +471,6 @@ void FileEnvironment::Deserialize(std::ifstream& file) {
         .read(reinterpret_cast<char*>(&num_cbuf_values), sizeof(num_cbuf_values))
         .read(reinterpret_cast<char*>(&num_cbuf_replacement_values),
               sizeof(num_cbuf_replacement_values))
-        .read(reinterpret_cast<char*>(&num_storage_values), sizeof(num_storage_values))
         .read(reinterpret_cast<char*>(&local_memory_size), sizeof(local_memory_size))
         .read(reinterpret_cast<char*>(&texture_bound), sizeof(texture_bound))
         .read(reinterpret_cast<char*>(&start_address), sizeof(start_address))
@@ -545,13 +508,6 @@ void FileEnvironment::Deserialize(std::ifstream& file) {
             .read(reinterpret_cast<char*>(&value), sizeof(value));
         cbuf_replacements.emplace(key, value);
     }
-    for (size_t i = 0; i < num_storage_values; ++i) {
-        u64 key;
-        u32 value;
-        file.read(reinterpret_cast<char*>(&key), sizeof(key))
-            .read(reinterpret_cast<char*>(&value), sizeof(value));
-        storage_values.emplace(key, value);
-    }
     if (stage == Shader::Stage::Compute) {
         file.read(reinterpret_cast<char*>(&workgroup_size), sizeof(workgroup_size))
             .read(reinterpret_cast<char*>(&shared_memory_size), sizeof(shared_memory_size));
@@ -581,14 +537,6 @@ u32 FileEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
     const auto it{cbuf_values.find(MakeCbufKey(cbuf_index, cbuf_offset))};
     if (it == cbuf_values.end()) {
         throw Shader::LogicError("Uncached read texture type");
-    }
-    return it->second;
-}
-
-u32 FileEnvironment::ReadStorageBufferValue(u32 cbuf_index, u32 cbuf_offset, u32 byte_offset) {
-    const auto it = storage_values.find(MakeStorageKey(cbuf_index, cbuf_offset, byte_offset));
-    if (it == storage_values.end()) {
-        throw Shader::LogicError("Uncached storage buffer texture handle");
     }
     return it->second;
 }

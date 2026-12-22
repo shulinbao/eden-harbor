@@ -4,13 +4,12 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "common/redact.h"
 #include "common/assert.h"
 #include "common/hex_util.h"
 #include "common/logging.h"
 #include "core/core.h"
 #include "core/frontend/applets/general.h"
-#include "core/hle/result.h"
+#include "common/result.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/am/applet_data_broker.h"
 #include "core/hle/service/am/frontend/applet_general.h"
@@ -25,16 +24,16 @@ static void LogCurrentStorage(Kernel::KernelCore& kernel, std::shared_ptr<Applet
     std::shared_ptr<IStorage> storage;
     while (R_SUCCEEDED(applet->caller_applet_broker->GetInData().Pop(kernel, &storage))) {
         const auto data = storage->GetData();
-        // The size only: the data can hold user ids and typed text.
-        LOG_INFO(Service_AM, "no frontend: during {} received normal data with size={:08X}",
-                 prefix, data.size());
+        LOG_INFO(Service_AM,
+                 "called (STUBBED), during {} received normal data with size={:08X}, data={}",
+                 prefix, data.size(), Common::HexToString(data));
     }
 
     while (R_SUCCEEDED(applet->caller_applet_broker->GetInteractiveInData().Pop(kernel, &storage))) {
         const auto data = storage->GetData();
         LOG_INFO(Service_AM,
-                 "no frontend: during {} received interactive data with size={:08X}",
-                 prefix, data.size());
+                 "called (STUBBED), during {} received interactive data with size={:08X}, data={}",
+                 prefix, data.size(), Common::HexToString(data));
     }
 }
 
@@ -195,7 +194,7 @@ void PhotoViewer::Execute() {
         frontend.ShowAllPhotos(callback);
         break;
     default:
-        UNIMPLEMENTED_MSG("Unimplemented PhotoViewer applet mode={:02X}!", mode);
+        UNIMPLEMENTED_MSG("Unimplemented PhotoViewer applet mode={:02X}!",mode);
         break;
     }
 }
@@ -216,25 +215,20 @@ StubApplet::StubApplet(Core::System& system_, std::shared_ptr<Applet> applet_, A
 
 StubApplet::~StubApplet() = default;
 
-// A library applet with no host frontend (outside a HOME session, where the firmware's own applets
-// run): it takes the caller's data, answers 0x1000 zero bytes and exits.
 void StubApplet::Initialize() {
-    LOG_UNKNOWN_CONTRACT(Service_AM,
-                         "library applet {} has no host frontend; it answers 0x1000 zero bytes "
-                         "and exits",
-                         static_cast<u32>(id));
+    LOG_WARNING(Service_AM, "called (STUBBED)");
     FrontendApplet::Initialize();
 
     LogCurrentStorage(system.Kernel(), applet.lock(), "Initialize");
 }
 
 Result StubApplet::GetStatus() const {
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "called (STUBBED)");
     return ResultSuccess;
 }
 
 void StubApplet::ExecuteInteractive() {
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "called (STUBBED)");
     LogCurrentStorage(system.Kernel(), applet.lock(), "ExecuteInteractive");
 
     PushOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1000)));
@@ -243,7 +237,7 @@ void StubApplet::ExecuteInteractive() {
 }
 
 void StubApplet::Execute() {
-    LOG_DEBUG(Service_AM, "called");
+    LOG_WARNING(Service_AM, "called (STUBBED)");
     LogCurrentStorage(system.Kernel(), applet.lock(), "Execute");
 
     PushOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1000)));

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <ranges>
 #include "core/file_sys/card_image.h"
 #include "qt_common/util/content.h"
 #include "qt_common/util/game.h"
@@ -158,19 +159,24 @@ void InstallFirmware(const QString& location, bool recursive) {
                                                            VerifyFirmwareCallback, true);
 
     if (results.size() > 0) {
-        const auto failed_names =
-            QString::fromStdString(fmt::format("{}", fmt::join(results, "\n")));
+        std::string failed_names;
+        for (const auto& r : results) {
+            if (!failed_names.empty()) {
+                failed_names += '\n';
+            }
+            failed_names += r;
+        }
         progress->close();
         QtCommon::Frontend::Critical(
             tr("Firmware integrity verification failed!"),
-            tr("Verification failed for the following files:\n\n%1").arg(failed_names));
+            tr("Verification failed for the following files:\n\n%1").arg(QString::fromStdString(failed_names)));
         return;
     }
 
     progress->close();
     QGuiApplication::processEvents();
 
-    const auto pair = FirmwareManager::GetFirmwareVersion(*system);
+    const auto pair = Service::Set::GetInstalledFirmwareVersion(*system);
     const auto firmware_data = pair.first;
     const std::string display_version(firmware_data.display_version.data());
 
@@ -181,7 +187,7 @@ void InstallFirmware(const QString& location, bool recursive) {
 
 QString UnzipFirmwareToTmp(const QString& location) {
     namespace fs = std::filesystem;
-    fs::path tmp{fs::temp_directory_path() / "harbor" / "firmware"};
+    fs::path tmp{fs::temp_directory_path() / "eden" / "firmware"};
     std::error_code ec;
     fs::remove_all(tmp, ec);
     if (!fs::create_directories(tmp, ec)) {
@@ -281,11 +287,17 @@ void VerifyInstalledContents() {
         QtCommon::Frontend::Information(tr("Integrity verification succeeded!"),
                                         tr("The operation completed successfully."));
     } else {
-        const auto failed_names =
-            QString::fromStdString(fmt::format("{}", fmt::join(result, "\n")));
+        std::string failed_names;
+        for (const auto& r : result) {
+            if (!failed_names.empty()) {
+                failed_names += '\n';
+            }
+            failed_names += r;
+        }
+
         QtCommon::Frontend::Critical(
             tr("Integrity verification failed!"),
-            tr("Verification failed for the following files:\n\n%1").arg(failed_names));
+            tr("Verification failed for the following files:\n\n%1").arg(QString::fromStdString(failed_names)));
     }
 }
 
@@ -533,7 +545,7 @@ void InstallFirmwareZip() {
     if (!qCacheDir.isEmpty()) {
         QtCommon::Content::InstallFirmware(qCacheDir, true);
         std::error_code ec;
-        std::filesystem::remove_all(std::filesystem::temp_directory_path() / "harbor" / "firmware",
+        std::filesystem::remove_all(std::filesystem::temp_directory_path() / "eden" / "firmware",
                                     ec);
 
         if (ec) {

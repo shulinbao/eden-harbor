@@ -10,14 +10,13 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
-#include <mutex>
 #include <thread>
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
 #include <utility>
 #include <vector>
 
-#include <fmt/format.h>
+#include <format>
 
 #include "common/assert.h"
 #include "common/fs/fs.h"
@@ -26,7 +25,6 @@
 #include <ranges>
 #include "common/settings.h"
 #include "common/settings_enums.h"
-#include "video_core/memory_budget.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -41,36 +39,6 @@
 namespace Vulkan {
 using namespace Common::Literals;
 namespace {
-#ifdef __ANDROID__
-// Query at most once a second, not once per texture-cache tick. Failure keeps the
-// driver's existing budget; zero available memory is a valid pressure reading.
-std::optional<u64> AndroidAvailableMemory() {
-    static std::mutex mutex;
-    static auto last = std::chrono::steady_clock::time_point::min();
-    static std::optional<u64> available;
-    std::scoped_lock lock{mutex};
-    const auto now = std::chrono::steady_clock::now();
-    if (last != std::chrono::steady_clock::time_point::min() &&
-        now - last < std::chrono::seconds(1)) {
-        return available;
-    }
-    last = now;
-    available.reset();
-    std::ifstream file{"/proc/meminfo"};
-    std::string key;
-    u64 kib;
-    std::string rest;
-    while (file >> key >> kib) {
-        std::getline(file, rest);
-        if (key == "MemAvailable:") {
-            available = kib * 1024;
-            break;
-        }
-    }
-    return available;
-}
-#endif
-
 namespace Alternatives {
 constexpr std::array STENCIL8_UINT{
     VK_FORMAT_D16_UNORM_S8_UINT,
@@ -927,38 +895,10 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
 }
 
 void Device::ReportLoss() const {
-    if (lost.exchange(true, std::memory_order_acq_rel)) {
-        // Every submission, wait and present after the first loss fails the same way.
-        return;
-    }
     LOG_CRITICAL(Render_Vulkan, "Device loss occurred!");
 
-    // Harbor: the handlers stop the console (the "Harbor stopped" screen) and release everything
-    // waiting for the GPU, instead of an uncaught vk::Exception aborting the process.
-    std::vector<std::function<void()>> handlers;
-    {
-        std::scoped_lock lock{loss_mutex};
-        handlers.swap(loss_handlers);
-    }
-    for (const auto& handler : handlers) {
-        handler();
-    }
-
-    // Nsight Aftermath needs time to write its dump; without it there is nothing to wait for.
-    if (nsight_aftermath_tracker) {
-        std::this_thread::sleep_for(std::chrono::seconds{15});
-    }
-}
-
-void Device::AddLossHandler(std::function<void()> handler) const {
-    {
-        std::scoped_lock lock{loss_mutex};
-        if (!IsLost()) {
-            loss_handlers.push_back(std::move(handler));
-            return;
-        }
-    }
-    handler();
+    // Wait for the log to flush and for Nsight Aftermath to dump the results
+    std::this_thread::sleep_for(std::chrono::seconds{15});
 }
 
 void Device::SaveShader(std::span<const u32> spirv) const {
@@ -1403,6 +1343,10 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.depth_clip_control, features.depth_clip_control,
                                        VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME);
 
+    extensions.depth_clip_enable = features.depth_clip_enable.depthClipEnable;
+    RemoveExtensionFeatureIfUnsuitable(extensions.depth_clip_enable, features.depth_clip_enable,
+                                       VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME);
+
     // VK_EXT_descriptor_buffer
     extensions.descriptor_buffer = features.descriptor_buffer.descriptorBuffer;
     RemoveExtensionFeatureIfUnsuitable(extensions.descriptor_buffer, features.descriptor_buffer,
@@ -1660,31 +1604,6 @@ void Device::ReleaseCustomBorderColorSamplers(size_t count) const {
     custom_border_color_samplers_used.fetch_sub(count, std::memory_order_relaxed);
 }
 
-u64 Device::GetDeviceLocalMemory() const {
-    if (!is_integrated || !extensions.memory_budget) {
-        return device_access_memory;
-    }
-    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{};
-    budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
-    physical.GetMemoryProperties(&budget);
-    u64 current_budget{};
-    // Only the Android budget below reads the usage.
-    [[maybe_unused]] u64 current_usage{};
-    for (const size_t heap : valid_heap_memory) {
-        current_budget += budget.heapBudget[heap];
-        current_usage += budget.heapUsage[heap];
-    }
-    auto effective_budget = VideoCommon::IntegratedMemoryBudget(current_budget, 0, device_access_memory);
-#ifdef __ANDROID__
-    if (const auto available = AndroidAvailableMemory()) {
-        effective_budget = VideoCommon::SystemAwareMemoryBudget(effective_budget, current_usage, *available);
-    }
-#endif
-    // Usage is already compared with the cleanup limits by the caches. Do not
-    // subtract it again here: follow changes in the driver's total budget.
-    return effective_budget;
-}
-
 u64 Device::GetDeviceMemoryUsage() const {
     VkPhysicalDeviceMemoryBudgetPropertiesEXT budget;
     budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
@@ -1697,26 +1616,6 @@ u64 Device::GetDeviceMemoryUsage() const {
     return result;
 }
 
-std::string Device::DescribeMemoryHeaps() const {
-    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{};
-    budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
-    const bool has_budget = extensions.memory_budget;
-    const auto info = physical.GetMemoryProperties(has_budget ? &budget : nullptr);
-    std::string out;
-    for (u32 heap = 0; heap < info.memoryProperties.memoryHeapCount; ++heap) {
-        const auto& h = info.memoryProperties.memoryHeaps[heap];
-        out += fmt::format("heap{}{}: size={}M", heap,
-                           (h.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) ? "(local)" : "",
-                           h.size >> 20);
-        if (has_budget) {
-            out += fmt::format(" used={}M budget={}M", budget.heapUsage[heap] >> 20,
-                               budget.heapBudget[heap] >> 20);
-        }
-        out += "; ";
-    }
-    return out;
-}
-
 void Device::CollectPhysicalMemoryInfo() {
     // Calculate limits using memory budget
     VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{};
@@ -1727,6 +1626,7 @@ void Device::CollectPhysicalMemoryInfo() {
     const size_t num_properties = mem_properties.memoryHeapCount;
     device_access_memory = 0;
     u64 device_initial_usage = 0;
+    u64 local_memory = 0;
     for (size_t element = 0; element < num_properties; ++element) {
         const bool is_heap_local =
             (mem_properties.memoryHeaps[element].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
@@ -1734,6 +1634,9 @@ void Device::CollectPhysicalMemoryInfo() {
             continue;
         }
         valid_heap_memory.push_back(element);
+        if (is_heap_local) {
+            local_memory += mem_properties.memoryHeaps[element].size;
+        }
         if (extensions.memory_budget) {
             device_initial_usage += budget.heapUsage[element];
             device_access_memory += budget.heapBudget[element];
@@ -1742,9 +1645,9 @@ void Device::CollectPhysicalMemoryInfo() {
         device_access_memory += mem_properties.memoryHeaps[element].size;
     }
     if (is_integrated) {
+        const s64 available_memory = static_cast<s64>(device_access_memory - device_initial_usage);
         const u64 memory_size = Settings::values.vram_usage_mode.GetValue() == Settings::VramUsageMode::Aggressive ? 6_GiB : 4_GiB;
-        device_access_memory = VideoCommon::IntegratedMemoryBudget(
-            device_access_memory, device_initial_usage, memory_size);
+        device_access_memory = static_cast<u64>(std::max<s64>(std::min<s64>(available_memory - 8_GiB, memory_size), std::min<s64>(local_memory, memory_size)));
     } else {
         const u64 reserve_memory = std::min<u64>(device_access_memory / 8, 1_GiB);
         device_access_memory -= reserve_memory;
@@ -1836,26 +1739,26 @@ void Device::InitializeGPULogging() {
 
         // Device information
         const auto& props = properties.properties;
-        driver_info += fmt::format("Device: {}\n", props.deviceName);
-        driver_info += fmt::format("Driver Name: {}\n", properties.driver.driverName);
-        driver_info += fmt::format("Driver Info: {}\n", properties.driver.driverInfo);
+        driver_info += std::format("Device: {}\n", props.deviceName);
+        driver_info += std::format("Driver Name: {}\n", properties.driver.driverName);
+        driver_info += std::format("Driver Info: {}\n", properties.driver.driverInfo);
 
         // Version information
         const u32 driver_version = props.driverVersion;
         const u32 api_version = props.apiVersion;
-        driver_info += fmt::format("Driver Version: {}.{}.{}\n",
+        driver_info += std::format("Driver Version: {}.{}.{}\n",
             VK_API_VERSION_MAJOR(driver_version),
             VK_API_VERSION_MINOR(driver_version),
             VK_API_VERSION_PATCH(driver_version));
-        driver_info += fmt::format("Vulkan API Version: {}.{}.{}\n",
+        driver_info += std::format("Vulkan API Version: {}.{}.{}\n",
             VK_API_VERSION_MAJOR(api_version),
             VK_API_VERSION_MINOR(api_version),
             VK_API_VERSION_PATCH(api_version));
-        driver_info += fmt::format("Driver ID: {}\n", static_cast<u32>(driver_id));
+        driver_info += std::format("Driver ID: {}\n", static_cast<u32>(driver_id));
 
         // Vendor and device IDs
-        driver_info += fmt::format("Vendor ID: {:#04x}\n", props.vendorID);
-        driver_info += fmt::format("Device ID: {:#04x}\n", props.deviceID);
+        driver_info += std::format("Vendor ID: {:#04x}\n", props.vendorID);
+        driver_info += std::format("Device ID: {:#04x}\n", props.deviceID);
 
         // Extensions - separate QCOM extensions from others
         driver_info += "\n=== Loaded Vulkan Extensions ===\n";
@@ -1874,7 +1777,7 @@ void Device::InitializeGPULogging() {
         if (!qcom_exts.empty()) {
             driver_info += "\nQualcomm Proprietary Extensions:\n";
             for (const auto& ext : qcom_exts) {
-                driver_info += fmt::format("  - {}\n", ext);
+                driver_info += std::format("  - {}\n", ext);
             }
         }
 
@@ -1882,11 +1785,11 @@ void Device::InitializeGPULogging() {
         if (!other_exts.empty()) {
             driver_info += "\nStandard Extensions:\n";
             for (const auto& ext : other_exts) {
-                driver_info += fmt::format("  - {}\n", ext);
+                driver_info += std::format("  - {}\n", ext);
             }
         }
 
-        driver_info += fmt::format("\nTotal Extensions Loaded: {}\n", loaded_extensions.size());
+        driver_info += std::format("\nTotal Extensions Loaded: {}\n", loaded_extensions.size());
 
         GPU::Logging::GPULogger::GetInstance().LogDriverDebugInfo(driver_info);
     }

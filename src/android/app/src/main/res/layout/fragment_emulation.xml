@@ -28,6 +28,31 @@
                 android:focusableInTouchMode="false"
                 android:defaultFocusHighlightEnabled="false" />
 
+            <ImageView
+                android:id="@+id/loading_nintendo_logo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_marginStart="22dp"
+                android:layout_marginTop="22dp"
+                android:adjustViewBounds="true"
+                android:background="@color/yuzu_transparent_black"
+                android:clickable="false"
+                android:longClickable="false" />
+
+            <ImageView
+                android:id="@+id/loading_switch_animation"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_marginEnd="22dp"
+                android:layout_marginBottom="22dp"
+                android:adjustViewBounds="true"
+                android:background="@color/yuzu_transparent_black"
+                android:clickable="false"
+                android:cropToPadding="false"
+                android:longClickable="false" />
+
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/loading_indicator"
                 style="?attr/materialCardViewOutlinedStyle"
@@ -141,22 +166,6 @@
                 android:defaultFocusHighlightEnabled="false"
                 android:visibility="invisible" />
 
-            <!-- Harbor console mode: opens the Harbor menu when no controller is connected -->
-            <ImageButton
-                android:id="@+id/harbor_menu_button"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_gravity="top|end"
-                android:layout_margin="8dp"
-                android:alpha="0.5"
-                android:background="@drawable/circle_white"
-                android:contentDescription="@string/harbor_menu_title"
-                android:focusable="false"
-                android:padding="8dp"
-                android:src="@drawable/ic_more_vert"
-                android:visibility="gone"
-                app:tint="@android:color/black" />
-
             <Button
                 android:id="@+id/done_control_config"
                 style="@style/Widget.Material3.Button.ElevatedButton"
@@ -193,9 +202,9 @@
                 android:layout_height="wrap_content"
                 android:clickable="false"
                 android:focusable="false"
-                android:textColor="@android:color/white"
                 android:shadowColor="@android:color/black"
                 android:shadowRadius="3"
+                android:textColor="@android:color/white"
                 tools:ignore="RtlHardcoded" />
 
             <com.google.android.material.textview.MaterialTextView
@@ -205,9 +214,9 @@
                 android:layout_height="wrap_content"
                 android:clickable="false"
                 android:focusable="false"
-                android:textColor="@android:color/white"
                 android:shadowColor="@android:color/black"
                 android:shadowRadius="3"
+                android:textColor="@android:color/white"
                 tools:ignore="RtlHardcoded" />
 
         </FrameLayout>

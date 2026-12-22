@@ -75,6 +75,15 @@ namespace AndroidSettings {
                                              Settings::Category::Overlay};
         Settings::Setting<s32> overlay_opacity{linkage, 100, "control_opacity",
                                                Settings::Category::Overlay};
+        // Overlay base color; 0 means follow the app theme ([OverlayColors.FOLLOW_APP_THEME]).
+        Settings::Setting<s32> overlay_color{linkage, 0, "overlay_color",
+                                             Settings::Category::Overlay,
+                                             Settings::Specialization::Default, true, true};
+        // Per-control tints, "id=AARRGGBB,id=AARRGGBB". Empty means every control uses the base color.
+        Settings::Setting<std::string> overlay_control_colors{linkage, "", "overlay_control_colors",
+                                                              Settings::Category::Overlay,
+                                                              Settings::Specialization::Default, true,
+                                                              true};
 
         Settings::Setting<bool> joystick_rel_center{linkage, true, "joystick_rel_center",
                                                     Settings::Category::Overlay};
@@ -216,6 +225,35 @@ namespace AndroidSettings {
                                                         "enable_quick_settings",
                                                         Settings::Category::Android, Settings::Specialization::Default, true,
                                                       false};
+
+        // Eden Duo: Graphics -> Second Screen. native.cpp hands both to
+        // VideoCore::DSMod::SecondScreenOptions, where the renderer and the mod runtime read them.
+        // companion_ratio is per-game here; no_companion's per-game value lives in Kotlin
+        // (NoCompanion.kt), since Off is decided before the game window opens.
+        Settings::SwitchableSetting<s32> companion_ratio{linkage, 0, "companion_ratio",
+                                                         Settings::Category::Android,
+                                                         Settings::Specialization::Default, true,
+                                                         true};
+        // Changeable in game: EmulationFragment.reapplyNoCompanion applies it on return.
+        Settings::Setting<s32> no_companion{linkage, 0, "no_companion",
+                                            Settings::Category::Android,
+                                            Settings::Specialization::Default, true, true};
+
+        // Eden Duo Stage 2: Graphics -> Dual screen, Simulated group. Dual-screen Mode itself
+        // lives in Kotlin (DualScreenMode.kt), like Swap Screens and No Companion above, since it
+        // must be known before the game window opens; these two are read continuously by the
+        // renderer/layout engine instead, so they follow companion_ratio's own pattern. There is
+        // no Simulated-only scaling setting (owner decision): Simulated is always Fit.
+        Settings::SwitchableSetting<s32> companion_layout{linkage, 0, "companion_layout",
+                                                          Settings::Category::Android,
+                                                          Settings::Specialization::Default, true,
+                                                          true};
+        // Percent of the long edge the game pane takes in a manual side-by-side/stacked split
+        // (DualScreenGeometry.kt); the Automatic layout ignores this and aspect-locks both panes.
+        Settings::SwitchableSetting<s32> divider_position{linkage, 60, "divider_position",
+                                                           Settings::Category::Android,
+                                                           Settings::Specialization::Default, true,
+                                                           true};
     };
 
     extern Values values;

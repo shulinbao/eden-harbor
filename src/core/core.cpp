@@ -4,16 +4,17 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <utility>
 
-#include "common/harbor_crash.h"
 #include "game_settings.h"
 #include "audio_core/audio_core.h"
 #include "common/fs/fs.h"
 #include "common/logging.h"
 #include "common/adpf.h"
 #include "common/settings.h"
+#include "common/scope_exit.h"
 #include "common/settings_enums.h"
 #include "common/string_util.h"
 #include "core/arm/exclusive_monitor.h"
@@ -22,8 +23,6 @@
 #include "launch_timestamp_cache.h"
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
-#include "core/debug/thread_dump.h"
-#include "core/harbor_calibration/calibration.h"
 #include "core/debugger/debugger.h"
 #include "core/device_memory.h"
 #include "core/file_sys/fs_filesystem.h"
@@ -34,11 +33,12 @@
 #include "core/file_sys/vfs/vfs_concat.h"
 #include "core/file_sys/vfs/vfs_real.h"
 #include "core/gpu_dirty_memory_manager.h"
+#include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_memory_manager.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_resource_limit.h"
 #include "core/hle/kernel/k_scheduler.h"
-#include "core/hle/kernel/k_system_control.h"
+#include "core/hle/kernel/k_transfer_memory.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
 #include "core/hle/service/acc/profile_manager.h"
@@ -61,7 +61,9 @@
 #include "core/loader/loader.h"
 #include "core/memory.h"
 #include "core/memory/cheat_engine.h"
-#include "core/online_speed_lock.h"
+#include "core/mods/mod_launch_gate.h"
+#include "core/mods/mod_runtime.h"
+#include "common/atomic_ops.h"
 #include "core/perf_stats.h"
 #include "core/reporter.h"
 #include "core/tools/freezer.h"
@@ -71,6 +73,9 @@
 #include "video_core/host1x/host1x.h"
 #include "video_core/renderer_base.h"
 #include "video_core/video_core.h"
+
+// This is defined by synchapi.h and conflicts with Timing::CreateEvent
+#undef CreateEvent
 
 namespace Core {
 
@@ -86,7 +91,7 @@ FileSys::VirtualFile GetGameFileFromPath(const FileSys::VirtualFilesystem& vfs,
         std::vector<FileSys::VirtualFile> concat;
 
         for (u32 i = 0; i < 0x10; ++i) {
-            const auto file_name = fmt::format("{:02X}", i);
+            const auto file_name = std::format("{:02X}", i);
             auto next = dir->GetFile(file_name);
 
             if (next != nullptr) {
@@ -223,6 +228,7 @@ struct System::Impl {
     void Run() {
         std::unique_lock<std::mutex> lk(suspend_guard);
 
+        InvalidateDualScreenGuestMailbox();
         kernel.SuspendEmulation(false);
         core_timing.SyncPause(false);
         is_paused.store(false, std::memory_order_relaxed);
@@ -233,6 +239,7 @@ struct System::Impl {
 
         core_timing.SyncPause(true);
         kernel.SuspendEmulation(true);
+        InvalidateDualScreenGuestMailbox();
         is_paused.store(true, std::memory_order_relaxed);
     }
 
@@ -247,6 +254,23 @@ struct System::Impl {
         return lk;
     }
 
+    bool RunWithGuestThreadsSuspended(const std::function<void()>& fn) {
+        std::unique_lock<std::mutex> lk(suspend_guard, std::try_to_lock);
+        if (!lk.owns_lock()) {
+            return false;
+        }
+        // A completed pause already holds guest execution stopped. Cleanup writes may
+        // run without resuming it; only a pause/resume transition must be retried.
+        if (IsPaused()) {
+            fn();
+            return true;
+        }
+        kernel.SuspendEmulation(true);
+        SCOPE_EXIT { kernel.SuspendEmulation(false); };
+        fn();
+        return true;
+    }
+
     void UnstallApplication() {
         if (!IsPaused()) {
             core_timing.SyncPause(false);
@@ -254,30 +278,12 @@ struct System::Impl {
         }
     }
 
-    void NotifyNVDECChannelOpen(u64 process_id) {
-        std::scoped_lock lock{nvdec_active_mutex};
-        ++nvdec_active_channels[process_id];
-    }
-
-    void NotifyNVDECChannelClose(u64 process_id) {
-        std::scoped_lock lock{nvdec_active_mutex};
-        const auto it = nvdec_active_channels.find(process_id);
-        if (it == nvdec_active_channels.end()) {
-            return;
-        }
-        if (--it->second == 0) {
-            nvdec_active_channels.erase(it);
-        }
+    void SetNVDECActive(bool is_nvdec_active) {
+        nvdec_active = is_nvdec_active;
     }
 
     bool GetNVDECActive() {
-        std::scoped_lock lock{nvdec_active_mutex};
-        return !nvdec_active_channels.empty();
-    }
-
-    bool IsNVDECActiveForProcess(u64 process_id) {
-        std::scoped_lock lock{nvdec_active_mutex};
-        return nvdec_active_channels.contains(process_id);
+        return nvdec_active;
     }
 
     void InitializeDebugger(System& system, u16 port) {
@@ -300,11 +306,6 @@ struct System::Impl {
 
         audio_core.emplace(system);
 
-        // Before any service can open an OpenPak session: a new server gets this NAND's own TLS
-        // certificate, not a self-signed one.
-        Harbor::InstallSecretNamespace();
-        Harbor::InstallClientIdentity();
-
         service_manager = std::make_shared<Service::SM::ServiceManager>(kernel);
         services.emplace(service_manager, system, stop_event.get_token());
 
@@ -322,20 +323,18 @@ struct System::Impl {
     }
 
     SystemResultStatus Load(System& system, Frontend::EmuWindow& emu_window, const std::string& filepath, Service::AM::FrontendAppletParameters& params) {
-        // Harbor diagnostics: a new run, so every "once" breadcrumb logs again.
-        ::Common::HarborCrash::NewCrumbRun();
-        HARBOR_CRUMB("core: System::Load");
+        dsmod_mailbox_address = dsmod_mailbox_size = 0;
+        dsmod_mailbox_epoch_offset.reset();
+        dsmod_mailbox_epoch.store(0, std::memory_order_release);
+        // DSMod: the loader registers "main" during CreateApplicationProcess below, and the first
+        // registration wins. A previous load that failed after registering (or a previous game in
+        // the same process) must not leave its build id and main base behind for this one.
+        ResetPendingDualScreenMod();
         if (params.launch_type == Service::AM::LaunchType::FrontendInitiated) {
             fs_controller.InitTempStorage();
         }
 
-        // The pool sizes are fixed when the kernel lays out memory: a HOME session gets the stock
-        // Applet pool.
-        Kernel::KSystemControl::Init::SetStockAppletPool(Service::AM::IsHomeSessionRoot(params));
         InitializeKernel(system);
-
-        // One ProfileManager for the frontend and acc, read afresh for each session.
-        profile_manager.ReloadForSession(Service::AM::IsHomeSessionRoot(params));
 
         if (params.applet_type == Service::AM::AppletType::Application) {
             current_application_filepath = filepath;
@@ -371,6 +370,7 @@ struct System::Impl {
 
         // Expose program id to dump sites and other global readers.
         Settings::SetCurrentProgramID(params.program_id);
+        pending_mod_title_id = params.program_id;
 
         // Track launch time for frontend launches
         LaunchTimestampCache::SaveLaunchTimestamp(params.program_id);
@@ -388,9 +388,32 @@ struct System::Impl {
         // Waiting for GPU before initializing CPU
         cpu_manager.Initialize();
 
-        // Initialize cheat engine
-        if (cheat_engine) {
-            cheat_engine->Initialize();
+        // DSMod: discover now -- at loader time the application process (and thus the title id)
+        // is not registered yet.
+        // Dual screen mode Off for this launch: skip companion runtime discovery/initialisation
+        // entirely (read once here; mid-game toggles only take effect on the next launch).
+        // pending_mod_base is left set and is overwritten by ResetPendingDualScreenMod() at the
+        // start of the next Load(), same as any other failed-to-consume launch.
+        if (pending_mod_base != 0 && !Mods::CompanionsDisabledForLaunch()) {
+            const u64 mod_title_id = pending_mod_title_id != 0 ? pending_mod_title_id
+                                                              : system.GetApplicationProcessProgramID();
+            auto manifest = Mods::ModRuntime::Discover(system, mod_title_id,
+                                                       pending_mod_build_id);
+            const bool idle = !manifest;
+            if (!manifest) {
+                // No package for this title: the second screen shows the game's own icon,
+                // dimmed on black, instead of mirroring the top screen.
+                manifest = Mods::ModRuntime::IdleManifest(mod_title_id);
+            }
+            if (manifest) {
+                mod_runtime.emplace(system, std::move(*manifest));
+                if (idle) {
+                    mod_runtime->MarkIdlePage();
+                }
+                mod_runtime->SetMainMemoryParameters(pending_mod_base, pending_mod_size);
+                mod_runtime->Initialize();
+            }
+            pending_mod_base = 0;
         }
 
         // Register with applet manager
@@ -436,7 +459,6 @@ struct System::Impl {
 
         // Reset per-game flags
         Settings::values.use_squashed_iterated_blend = false;
-        Core::OnlineSpeedLock::Reset();
 
         is_powered_on = false;
         exit_locked = false;
@@ -450,11 +472,22 @@ struct System::Impl {
         kernel.SuspendEmulation(true);
         kernel.CloseServices();
         kernel.ShutdownCores();
+        mod_runtime.reset();
+        dsmod_mailbox_address = dsmod_mailbox_size = 0;
+        dsmod_mailbox_epoch_offset.reset();
+        dsmod_mailbox_epoch.store(0, std::memory_order_release);
+        ResetPendingDualScreenMod();
+        // Before the services: the cheat tick still runs on the timing thread here, and reads the
+        // controllers through the service manager (it crashed in a freed mutex when a game with
+        // cheats was stopped). The tick takes the same lock, so a running one finishes first and
+        // the later ones find no engine.
+        {
+            std::scoped_lock lock{cheat_engines_mutex};
+            cheat_engines.clear();
+        }
         services.reset();
-        applet_manager.ReleaseFirmwarePrograms();
         service_manager.reset();
         fs_controller.Reset();
-        cheat_engine.reset();
         core_timing.ClearPendingEvents();
         app_loader.reset();
         audio_core.reset();
@@ -463,15 +496,6 @@ struct System::Impl {
         perf_stats.reset();
         cpu_manager.Shutdown();
         debugger.reset();
-        // The general channel's event is a kernel object: it goes before the kernel does (left
-        // to System's destructor, it closed a freed KEvent and crashed every exit after a HOME
-        // session).
-        {
-            std::scoped_lock lk{general_channel_mutex};
-            general_channel_event.reset();
-            general_channel_context.reset();
-            general_channel.clear();
-        }
         kernel.Shutdown();
         stop_event = {};
         Network::RestartSocketOperations();
@@ -503,8 +527,27 @@ struct System::Impl {
         return perf_stats->GetAndResetStats(core_timing.GetGlobalTimeUs());
     }
 
+    // Cheats run only for the application process, which is also the one frontends show.
+    Memory::CheatEngine* FindApplicationCheatEngine() {
+        const auto it = cheat_engines.find(kernel.ApplicationProcess());
+        return it != cheat_engines.end() ? it->second.get() : nullptr;
+    }
+
     Timing::CoreTiming core_timing;
     Kernel::KernelCore kernel;
+    // Outlive applet owners so process finalization can always unregister its engine.
+    std::mutex cheat_engines_mutex;
+    std::unordered_map<const Kernel::KProcess*, std::unique_ptr<Memory::CheatEngine>> cheat_engines;
+    // Scheduled while any engine is registered.
+    std::shared_ptr<Timing::EventType> cheat_engines_event{Timing::CreateEvent(
+        "CheatEngine::FrameCallback",
+        [this](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
+            std::scoped_lock lock{cheat_engines_mutex};
+            if (auto* const engine = FindApplicationCheatEngine()) {
+                engine->Execute();
+            }
+            return std::nullopt;
+        })};
     /// RealVfsFilesystem instance
     FileSys::VirtualFilesystem virtual_filesystem;
     Service::FileSystem::FileSystemController fs_controller;
@@ -524,9 +567,6 @@ struct System::Impl {
     Core::SpeedLimiter speed_limiter;
     ExecuteProgramCallback execute_program_callback;
     ExitCallback exit_callback;
-
-    std::mutex host_stop_mutex;
-    std::string host_stop_reason; ///< Harbor: why the host stopped the console (StopForHostFailure).
     ApplicationChangedCallback application_changed_callback;
 
     std::optional<Service::Services> services;
@@ -537,7 +577,41 @@ struct System::Impl {
     std::optional<Tegra::Host1x::Host1x> host1x_core;
     std::optional<Core::DeviceMemory> device_memory;
     std::optional<AudioCore::AudioCore> audio_core;
-    std::optional<Memory::CheatEngine> cheat_engine;
+    std::optional<Mods::ModRuntime> mod_runtime;
+    void ResetPendingDualScreenMod() {
+        pending_mod_build_id = {};
+        pending_mod_base = 0;
+        pending_mod_title_id = 0;
+        pending_mod_size = 0;
+    }
+    std::array<u8, 0x20> pending_mod_build_id{};
+    VAddr pending_mod_base{};
+    u64 pending_mod_title_id{};
+    u64 pending_mod_size{};
+    void InvalidateDualScreenGuestMailbox() {
+        // No module callback or title-specific offsets. The timing thread is paused at ordinary
+        // Pause/Run; the debugger may also call this while only guest threads are stopped.
+        std::scoped_lock lock{dsmod_mailbox_epoch_mutex};
+        if (!dsmod_mailbox_epoch_offset || dsmod_mailbox_size < 4 ||
+            *dsmod_mailbox_epoch_offset > dsmod_mailbox_size - 4) return;
+        auto* process = kernel.ApplicationProcess();
+        if (!process) return;
+        auto* pointer = process->GetMemory().GetPointer<u32>(
+            dsmod_mailbox_address + *dsmod_mailbox_epoch_offset);
+        if (!pointer || reinterpret_cast<uintptr_t>(pointer) % alignof(u32) != 0) return;
+        u32 epoch = dsmod_mailbox_epoch.load(std::memory_order_relaxed) + 1;
+        if (epoch == 0) epoch = 1;
+        u32 expected{};
+        (void)Common::AtomicCompareAndSwap(pointer, u32{}, u32{}, expected);
+        while (!Common::AtomicCompareAndSwap(pointer, epoch, expected, expected)) {}
+        dsmod_mailbox_epoch.store(epoch, std::memory_order_release);
+    }
+    std::mutex dsmod_mailbox_epoch_mutex;
+    std::optional<u32> dsmod_mailbox_epoch_offset;
+    std::atomic<u32> dsmod_mailbox_epoch{};
+    u64 dsmod_mailbox_address{};
+    u64 dsmod_mailbox_size{};
+    InputCommon::InputSubsystem* input_subsystem{};
     std::optional<Tools::Freezer> memory_freezer;
     std::optional<Tools::RenderdocAPI> renderdoc_api;
     std::optional<Tegra::GPU> gpu_core;
@@ -561,8 +635,6 @@ struct System::Impl {
 
     mutable std::mutex suspend_guard;
     std::mutex general_channel_mutex;
-    std::mutex nvdec_active_mutex;
-    std::unordered_map<u64, u32> nvdec_active_channels;
     std::atomic_bool is_paused{};
     std::atomic_bool is_shutting_down{};
     std::atomic_bool is_powered_on{};
@@ -570,6 +642,7 @@ struct System::Impl {
     bool extended_memory_layout : 1 = false;
     bool exit_locked : 1 = false;
     bool exit_requested : 1 = false;
+    bool nvdec_active : 1 = false;
 
     void EnsureGeneralChannelInitialized(System& system) {
         if (!general_channel_event) {
@@ -633,20 +706,16 @@ void System::UnstallApplication() {
     impl->UnstallApplication();
 }
 
-void System::NotifyNVDECChannelOpen(u64 process_id) {
-    impl->NotifyNVDECChannelOpen(process_id);
+bool System::RunWithGuestThreadsSuspended(const std::function<void()>& fn) {
+    return impl->RunWithGuestThreadsSuspended(fn);
 }
 
-void System::NotifyNVDECChannelClose(u64 process_id) {
-    impl->NotifyNVDECChannelClose(process_id);
+void System::SetNVDECActive(bool is_nvdec_active) {
+    impl->SetNVDECActive(is_nvdec_active);
 }
 
 bool System::GetNVDECActive() {
     return impl->GetNVDECActive();
-}
-
-bool System::IsNVDECActiveForProcess(u64 process_id) {
-    return impl->IsNVDECActiveForProcess(process_id);
 }
 
 void System::InitializeDebugger() {
@@ -840,11 +909,81 @@ FileSys::VirtualFilesystem System::GetFilesystem() const {
     return impl->virtual_filesystem;
 }
 
-void System::RegisterCheatList(const std::vector<Memory::CheatEntry>& list,
-                               const std::array<u8, 32>& build_id, u64 main_region_begin,
+void System::SetInputSubsystem(InputCommon::InputSubsystem* input_subsystem) {
+    impl->input_subsystem = input_subsystem;
+}
+
+InputCommon::InputSubsystem* System::GetInputSubsystem() const {
+    return impl->input_subsystem;
+}
+
+void System::SetDualScreenGuestMailbox(u64 address, u64 size, std::optional<u32> epoch_offset) {
+    impl->dsmod_mailbox_address = address;
+    impl->dsmod_mailbox_size = size;
+    impl->dsmod_mailbox_epoch_offset = epoch_offset;
+    impl->dsmod_mailbox_epoch.store(0, std::memory_order_release);
+}
+
+void System::InvalidateDualScreenGuestMailbox() {
+    impl->InvalidateDualScreenGuestMailbox();
+}
+
+u32 System::GetDualScreenGuestMailboxEpoch() const {
+    return impl->dsmod_mailbox_epoch.load(std::memory_order_acquire);
+}
+
+std::pair<u64, u64> System::GetDualScreenGuestMailbox() const {
+    return {impl->dsmod_mailbox_address, impl->dsmod_mailbox_size};
+}
+
+Core::Mods::ModRuntime* System::ModRuntime() {
+    return impl->mod_runtime ? std::addressof(*impl->mod_runtime) : nullptr;
+}
+
+void System::RegisterDualScreenMod(const std::array<u8, 0x20>& build_id, VAddr main_region_begin,
+                                   u64 main_region_size) {
+    // Called from the loader, before the application process exists: just remember the extents.
+    if (impl->pending_mod_base != 0) {
+        return; // first module wins (main)
+    }
+    impl->pending_mod_build_id = build_id;
+    impl->pending_mod_base = main_region_begin;
+    impl->pending_mod_size = main_region_size;
+}
+
+void System::RegisterCheatList(Kernel::KProcess& process, Memory::CheatList list,
+                               const std::array<u8, 0x20>& build_id, u64 main_region_begin,
                                u64 main_region_size) {
-    impl->cheat_engine.emplace(*this, list, build_id);
-    impl->cheat_engine->SetMainMemoryParameters(main_region_begin, main_region_size);
+    constexpr auto CHEAT_ENGINE_NS = std::chrono::nanoseconds{1000000000 / 12};
+
+    auto engine = std::make_unique<Memory::CheatEngine>(*this, process, std::move(list), build_id,
+                                                        main_region_begin, main_region_size);
+    std::scoped_lock lock{impl->cheat_engines_mutex};
+    if (impl->cheat_engines.empty()) {
+        impl->core_timing.ScheduleLoopingEvent(CHEAT_ENGINE_NS, CHEAT_ENGINE_NS,
+                                               impl->cheat_engines_event);
+    }
+    impl->cheat_engines.insert_or_assign(&process, std::move(engine));
+}
+
+void System::UnregisterCheatList(const Kernel::KProcess& process) {
+    std::scoped_lock lock{impl->cheat_engines_mutex};
+    if (impl->cheat_engines.erase(&process) != 0 && impl->cheat_engines.empty()) {
+        impl->core_timing.UnscheduleEvent(impl->cheat_engines_event,
+                                          Timing::UnscheduleEventType::NoWait);
+    }
+}
+
+std::vector<Memory::RuntimeCheatInfo> System::GetRuntimeCheats() const {
+    std::scoped_lock lock{impl->cheat_engines_mutex};
+    const auto* const engine = impl->FindApplicationCheatEngine();
+    return engine != nullptr ? engine->GetCheats() : std::vector<Memory::RuntimeCheatInfo>{};
+}
+
+bool System::SetCheatEnabled(u32 id, bool enabled) {
+    std::scoped_lock lock{impl->cheat_engines_mutex};
+    auto* const engine = impl->FindApplicationCheatEngine();
+    return engine != nullptr && engine->SetCheatEnabled(id, enabled);
 }
 
 void System::SetFrontendAppletSet(Service::AM::Frontend::FrontendAppletSet&& set) {
@@ -960,12 +1099,71 @@ void System::RegisterCoreThread(std::size_t id) {
     impl->kernel.RegisterCoreThread(id);
 }
 
-void System::RegisterHostThread() {
-    impl->kernel.RegisterHostThread();
+const u8* System::DeviceMemoryBase() {
+    return impl->device_memory->buffer.BackingBasePointer();
 }
 
-void System::LogGuestThreads() {
-    Debug::LogGuestThreads(*this);
+Memory::GuestMemoryAccess& System::ApplicationGuestMemory() {
+    return ApplicationMemory();
+}
+
+std::chrono::nanoseconds System::GlobalTimeNs() {
+    return CoreTiming().GetGlobalTimeNs();
+}
+
+std::chrono::microseconds System::GlobalTimeUs() {
+    return CoreTiming().GetGlobalTimeUs();
+}
+
+std::shared_ptr<Timing::EventType> System::CreateTimingEvent(std::string name,
+                                                             TimedCallback&& callback) {
+    return Timing::CreateEvent(std::move(name), std::move(callback));
+}
+
+void System::ScheduleLoopingEvent(std::chrono::nanoseconds start_time,
+                                  std::chrono::nanoseconds resched_time,
+                                  const std::shared_ptr<Timing::EventType>& event) {
+    CoreTiming().ScheduleLoopingEvent(start_time, resched_time, event);
+}
+
+void System::UnscheduleEvent(const std::shared_ptr<Timing::EventType>& event) {
+    CoreTiming().UnscheduleEvent(event, {});
+}
+
+void System::SignalEvent(Kernel::KEvent& event) {
+    event.Signal(Kernel());
+}
+
+void System::ClearEvent(Kernel::KEvent& event) {
+    event.Clear(Kernel());
+}
+
+void System::OpenProcess(Kernel::KProcess& process) {
+    process.Open(Kernel());
+}
+
+void System::CloseProcess(Kernel::KProcess& process) {
+    process.Close(Kernel());
+}
+
+Memory::GuestMemoryAccess& System::ProcessMemory(Kernel::KProcess& process) {
+    return process.GetMemory();
+}
+
+Common::ProcessAddress System::TransferMemoryAddress(Kernel::KTransferMemory& transfer_memory) {
+    return transfer_memory.GetSourceAddress();
+}
+
+u64 System::GPUTicks() {
+    return CoreTiming().GetGPUTicks();
+}
+
+void System::EndGameFrame() {
+    GetPerfStats().EndGameFrame();
+}
+
+void System::RegisterHostThread() {
+    impl->kernel.RegisterHostThread();
 }
 
 bool System::IsMulticore() const {
@@ -1057,20 +1255,6 @@ void System::Exit() {
     } else {
         LOG_CRITICAL(Core, "exit_callback must be initialized by the frontend");
     }
-}
-
-void System::StopForHostFailure(std::string reason) {
-    LOG_CRITICAL(Core, "harbor: the console stops: {}", reason);
-    {
-        std::scoped_lock lock{impl->host_stop_mutex};
-        impl->host_stop_reason = std::move(reason);
-    }
-    Exit();
-}
-
-std::string System::TakeHostStopReason() {
-    std::scoped_lock lock{impl->host_stop_mutex};
-    return std::exchange(impl->host_stop_reason, {});
 }
 
 void System::RegisterApplicationChangedCallback(ApplicationChangedCallback&& callback) {

@@ -5,9 +5,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // import android.annotation.SuppressLint
-import com.android.build.gradle.api.ApplicationVariant
 import kotlin.collections.setOf
 import org.jlleitschuh.gradle.ktlint.reporter.ReporterType
+import com.github.triplet.gradle.androidpublisher.ReleaseStatus
 import org.gradle.api.tasks.Copy
 
 plugins {
@@ -17,6 +17,7 @@ plugins {
     kotlin("plugin.serialization") version "1.9.20"
     id("androidx.navigation.safeargs.kotlin")
     id("org.jlleitschuh.gradle.ktlint") version "11.4.0"
+    id("com.github.triplet.play") version "3.8.6"
     id("idea")
 }
 
@@ -34,7 +35,12 @@ android {
     namespace = "org.yuzu.yuzu_emu"
 
     compileSdkVersion = "android-36"
-    ndkVersion = "28.2.13676358"
+    ndkVersion = "30.0.16248370"
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
 
     val isNightly =
         providers.gradleProperty("nightly").orNull?.toBooleanStrictOrNull() ?: false
@@ -62,7 +68,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "org.openpak.harbor"
+        applicationId = "dev.eden.eden_emulator"
         minSdk = 24
         targetSdk = 36
         versionName = getGitVersion()
@@ -77,11 +83,8 @@ android {
                 arguments.addAll(
                     listOf(
                         "-DENABLE_QT=0", // Don't use QT
-                        "-DENABLE_WEB_SERVICE=OFF", // Harbor: no third-party services
-                        "-DENABLE_UPDATE_CHECKER=OFF",
-                        "-DUSE_DISCORD_PRESENCE=OFF",
+                        "-DENABLE_WEB_SERVICE=1", // Enable web service
                         "-DANDROID_ARM_NEON=true", // cryptopp requires Neon to work
-                        "-DYUZU_USE_CPM=ON",
                         "-DCPMUTIL_FORCE_BUNDLED=ON",
                         "-DYUZU_USE_BUNDLED_FFMPEG=ON",
                         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
@@ -94,6 +97,7 @@ android {
 
                 if (isNightly) {
                     arguments.addAll(listOf(
+                        "-DENABLE_UPDATE_CHECKER=ON",
                         "-DNIGHTLY_BUILD=ON",
                     ))
                 }
@@ -142,9 +146,7 @@ android {
             }
 
             isMinifyEnabled = true
-            // -PharborDebuggable (or ORG_GRADLE_PROJECT_harborDebuggable=1) for a hang-debugging test
-            // build: same package and data, so debuggerd can read native stacks.
-            isDebuggable = project.hasProperty("harborDebuggable")
+            isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -154,45 +156,61 @@ android {
         // builds a release build that doesn't need signing
         // Attaches 'debug' suffix to version and package name, allowing installation alongside the release build.
         register("relWithDebInfo") {
+            manifestPlaceholders += mapOf("appNameSuffix" to " Debug Release")
             isDefault = true
             signingConfig = signingConfigs.getByName("default")
-            isDebuggable = true
+            isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
 
-            manifestPlaceholders += mapOf("appNameSuffix" to " Debug Release")
-
             versionNameSuffix = "-relWithDebInfo"
             applicationIdSuffix = ".relWithDebInfo"
-            isJniDebuggable = true
+            isJniDebuggable = false
         }
 
         // Signed by debug key disallowing distribution on Play Store.
         // Attaches 'debug' suffix to version and package name, allowing installation alongside the release build.
         debug {
+            manifestPlaceholders += mapOf("appNameSuffix" to " Debug")
             signingConfig = signingConfigs.getByName("default")
             isDebuggable = true
             isJniDebuggable = true
             versionNameSuffix = "-debug"
             applicationIdSuffix = ".debug"
-
-            manifestPlaceholders += mapOf("appNameSuffix" to " Debug")
         }
     }
 
     // appNameBase is used for the primary identifier
-    // this should be "Harbor <flavorName>"
+    // this should be "Eden <flavorName>"
     flavorDimensions.add("version")
     productFlavors {
         create("mainline") {
+            manifestPlaceholders += mapOf("appNameBase" to "Eden")
             dimension = "version"
             isDefault = true
             minSdk = 33
 
-            manifestPlaceholders += mapOf("appNameBase" to "Harbor")
-            resValue("string", "app_name_suffixed", "Harbor")
+            resValue("string", "app_name_suffixed", "Eden")
+
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
+        }
+
+        create("genshinSpoof") {
+            manifestPlaceholders += mapOf("appNameBase" to "Eden Optimized")
+            dimension = "version"
+            minSdk = 35
+            resValue("string", "app_name_suffixed", "Eden Optimized")
+            applicationId = "com.miHoYo.Yuanshen"
+
+            externalNativeBuild {
+                cmake {
+                    arguments.add("-DGENSHIN_SPOOF=ON")
+                }
+            }
 
             ndk {
                 abiFilters += listOf("arm64-v8a")
@@ -200,10 +218,11 @@ android {
         }
 
         create("legacy") {
+            manifestPlaceholders += mapOf("appNameBase" to "Eden Legacy")
             dimension = "version"
             minSdk = 29
-            manifestPlaceholders += mapOf("appNameBase" to "Harbor")
-            resValue("string", "app_name_suffixed", "Harbor")
+            resValue("string", "app_name_suffixed", "Eden Legacy")
+            applicationId = "dev.legacy.eden_emulator"
 
             externalNativeBuild {
                 cmake {
@@ -221,6 +240,22 @@ android {
                 abiFilters += listOf("arm64-v8a")
             }
         }
+
+        create("chromeOS") {
+            manifestPlaceholders += mapOf("appNameBase" to "Eden ChromeOS")
+            dimension = "version"
+            resValue("string", "app_name_suffixed", "Eden ChromeOS")
+
+            ndk {
+                abiFilters += listOf("x86_64")
+            }
+
+            externalNativeBuild {
+                cmake {
+                    abiFilters("x86_64")
+                }
+            }
+        }
     }
 
     externalNativeBuild {
@@ -231,12 +266,12 @@ android {
     }
 
     productFlavors.all {
-        val currentName = manifestPlaceholders["appNameBase"] as? String ?: "Harbor"
+        val currentName = manifestPlaceholders["appNameBase"] as? String ?: "Eden"
         val suffix = if (isNightly) " Nightly" else ""
 
         // apply nightly suffix I/A
         resValue("string", "app_name_suffixed", "$currentName$suffix")
-        resValue("string", "app_name", "Harbor$suffix")
+        resValue("string", "app_name", "Eden$suffix")
     }
 
     sourceSets {
@@ -287,6 +322,15 @@ ktlint {
     }
 }
 
+play {
+    val keyPath = System.getenv("SERVICE_ACCOUNT_KEY_PATH")
+    if (keyPath != null) {
+        serviceAccountCredentials.set(File(keyPath))
+    }
+    track.set(System.getenv("STORE_TRACK") ?: "internal")
+    releaseStatus.set(ReleaseStatus.COMPLETED)
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
@@ -334,7 +378,6 @@ fun getGitVersion(): String {
         listOf(
             "git",
             "describe",
-            "--tags",
             "--always",
             "--long"
         )
@@ -378,3 +421,6 @@ afterEvaluate {
         }
     }
 }
+
+// Eden Duo: identity, version, build flags and resource overlay (see duo.gradle).
+apply(from = "duo.gradle")

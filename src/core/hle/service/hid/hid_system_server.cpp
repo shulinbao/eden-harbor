@@ -8,13 +8,13 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/set/settings_types.h"
 #include "hid_core/hid_result.h"
-#include "hid_core/resource_manager.h"
-#include "hid_core/resources/hid_firmware_settings.h"
-#include "hid_core/resources/npad/npad.h"
-#include "hid_core/resources/npad/npad_types.h"
-#include "hid_core/resources/npad/npad_vibration.h"
-#include "hid_core/resources/palma/palma.h"
-#include "hid_core/resources/touch_screen/touch_screen.h"
+#include "core/hle/service/hid/resource_manager.h"
+#include "core/hle/service/hid/resources/hid_firmware_settings.h"
+#include "core/hle/service/hid/resources/npad/npad.h"
+#include "core/hle/service/hid/resources/npad/npad_types.h"
+#include "core/hle/service/hid/resources/npad/npad_vibration.h"
+#include "core/hle/service/hid/resources/palma/palma.h"
+#include "core/hle/service/hid/resources/touch_screen/touch_screen.h"
 
 namespace Service::HID {
 
@@ -104,7 +104,7 @@ IHidSystemServer::IHidSystemServer(Core::System& system_, std::shared_ptr<Resour
         {511, &IHidSystemServer::GetVibrationMasterVolume, "GetVibrationMasterVolume"},
         {512, &IHidSystemServer::BeginPermitVibrationSession, "BeginPermitVibrationSession"},
         {513, &IHidSystemServer::EndPermitVibrationSession, "EndPermitVibrationSession"},
-        {514, &IHidSystemServer::SendVibrationNotificationPattern, "SendVibrationNotificationPattern"},
+        {514, nullptr, "Unknown514"},
         {520, nullptr, "EnableHandheldHids"},
         {521, nullptr, "DisableHandheldHids"},
         {522, nullptr, "SetJoyConRailEnabled"},
@@ -503,10 +503,6 @@ void IHidSystemServer::GetUniquePadsFromNpad(HLERequestContext& ctx) {
 
     const std::vector<Core::HID::UniquePadId> unique_pads{};
 
-    if (!unique_pads.empty()) {
-        ctx.WriteBuffer(unique_pads);
-    }
-
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
     rb.Push(static_cast<u32>(unique_pads.size()));
@@ -711,28 +707,6 @@ void IHidSystemServer::BeginPermitVibrationSession(HLERequestContext& ctx) {
     rb.Push(result);
 }
 
-void IHidSystemServer::SendVibrationNotificationPattern(HLERequestContext& ctx) {
-    // Input as the Ryujinx Harbor observed it from qlaunch's System Settings page (pattern 0x21 on
-    // every item change), plus the pid descriptor; no output is assumed.
-    IPC::RequestParser rp{ctx};
-    struct Parameters {
-        u32 pattern;
-        u32 unknown;
-        u64 applet_resource_user_id;
-    };
-    static_assert(sizeof(Parameters) == 0x10, "Parameters has incorrect size.");
-
-    const auto parameters{rp.PopRaw<Parameters>()};
-
-    LOG_WARNING(Service_HID,
-                "unknown contract: hid:sys 514 SendVibrationNotificationPattern pattern={:#x} "
-                "unknown={:#x}; no output, no rumble",
-                parameters.pattern, parameters.unknown);
-
-    IPC::ResponseBuilder rb{ctx, 2};
-    rb.Push(ResultSuccess);
-}
-
 void IHidSystemServer::EndPermitVibrationSession(HLERequestContext& ctx) {
     LOG_INFO(Service_HID, "called");
 
@@ -780,7 +754,7 @@ void IHidSystemServer::AcquireDeviceRegisteredEventForControllerSupport(HLEReque
 }
 
 void IHidSystemServer::GetRegisteredDevices(HLERequestContext& ctx) {
-    LOG_WARNING(Service_HID, "{}hid:sys {}: 0 registered devices", ctx.GetCommand() == 551 ? "unknown contract: " : "(STUBBED) ", ctx.GetCommand()); //548 or 551
+    LOG_WARNING(Service_HID, "(STUBBED) called, command={}", ctx.GetCommand()); //548 or 551
 
     struct RegisterData {
         std::array<u8, 0x68> data;

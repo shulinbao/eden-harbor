@@ -8,6 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONObject
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -26,6 +29,7 @@ import androidx.fragment.app.activityViewModels
 import androidx.navigation.fragment.findNavController
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -68,9 +72,114 @@ class GamesFragment : Fragment() {
         private const val PREF_SORT_TYPE = "GamesSortType"
     }
 
+    // [OpenPak] players online per title, refreshed from the public status endpoint
+    // (GET https://openpak.org/api/v1/status -> {"titles":[{"title_id":"...","players":N},...]}).
+    private val onlineCountsHandler = Handler(Looper.getMainLooper())
+    @Volatile private var onlineCountsPolling = false
+
+    private val onlineCountsPoll = object : Runnable {
+        override fun run() {
+            Thread {
+                try {
+                    val counts = fetchOpenPakOnlineCounts()
+                    // An empty answer means the fetch failed; keep the last known counts.
+                    if (!counts.isNullOrEmpty()) {
+                        onlineCountsHandler.post {
+                            if (_binding != null && ::gameAdapter.isInitialized) {
+                                gameAdapter.setOnlineCounts(counts)
+                            }
+                        }
+                    }
+                    val titles = fetchOpenPakTitles()
+                    // An empty answer means the fetch failed; keep the last known set.
+                    if (!titles.isNullOrEmpty()) {
+                        onlineCountsHandler.post {
+                            if (_binding != null && ::gameAdapter.isInitialized) {
+                                gameAdapter.setSupportedTitles(titles)
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    // ignore, retry on the next tick
+                }
+                if (onlineCountsPolling) {
+                    onlineCountsHandler.postDelayed(this, 30_000L)
+                }
+            }.start()
+        }
+    }
+
+    private fun fetchOpenPakOnlineCounts(): Map<String, Int>? {
+        try {
+            val conn = java.net.URL(
+                "https://openpak.org/api/v1/status"
+            ).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 5000
+            conn.readTimeout = 5000
+            try {
+                if (conn.responseCode != 200) return null
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val obj = JSONObject(body)
+                val arr = obj.optJSONArray("titles") ?: return null
+                val out = HashMap<String, Int>()
+                for (i in 0 until arr.length()) {
+                    val t = arr.optJSONObject(i) ?: continue
+                    val tid = t.optString("title_id")
+                    val players = t.optInt("players", 0)
+                    if (tid.isNotEmpty() && players > 0) {
+                        out[tid.lowercase()] = players
+                    }
+                }
+                return out
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            return null
+        }
+    }
+
+    private fun fetchOpenPakTitles(): Set<String>? {
+        try {
+            val conn = java.net.URL(
+                "https://openpak.org/api/v1/titles"
+            ).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 5000
+            conn.readTimeout = 5000
+            try {
+                if (conn.responseCode != 200) return null
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val obj = JSONObject(body)
+                val arr = obj.optJSONArray("titles") ?: return null
+                val out = HashSet<String>()
+                for (i in 0 until arr.length()) {
+                    val t = arr.optJSONObject(i) ?: continue
+                    if (t.optString("console") != "Switch") continue
+                    val ids = t.optJSONArray("title_ids")
+                    if (ids != null) {
+                        for (j in 0 until ids.length()) {
+                            val tid = ids.optString(j)
+                            if (tid.isNotEmpty()) out.add(tid.lowercase())
+                        }
+                    } else {
+                        val tid = t.optString("title_id")
+                        if (tid.isNotEmpty()) out.add(tid.lowercase())
+                    }
+                }
+                return out
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            return null
+        }
+    }
+
     private val gamesViewModel: GamesViewModel by activityViewModels()
     private val homeViewModel: HomeViewModel by activityViewModels()
     private lateinit var gameAdapter: GameAdapter
+    // Eden Duo: companion games not in the library, after the games (UnownedCompanionGamesAdapter).
+    private lateinit var unownedAdapter: org.yuzu.yuzu_emu.duo.UnownedCompanionGamesAdapter
 
     private val preferences =
         PreferenceManager.getDefaultSharedPreferences(YuzuApplication.appContext)
@@ -117,11 +226,14 @@ class GamesFragment : Fragment() {
         gameAdapter = GameAdapter(
             requireActivity() as AppCompatActivity
         )
+        unownedAdapter = org.yuzu.yuzu_emu.duo.UnownedCompanionGamesAdapter(requireActivity())
+        unownedAdapter.cardSizeProvider = { gameAdapter.cardSize }
 
         applyGridGamesBinding()
 
         binding.swipeRefresh.apply {
             (binding.swipeRefresh as? SwipeRefreshLayout)?.setOnRefreshListener {
+                gamesViewModel.dualScreen.refreshDualScreenSupport(force = true)
                 gamesViewModel.reloadGames(false)
             }
             (binding.swipeRefresh as? SwipeRefreshLayout)?.setProgressBackgroundColorSchemeColor(
@@ -146,16 +258,12 @@ class GamesFragment : Fragment() {
 
         gamesViewModel.isReloading.collect(viewLifecycleOwner) {
             (binding.swipeRefresh as? SwipeRefreshLayout)?.isRefreshing = it
-            binding.noticeText.setVisible(
-                visible = gamesViewModel.games.value.isEmpty() && !it,
-                gone = false
-            )
+            filterAndSearch()
         }
         gamesViewModel.games.collect(viewLifecycleOwner) {
-            if (it.isNotEmpty()) {
-                setAdapter(it)
-            }
+            setAdapter(it)
         }
+        dualScreenFilter.collect(viewLifecycleOwner)
         gamesViewModel.shouldSwapData.collect(
             viewLifecycleOwner,
             resetState = { gamesViewModel.setShouldSwapData(false) }
@@ -228,8 +336,18 @@ class GamesFragment : Fragment() {
             if (savedViewType != GameAdapter.VIEW_TYPE_CAROUSEL) {
                 (this as? CarouselRecyclerView)?.setupCarousel(false)
             }
-            adapter = gameAdapter
+            // Eden Duo: the "not in your library" section follows the games, its header a full
+            // row (the carousel has no header and sizes its tiles like the game cards).
+            unownedAdapter.setStyle(savedViewType)
+            (layoutManager as? GridLayoutManager)?.let { grid ->
+                grid.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                    override fun getSpanSize(position: Int): Int =
+                        if (unownedAdapter.isHeader(position - gameAdapter.itemCount)) grid.spanCount else 1
+                }
+            }
+            adapter = ConcatAdapter(gameAdapter, unownedAdapter)
             lastViewType = savedViewType
+            filterAndSearch() // Eden Duo: the empty notice depends on the section's visibility.
         }
     }
 
@@ -242,6 +360,8 @@ class GamesFragment : Fragment() {
 
     override fun onPause() {
         super.onPause()
+        onlineCountsPolling = false
+        onlineCountsHandler.removeCallbacks(onlineCountsPoll)
         if (getCurrentViewType() == GameAdapter.VIEW_TYPE_CAROUSEL) {
             gamesViewModel.lastScrollPosition = (binding.gridGames as? CarouselRecyclerView)?.getClosestChildPosition() ?: 0
         }
@@ -249,41 +369,46 @@ class GamesFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        onlineCountsPolling = true
+        onlineCountsHandler.removeCallbacks(onlineCountsPoll)
+        onlineCountsHandler.post(onlineCountsPoll)
+        gamesViewModel.dualScreen.refreshAfterEmulatorImport()
+        gamesViewModel.dualScreen.refreshDualScreenSupport()
         if (getCurrentViewType() == GameAdapter.VIEW_TYPE_CAROUSEL) {
             (binding.gridGames as? CarouselRecyclerView)?.setupCarousel(true)
             (binding.gridGames as? CarouselRecyclerView)?.restoreScrollState(gamesViewModel.lastScrollPosition)
         }
     }
 
-    private var lastSearchText: String = ""
-    private var lastFilter: Int = preferences.getInt(PREF_SORT_TYPE, View.NO_ID)
-
     private fun setAdapter(games: List<Game>) {
-        val currentSearchText = binding.searchText.text.toString()
-        val currentFilter = binding.filterButton.id
-
-        val searchChanged = currentSearchText != lastSearchText
-        val filterChanged = currentFilter != lastFilter
-
-        if (searchChanged || filterChanged) {
-            filterAndSearch(games)
-            lastSearchText = currentSearchText
-            lastFilter = currentFilter
-        } else {
-            submitGameList(games)
-            gamesViewModel.setFilteredGames(games)
-        }
+        filterAndSearch(games)
     }
 
     private fun submitGameList(games: List<Game>) {
-        val adapter = (binding.gridGames as? RecyclerView)?.adapter as? GameAdapter
+        // Eden Duo: the "not in your library" section (hidden while searching).
+        val unowned = dualScreenFilter.unowned(
+            binding.searchText.text.toString(),
+            currentFilter == View.NO_ID || currentFilter == R.id.alphabetical
+        )
+        dualScreenFilter.updateNotice(
+            binding.noticeText,
+            games,
+            unowned.isNotEmpty()
+        )
+        val attached = (binding.gridGames as? RecyclerView)?.adapter
+        val adapter = gameAdapter.takeIf { attached === it || attached is ConcatAdapter }
         if (adapter == null) {
+            unownedAdapter.submit(unowned)
             schedulePostReloadListSettle()
             return
         }
 
         val submitGeneration = ++gameListSubmitGeneration
         adapter.submitList(games) {
+            // The section follows the games: submitted before the (asynchronous) game list
+            // commits, it was the only content on open, became the scroll anchor, and the
+            // games then landed above it, leaving the library scrolled to the bottom.
+            unownedAdapter.submit(unowned)
             if (committedGameListSubmitGeneration < submitGeneration) {
                 committedGameListSubmitGeneration = submitGeneration
             }
@@ -321,6 +446,7 @@ class GamesFragment : Fragment() {
 
         // Setup view button
         binding.viewButton.setOnClickListener { showViewMenu(it) }
+        dualScreenFilter.bindButton(binding.dualScreenFilter)
 
         // Setup filter button
         binding.filterButton.setOnClickListener { view ->
@@ -398,6 +524,7 @@ class GamesFragment : Fragment() {
     private fun showFilterMenu(anchor: View) {
         val popup = PopupMenu(requireContext(), anchor)
         popup.menuInflater.inflate(R.menu.menu_game_filters, popup.menu)
+        dualScreenFilter.addMenuItem(popup.menu)
 
         // Set checked state based on current filter
         when (currentFilter) {
@@ -410,6 +537,7 @@ class GamesFragment : Fragment() {
         }
 
         popup.setOnMenuItemClickListener { item ->
+            if (dualScreenFilter.onMenuItem(item)) return@setOnMenuItemClickListener true
             currentFilter = item.itemId
             preferences.edit { putInt(PREF_SORT_TYPE, currentFilter) }
             filterAndSearch()
@@ -422,7 +550,12 @@ class GamesFragment : Fragment() {
     // Track current filter
     private var currentFilter = View.NO_ID
 
-    private fun filterAndSearch(baseList: List<Game> = gamesViewModel.games.value) {
+    // Eden Duo: dual-screen games filter, badges and empty notice (DualScreenGameFilter).
+    private val dualScreenFilter = org.yuzu.yuzu_emu.duo.DualScreenGameFilter(
+        preferences, { gamesViewModel }, { gameAdapter }, { filterAndSearch() })
+
+    private fun filterAndSearch(allGames: List<Game> = gamesViewModel.games.value) {
+        val baseList = dualScreenFilter.filter(allGames)
         val filteredList: List<Game> = when (currentFilter) {
             R.id.alphabetical -> baseList.sortedBy { it.title }
             R.id.filter_recently_played -> {

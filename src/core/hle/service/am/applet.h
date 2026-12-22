@@ -6,12 +6,8 @@
 
 #pragma once
 
-#include <array>
-#include <atomic>
-#include <chrono>
 #include <deque>
 #include <mutex>
-#include <optional>
 #include <stack>
 
 #include "common/math_util.h"
@@ -33,10 +29,8 @@
 namespace Service::AM {
 
 struct Applet {
-    explicit Applet(Core::System& system_, std::unique_ptr<Process> process_, bool is_application);
+    explicit Applet(Core::System& system, std::unique_ptr<Process> process_, bool is_application);
     ~Applet();
-
-    Core::System& system;
 
     // Lock
     std::mutex lock{};
@@ -96,16 +90,6 @@ struct Applet {
 
     // Common state
     bool sleep_lock_enabled{};
-    // Sleep lock (ICommonStateGetter 10-13), as the 23.0.1 am keeps it: how often it was
-    // requested, whether am has granted it (sleep_lock_event signalled), and the sleep sequence
-    // whose RequestToPrepareSleep the applet has not answered with a release yet (0 for none).
-    u32 sleep_lock_count{};
-    bool sleep_lock_granted{};
-    u64 sleep_prepare_request_id{};
-    // ISelfController 62/64/65: what the applet asked of the idle timer (sleep and dimming times
-    // handheld/console, in seconds) and when it last reported the user active.
-    std::array<s32, 4> auto_sleep_time_override{};
-    std::chrono::steady_clock::time_point last_user_activity{};
     bool vr_mode_enabled{};
     bool vr_mode_enabled_3d{};
     bool lcd_backlight_off_enabled{};
@@ -126,24 +110,9 @@ struct Applet {
     std::list<std::shared_ptr<Applet>> child_applets{};
     bool is_completed{};
 
-    // Open ILibraryAppletAccessor objects for this applet.
-    std::atomic<u32> accessor_count{};
-
     std::shared_ptr<Applet> reserved_applet{};
     bool unwind_after_reserved{};
     bool is_winding{};
-    // The ended process has been let go as soon as am saw it end, so its memory is back in the
-    // pool at once, as on the console, not when the last reference to this applet goes (a winding
-    // Shop kept its whole web heap while playerSelect and Login ran). Unwinding loads it again.
-    bool process_released{};
-    // The applet asked to end its own process (ExitProcessAndReturn, WindAndDoReserved). Set under
-    // the lock before the process is terminated, so the window system never pauses or resumes a
-    // process the kernel is tearing down (a host-thread SetActivity racing Terminate crashed).
-    bool process_exiting{};
-
-    // ISelfController 20 SetDesirableKeyboardLayout: the layout this applet wants the library
-    // applets it starts to type with (nn::settings::KeyboardLayout).
-    std::optional<u32> desirable_keyboard_layout{};
 
     // Self state
     bool exit_locked{};
@@ -159,14 +128,9 @@ struct Applet {
     bool is_activity_runnable{};
     bool is_pad_interactible{true};
     bool is_touch_interactible{true};
-    bool input_state_applied{false};
     bool window_visible{true};
     bool overlay_watching_short_home_button{false};
     bool overlay_handling_touch_input{false};
-    // HOME session: ICommonStateGetter 100, the applet takes the HOME short press itself while it
-    // holds the foreground; IOverlayFunctions 20, the overlay keeps a short press it watches.
-    bool handles_home_button_short_press{false};
-    bool overlay_handles_home_button_short_press{false};
 
     // Events
     Event overlay_event;

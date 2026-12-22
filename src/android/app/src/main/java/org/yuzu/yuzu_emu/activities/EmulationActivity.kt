@@ -23,7 +23,6 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -39,7 +38,6 @@ import android.view.Surface
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
@@ -56,13 +54,6 @@ import org.yuzu.yuzu_emu.features.input.NativeInput
 import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
 import org.yuzu.yuzu_emu.features.settings.model.IntSetting
 import org.yuzu.yuzu_emu.features.settings.model.Settings
-import org.yuzu.yuzu_emu.harbor.HarborLanReception
-import org.yuzu.yuzu_emu.harbor.HarborAudioFocus
-import org.yuzu.yuzu_emu.harbor.HarborConsole
-import org.yuzu.yuzu_emu.harbor.HarborStartActivity
-import org.yuzu.yuzu_emu.harbor.HarborNative
-import org.yuzu.yuzu_emu.harbor.HarborPower
-import org.yuzu.yuzu_emu.harbor.HarborSleep
 import org.yuzu.yuzu_emu.model.EmulationViewModel
 import org.yuzu.yuzu_emu.model.Game
 import org.yuzu.yuzu_emu.network.NetPlayManager
@@ -71,6 +62,8 @@ import org.yuzu.yuzu_emu.utils.Log
 import org.yuzu.yuzu_emu.utils.MemoryUtil
 import org.yuzu.yuzu_emu.utils.NativeConfig
 import org.yuzu.yuzu_emu.utils.NfcReader
+import org.yuzu.yuzu_emu.utils.ScreenSwap
+import org.yuzu.yuzu_emu.utils.CompanionApp
 import org.yuzu.yuzu_emu.utils.ParamPackage
 import org.yuzu.yuzu_emu.utils.ThemeHelper
 import java.text.NumberFormat
@@ -80,9 +73,6 @@ import androidx.core.os.BundleCompat
 
 class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager.InputDeviceListener {
     private lateinit var binding: ActivityEmulationBinding
-
-    /** Sent through HarborStartActivity from onCreate (a start that skipped Harbor's own). */
-    private var harborRedirected = false
 
     var isActivityRecreated = false
     private lateinit var nfcReader: NfcReader
@@ -96,7 +86,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     private var motionTimestamp: Long = 0
     private var flipMotionOrientation: Boolean = false
 
-    private val lanReception = HarborLanReception()
     private val actionPause = "ACTION_EMULATOR_PAUSE"
     private val actionPlay = "ACTION_EMULATOR_PLAY"
     private val actionMute = "ACTION_EMULATOR_MUTE"
@@ -112,6 +101,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     private var romSwapThreadStopped = false
     private var romSwapGeneration = 0
     private var hasEmulationSession = processHasEmulationSession
+    private var launchRedirected = false
     private val romSwapStopTimeoutRunnable = Runnable { onRomSwapStopTimeout() }
 
     private fun onRomSwapStopTimeout() {
@@ -133,26 +123,16 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Harbor: Android recreates this screen on its own after the process died (the task comes
-        // back from recents). That start has not been through Harbor's (password store, OpenPak,
-        // console preset), so it goes there instead of booting a console half set up.
-        if (!HarborConsole.active && !intent.getBooleanExtra(EXTRA_OVERLAY_GAMELESS_EDIT_MODE, false)) {
-            harborRedirected = true
-            super.onCreate(null)
-            Log.info("[Harbor] emulation screen opened without a console boot (recreated: ${savedInstanceState != null}); starting through Harbor")
-            startActivity(
-                Intent(this, HarborStartActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                    .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            )
-            finish()
-            return
-        }
         Log.gameLaunched = true
         ThemeHelper.setTheme(this)
 
         super.onCreate(savedInstanceState)
-        liveScreens++
+
+        // Eden Duo: "Swap screens" / a game already running on the second display.
+        if (savedInstanceState == null && ScreenSwap.redirectLaunch(this, hasEmulationSession)) {
+            launchRedirected = true
+            return
+        }
 
         NativeConfig.reloadGlobalConfig()
 
@@ -164,9 +144,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
                 hasConfiguredControllers = true
             }
         }
-        if (HarborConsole.active) {
-            InputHandler.bindFirstControllerIfUnbound()
-        } else if (!hasConfiguredControllers && InputHandler.androidControllers.isNotEmpty()) {
+        if (!hasConfiguredControllers && InputHandler.androidControllers.isNotEmpty()) {
             var params: ParamPackage? = null
             for (controller in InputHandler.registeredControllers) {
                 if (controller.get("port", -1) == 0) {
@@ -225,14 +203,8 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         inputManager = getSystemService(INPUT_SERVICE) as InputManager
         inputManager.registerInputDeviceListener(this, null)
 
-        // Harbor console mode: no ongoing notification; the console pauses while Harbor is away.
-        if (!HarborConsole.active) {
-            foregroundService = Intent(this, ForegroundService::class.java)
-            startForegroundService(foregroundService)
-        } else {
-            // The volume keys set the media volume the console plays at, menus included.
-            volumeControlStream = AudioManager.STREAM_MUSIC
-        }
+        foregroundService = Intent(this, ForegroundService::class.java)
+        startForegroundService(foregroundService)
 
         val preferences = PreferenceManager.getDefaultSharedPreferences(YuzuApplication.appContext)
         if (!preferences.getBoolean(Settings.PREF_MEMORY_WARNING_SHOWN, false)) {
@@ -258,11 +230,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        // Harbor console mode runs the firmware's keyboard; keys that reach the activity (volume up,
-        // for one) are Android's to handle, never text for a host inline keyboard.
-        if (HarborConsole.active) {
-            return super.onKeyDown(keyCode, event)
-        }
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (keyCode == KeyEvent.KEYCODE_ENTER) {
                 // Special case, we do not support multiline input, dismiss the keyboard.
@@ -287,57 +254,38 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
 
     override fun onResume() {
         super.onResume()
-        lanReception.acquire(this)
-        foreground = this
         nfcReader.startScanning()
         startMotionSensorListener()
         InputHandler.updateControllerData()
         notifyPhysicalControllerState()
 
         buildPictureInPictureParams()
-        if (HarborConsole.active) {
-            HarborAudioFocus.acquire()
-            HarborNative.checkControllers()
-        }
     }
 
     override fun onPause() {
-        lanReception.release()
-        if (HarborConsole.active) {
-            HarborAudioFocus.release()
-            // Leaving Harbor wakes a sleeping console; the screen's own pause takes over.
-            HarborSleep.wake("Harbor left")
-            mainHandler.removeCallbacks(harborVolumeHold)
-            mainHandler.removeCallbacks(harborVolumeSingle)
-            harborVolumePending = false
-        }
-        if (foreground === this) foreground = null
-        // Nothing stays held in the guest while Harbor is in the background.
-        InputHandler.releaseAll()
         nfcReader.stopScanning()
         stopMotionSensorListener()
         super.onPause()
     }
 
     override fun onDestroy() {
-        if (harborRedirected) {
-            // Finished in onCreate before anything was set up.
-            super.onDestroy()
-            return
-        }
-        liveScreens--
         mainHandler.removeCallbacks(romSwapStopTimeoutRunnable)
         super.onDestroy()
+        if (launchRedirected) return // nothing was set up (see ScreenSwap)
+        if (isFinishing) CompanionApp.endSession() // Eden Duo: No Companion App
         inputManager.unregisterInputDeviceListener(this)
-        if (foregroundService != null) {
-            stopForegroundService(this)
-        }
+        stopForegroundService(this)
         NativeLibrary.playTimeManagerStop()
     }
 
+    // Eden Duo: No Companion App gives the controller back to the game (CompanionApp).
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        CompanionApp.onGameTopResumedChanged(this, isTopResumedActivity)
+    }
+
     override fun onUserLeaveHint() {
-        // Harbor console mode: no picture-in-picture; leaving pauses the console.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !HarborConsole.active) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             if (BooleanSetting.PICTURE_IN_PICTURE.getBoolean() && !isInPictureInPictureMode) {
                 val pictureInPictureParamsBuilder = PictureInPictureParams.Builder()
                     .getPictureInPictureActionsBuilder().getPictureInPictureAspectBuilder()
@@ -448,6 +396,9 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         processHasEmulationSession = true
         emulationViewModel.setIsEmulationStopping(false)
         emulationViewModel.setEmulationStopped(false)
+        // A forced swap can arrive before the old game reported its stop: the new game's start
+        // must be an edge again, or the started collectors (No Companion check) never run for it.
+        emulationViewModel.setEmulationStarted(false)
         setIntent(Intent(intent))
         val navHostFragment =
             supportFragmentManager.findFragmentById(R.id.fragment_container) as NavHostFragment
@@ -465,252 +416,17 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         }
     }
 
-    // Harbor console mode: what runs once the session has stopped, instead of closing this screen.
-    private var harborAfterStop: (() -> Unit)? = null
-    private val harborHeldButtons = mutableSetOf<Int>()
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
 
-    /** Stops the console session, then runs `after` (set up again, or exit). */
-    fun harborStop(after: () -> Unit) {
-        if (!NativeLibrary.isRunning() && !NativeLibrary.isPaused()) {
-            after()
-            return
-        }
-        harborAfterStop = after
-        val fragment = harborEmulationFragment()
-        if (fragment != null) {
-            fragment.requestExit()
-        } else {
-            NativeLibrary.stopEmulation()
-        }
-    }
-
-    /** The emulation screen's fragment, for the Harbor menu's pages that reuse its settings views. */
-    fun harborEmulationFragment(): EmulationFragment? {
-        val navHost = supportFragmentManager.findFragmentById(R.id.fragment_container) as? NavHostFragment
-        return navHost?.childFragmentManager?.fragments?.firstOrNull { it is EmulationFragment }
-            as? EmulationFragment
-    }
-
-    /** The user's own Lossless.dll, picked through the system file picker (Harbor menu, Frame generation). */
-    val harborLosslessPicker =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                HarborConsole.installLosslessDll(this, uri)
-            }
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+            event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return super.dispatchKeyEvent(event)
         }
 
-    /** Where a console backup goes, and the backup a restore reads (Harbor menu). */
-    val harborBackupTarget =
-        registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-            HarborConsole.backUpTo(this, uri)
-        }
-    val harborRestoreSource =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                HarborConsole.restoreFrom(this, uri)
-            }
-        }
+        val isPhysicalKeyboard = event.source and InputDevice.SOURCE_KEYBOARD == InputDevice.SOURCE_KEYBOARD &&
+                                event.device?.isVirtual == false
 
-    // Plus and Minus together open the Harbor menu, as Android back does, and never reach the guest:
-    // a Plus or Minus press waits briefly for its partner before it is passed on.
-    private var harborPendingPress: KeyEvent? = null
-    private val harborPendingRunnable = Runnable { harborFlushPendingPress() }
-
-    private fun harborFlushPendingPress() {
-        val pending = harborPendingPress ?: return
-        harborPendingPress = null
-        InputHandler.dispatchKeyEvent(pending)
-    }
-
-    /** The Harbor menu closed: the chord's buttons were released while it had the input. */
-    fun harborResetChord() {
-        harborHeldButtons.clear()
-        harborDownButtons.clear()
-    }
-
-    // Plus and Minus as the controller holds them now, whether or not the press reached the guest.
-    private val harborDownButtons = mutableSetOf<Int>()
-
-    // Each controller key once in the log (pads differ in what they send for Plus and Minus).
-    private val harborLoggedKeys = mutableSetOf<String>()
-
-    /**
-     * Console mode: a controller's Back key is Minus and its Menu key is Plus (pads with Xbox-style
-     * View and Menu buttons may send these instead of Select and Start).
-     */
-    private fun harborControllerKey(event: KeyEvent): KeyEvent {
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            val device = event.device
-            val id = "${device?.vendorId}:${device?.productId}:${event.keyCode}:${event.scanCode}"
-            if (harborLoggedKeys.add(id)) {
-                Log.info(
-                    "[Harbor] controller key: ${device?.name} " +
-                        "(${"%04x:%04x".format(device?.vendorId ?: 0, device?.productId ?: 0)}) " +
-                        "${KeyEvent.keyCodeToString(event.keyCode)} scan ${event.scanCode}"
-                )
-            }
-        }
-        val code = when (event.keyCode) {
-            KeyEvent.KEYCODE_BACK -> KeyEvent.KEYCODE_BUTTON_SELECT
-            KeyEvent.KEYCODE_MENU -> KeyEvent.KEYCODE_BUTTON_START
-            // Android keeps HOME for itself; a pad that still delivers it means its HOME button.
-            KeyEvent.KEYCODE_HOME -> KeyEvent.KEYCODE_BUTTON_MODE
-            // A pad with its own HOME key (the ROG Kunai): its Mode key is Capture (BUTTON_9,
-            // AddSystemButtons). ASUS phones only pass Mode on through HarborKeyService.
-            KeyEvent.KEYCODE_BUTTON_MODE ->
-                if (event.device?.vendorId == ASUS_VID &&
-                    event.device?.hasKeys(KeyEvent.KEYCODE_HOME)?.first() == true
-                ) {
-                    KeyEvent.KEYCODE_BUTTON_9
-                } else {
-                    return event
-                }
-            else -> return event
-        }
-        return KeyEvent(
-            event.downTime, event.eventTime, event.action, code, event.repeatCount,
-            event.metaState, event.deviceId, event.scanCode, event.flags, event.source
-        )
-    }
-
-    /** Whether `event` belongs to the Plus+Minus chord and must not reach the guest. */
-    private fun harborMenuChord(event: KeyEvent): Boolean {
-        val code = event.keyCode
-        if (code != KeyEvent.KEYCODE_BUTTON_START && code != KeyEvent.KEYCODE_BUTTON_SELECT) {
-            return false
-        }
-        val partner = if (code == KeyEvent.KEYCODE_BUTTON_START) {
-            KeyEvent.KEYCODE_BUTTON_SELECT
-        } else {
-            KeyEvent.KEYCODE_BUTTON_START
-        }
-        if (event.repeatCount == 0) {
-            Log.info(
-                "[Harbor] chord: ${if (code == KeyEvent.KEYCODE_BUTTON_START) "Plus" else "Minus"} " +
-                    "${if (event.action == KeyEvent.ACTION_DOWN) "down" else "up"} at ${event.eventTime} " +
-                    "(partner ${if (partner in harborDownButtons) "held" else "not held"}" +
-                    "${if (harborPendingPress?.keyCode == partner) ", waiting" else ""})"
-            )
-        }
-        when (event.action) {
-            KeyEvent.ACTION_DOWN -> {
-                if (event.repeatCount > 0) {
-                    return code in harborHeldButtons || harborPendingPress?.keyCode == code
-                }
-                // The partner may already have reached the guest (held longer than the window):
-                // the chord still counts, and releaseAll lets go of it in the guest.
-                if (harborPendingPress?.keyCode == partner || partner in harborHeldButtons ||
-                    partner in harborDownButtons
-                ) {
-                    mainHandler.removeCallbacks(harborPendingRunnable)
-                    harborPendingPress = null
-                    harborHeldButtons.add(code)
-                    harborHeldButtons.add(partner)
-                    harborDownButtons.clear()
-                    InputHandler.releaseAll()
-                    HarborConsole.showMenu(this, "Plus+Minus")
-                    return true
-                }
-                harborDownButtons.add(code)
-                harborPendingPress?.let { harborFlushPendingPress() }
-                harborPendingPress = KeyEvent(event)
-                mainHandler.postDelayed(harborPendingRunnable, HARBOR_CHORD_WINDOW_MS)
-                return true
-            }
-            KeyEvent.ACTION_UP -> {
-                harborDownButtons.remove(code)
-                if (harborHeldButtons.remove(code)) {
-                    return true
-                }
-                if (harborPendingPress?.keyCode == code) {
-                    // A quick tap: the press goes through now, then this release.
-                    mainHandler.removeCallbacks(harborPendingRunnable)
-                    harborFlushPendingPress()
-                }
-                return false
-            }
-        }
-        return false
-    }
-
-    // Harbor console mode: Volume Down is also the console's power button. A single press still
-    // lowers the volume (after a short wait for a second press), a hold of HarborPower.HOLD_MS is
-    // the power button's hold (the power menu), a quick double press the short press (sleep).
-    private var harborVolumeHoldFired = false
-    private var harborVolumePending = false
-    private val harborVolumeHold = Runnable {
-        harborVolumeHoldFired = true
-        HarborPower.hold("Volume Down")
-    }
-    private val harborVolumeSingle = Runnable {
-        harborVolumePending = false
-        (getSystemService(AUDIO_SERVICE) as AudioManager).adjustStreamVolume(
-            AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI
-        )
-    }
-
-    private fun harborVolumeDown(event: KeyEvent): Boolean {
-        when (event.action) {
-            KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
-                harborVolumeHoldFired = false
-                mainHandler.postDelayed(harborVolumeHold, HarborPower.HOLD_MS)
-            }
-            KeyEvent.ACTION_UP -> {
-                mainHandler.removeCallbacks(harborVolumeHold)
-                if (harborVolumeHoldFired || event.isCanceled) {
-                    harborVolumeHoldFired = false
-                } else if (harborVolumePending) {
-                    mainHandler.removeCallbacks(harborVolumeSingle)
-                    harborVolumePending = false
-                    HarborPower.shortPress("Volume Down twice")
-                } else {
-                    harborVolumePending = true
-                    mainHandler.postDelayed(harborVolumeSingle, HARBOR_DOUBLE_PRESS_MS)
-                }
-            }
-        }
-        return true
-    }
-
-    override fun dispatchKeyEvent(keyEvent: KeyEvent): Boolean {
-
-        if (HarborConsole.active && keyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            return harborVolumeDown(keyEvent)
-        }
-        if (keyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
-            keyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            return super.dispatchKeyEvent(keyEvent)
-        }
-
-        val isPhysicalKeyboard = keyEvent.source and InputDevice.SOURCE_KEYBOARD == InputDevice.SOURCE_KEYBOARD &&
-                                keyEvent.device?.isVirtual == false
-
-        val isControllerInput = InputHandler.isPhysicalGameController(keyEvent.device)
-
-        // Harbor: a sleeping console wakes on any controller button (HOME included) or Android
-        // back; the press itself does not reach the guest.
-        if (HarborConsole.active && HarborSleep.sleeping &&
-            (isControllerInput || keyEvent.keyCode == KeyEvent.KEYCODE_BACK)
-        ) {
-            if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
-                HarborSleep.wake(if (isControllerInput) "controller" else "Android back")
-            }
-            return true
-        }
-
-        // Harbor console mode: Android back (button or gesture) opens the Harbor menu here, before
-        // anything else can take the key.
-        if (HarborConsole.active && !isControllerInput && keyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-            if (keyEvent.action == KeyEvent.ACTION_UP && !keyEvent.isCanceled) {
-                HarborConsole.showMenu(this, "Android back")
-            }
-            return true
-        }
-        val event = if (isControllerInput && HarborConsole.active) {
-            harborControllerKey(keyEvent)
-        } else {
-            keyEvent
-        }
+        val isControllerInput = InputHandler.isPhysicalGameController(event.device)
 
         if (!isControllerInput &&
             event.source and InputDevice.SOURCE_MOUSE != InputDevice.SOURCE_MOUSE &&
@@ -725,9 +441,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
 
         if (isControllerInput && event.action == KeyEvent.ACTION_DOWN) {
             notifyControllerInput()
-        }
-        if (isControllerInput && HarborConsole.active && harborMenuChord(event)) {
-            return true
         }
 
         return InputHandler.dispatchKeyEvent(event)
@@ -774,22 +487,12 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     override fun onInputDeviceAdded(deviceId: Int) {
         if (isGameController(deviceId)) {
             InputHandler.updateControllerData()
-            if (HarborConsole.active) {
-                InputHandler.bindFirstControllerIfUnbound()
-                // A pad Harbor knows gets its saved mapping back.
-                HarborNative.checkControllers()
-            }
             notifyPhysicalControllerState()
         }
     }
 
     override fun onInputDeviceRemoved(deviceId: Int) {
-        InputHandler.releaseAll()
         InputHandler.updateControllerData()
-        if (HarborConsole.active) {
-            InputHandler.bindFirstControllerIfUnbound()
-            HarborNative.checkControllers()
-        }
         notifyPhysicalControllerState()
     }
 
@@ -986,8 +689,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             val isEmulationActive = emulationViewModel.emulationStarted.value &&
                 !emulationViewModel.isEmulationStopping.value
             pictureInPictureParamsBuilder.setAutoEnterEnabled(
-                BooleanSetting.PICTURE_IN_PICTURE.getBoolean() && isEmulationActive &&
-                    !HarborConsole.active
+                BooleanSetting.PICTURE_IN_PICTURE.getBoolean() && isEmulationActive
             )
         }
         setPictureInPictureParams(pictureInPictureParamsBuilder.build())
@@ -1062,7 +764,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
                 MotionEvent.ACTION_DOWN -> {
                     touchDownTime = System.currentTimeMillis()
                     // show overlay immediately on touch and cancel timer when only auto-hide is enabled
-                    if (!emulationViewModel.drawerOpen.value && !HarborConsole.active &&
+                    if (!emulationViewModel.drawerOpen.value &&
                         BooleanSetting.ENABLE_INPUT_OVERLAY_AUTO_HIDE.getBoolean() &&
                         !BooleanSetting.HIDE_OVERLAY_ON_CONTROLLER_INPUT.getBoolean()) {
                         fragment.handler.removeCallbacksAndMessages(null)
@@ -1114,15 +816,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             launchPendingRomSwap(force = false)
         } else if (status == 0 && emulationViewModel.programChanged.value == -1) {
             processSessionGame = null
-            val after = harborAfterStop
-            harborAfterStop = null
-            if (after != null) {
-                after()
-            } else if (HarborConsole.active) {
-                HarborConsole.onConsoleStopped(this)
-            } else {
-                finish()
-            }
+            finish()
         } else if (!isWaitingForRomSwapStop) {
             processSessionGame = null
         }
@@ -1162,19 +856,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         const val EXTRA_SELECTED_GAME = "SelectedGame"
         const val EXTRA_OVERLAY_GAMELESS_EDIT_MODE = "overlayGamelessEditMode"
         private const val ROM_SWAP_STOP_TIMEOUT_MS = 5000L
-        // How long a Plus or Minus press waits for its partner (the Harbor menu chord).
-        private const val HARBOR_CHORD_WINDOW_MS = 150L
-        // How long a Volume Down press waits for a second one (a double press is sleep).
-        private const val HARBOR_DOUBLE_PRESS_MS = 300L
-        private const val ASUS_VID = 0x0b05
-
-        /** Emulation screens created and not yet destroyed (main thread only). */
-        var liveScreens = 0
-            private set
-
-        /** The emulation screen while it is resumed (HarborKeyService hands it controller keys). */
-        @Volatile
-        var foreground: EmulationActivity? = null
         @Volatile
         private var processHasEmulationSession = false
         @Volatile

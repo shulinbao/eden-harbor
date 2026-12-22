@@ -1,12 +1,10 @@
-// SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
-
-#include <optional>
 
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/service.h"
@@ -61,15 +59,6 @@ private:
     Result AcquireTargetNotification(OutCopyHandle<Kernel::KReadableEvent> out_notification_event);
     Result Unknown5000(Out<SharedPointer<IAudioController>> out_audio_controller);
 
-    /// Whether this is a HOME session, where the active target's volume and mute are the console's
-    /// output gain (AudioCore::Sink::SetConsoleOutputGain) instead of Eden's host volume. Decided
-    /// at the first volume command, when the session is known.
-    bool UseConsoleGain();
-    void ApplyConsoleGain();
-    /// The volume and mute the audio sysmodule keeps in set:sys (GetAudioVolume/SetAudioVolume).
-    void RestoreStoredVolume(Set::AudioOutputModeTarget target);
-    void StoreVolume(Set::AudioOutputModeTarget target);
-
     KernelHelpers::ServiceContext service_context;
 
     Kernel::KEvent* notification_event;
@@ -77,7 +66,6 @@ private:
     std::array<s32, 6> m_target_volumes{{15, 15, 15, 15, 15, 15}};
     std::array<bool, 6> m_target_muted{{false, false, false, false, false, false}};
     Set::AudioOutputModeTarget m_active_target{Set::AudioOutputModeTarget::Speaker};
-    std::optional<bool> m_console_gain;
 };
 
 } // namespace Service::Audio

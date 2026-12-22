@@ -7,7 +7,7 @@
 #pragma once
 
 #include "core/hle/service/nvnflinger/buffer_item_consumer.h"
-#include "core/hle/service/nvnflinger/hwc_layer.h"
+#include "common/nvnflinger/hwc_layer.h"
 
 namespace Service::Nvnflinger {
 
@@ -27,6 +27,7 @@ struct Layer {
     bool visible;
     s32 z_index;
     bool is_overlay;
+    u64 layer_id{}; // VI layer id, for DSMod aux routing
     u32 layer_stack_mask;
 };
 

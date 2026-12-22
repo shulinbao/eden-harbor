@@ -56,7 +56,7 @@ std::optional<EmitX64::BlockDescriptor> EmitX64::GetBasicBlock(IR::LocationDescr
     return iter->second;
 }
 
-void EmitX64::EmitInvalid(EmitContext&, IR::Inst* inst) {
+void EmitX64::EmitInvalid(EmitContext&, IR::Inst* /*inst*/) {
     UNREACHABLE();
 }
 
@@ -358,8 +358,14 @@ EmitX64::BlockDescriptor EmitX64::RegisterBlock(const IR::LocationDescriptor& de
 }
 
 void EmitX64::Patch(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr) {
+    // (find, not operator[]: a block nothing jumps to yet needs no entry, and the flat map
+    // keeps each entry's whole PatchInformation inline, empty or not)
+    const auto it = patch_information.find(target_desc);
+    if (it == patch_information.end()) {
+        return;
+    }
     const CodePtr save_code_ptr = code.getCurr();
-    const PatchInformation& patch_info = patch_information[target_desc];
+    const PatchInformation& patch_info = it->second;
 
     for (CodePtr location : patch_info.jg) {
         code.SetCodePtr(location);

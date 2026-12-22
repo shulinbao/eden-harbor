@@ -1,9 +1,12 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
 
-#include "core/hle/result.h"
+#include "common/result.h"
 
 namespace Service::Account {
 
@@ -16,8 +19,7 @@ constexpr Result ResultInvalidArrayLength{ErrorModule::Account, 32};
 constexpr Result ResultApplicationInfoAlreadyInitialized{ErrorModule::Account, 41};
 constexpr Result ResultAccountUpdateFailed{ErrorModule::Account, 100};
 
-// The Nintendo Account procedures and the BAAS managers, as the 22.5.0 account module answers
-// (scratch/ryujinx-android/account-oauth/notes.md).
+// The Nintendo Account procedures and the BAAS managers, as the 22.5.0 account module answers.
 // ApplyResponse (sync), a linkage PrepareAsync and GetProfileLargeImage: async forms only.
 constexpr Result ResultNotSupported{ErrorModule::Account, 11};
 constexpr Result ResultInvalidArgument{ErrorModule::Account, 22};
@@ -40,7 +42,7 @@ constexpr Result ResultNetworkServiceAccountFederationFailed{ErrorModule::Accoun
 constexpr Result ResultNintendoAccountAlreadyRegistered{ErrorModule::Account, 291};
 constexpr Result ResultNetworkServiceAccountProfileUnavailable{ErrorModule::Account, 292};
 // The users/me cache reader: no cache.
-/// acc 112: the save's thumbnail file header is not one 110 wrote (23.0.1, 0x19ac70).
+// acc 112: the save's thumbnail file header is not one 110 wrote.
 constexpr Result ResultSaveDataThumbnailNotFound{ErrorModule::Account, 395};
 constexpr Result ResultNintendoAccountUserResourceCacheNotFound{ErrorModule::Account, 400};
 constexpr Result ResultInvalidIdTokenCacheBufferSize{ErrorModule::Account, 451};

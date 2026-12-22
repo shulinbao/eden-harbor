@@ -4,14 +4,10 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <array>
 #include <filesystem>
 #include <fstream>
-#include "common/redact.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_event.h"
-#include "core/hle/kernel/k_process.h"
-#include "core/hle/kernel/k_thread.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/nifm/nifm.h"
@@ -19,7 +15,7 @@
 #include "core/internal_network/emu_net_state.h"
 #include "core/internal_network/network.h"
 #include "core/internal_network/network_interface.h"
-#include "core/online_speed_lock.h"
+#include "core/internal_network/wifi_scanner.h"
 #include "network/network.h"
 
 #include <atomic>
@@ -54,21 +50,25 @@ namespace {
 
 namespace Service::NIFM {
 
-// The console has one network and it is wired: whatever carries the host's internet (Wi-Fi,
-// mobile data, a LAN) is presented to the guest as an Ethernet link with one stored wired
-// profile. Its uuid ("OPENPAK\0network\x01") is the same in EnumerateNetworkProfiles, the current
-// profile and GetNetworkProfile, so a system applet that lists then fetches gets the same record
-// back. No host network name ever reaches the guest or the log. Behaviour follows the Ryujinx
-// Harbor (MIT-licensed Ryujinx base).
-static u128 StoredProfileUuid() {
-    static constexpr std::array<u8, 16> bytes{0x4f, 0x50, 0x45, 0x4e, 0x50, 0x41, 0x4b, 0x00,
-                                              0x6e, 0x65, 0x74, 0x77, 0x6f, 0x72, 0x6b, 0x01};
-    u128 uuid{};
-    std::memcpy(uuid.data(), bytes.data(), sizeof(uuid));
-    return uuid;
-}
+static u128 MakeUuidFromName(std::string_view name) {
+    constexpr u64 kOff = 0xcbf29ce484222325ULL;
+    constexpr u64 kPrime = 0x100000001b3ULL;
 
-constexpr std::string_view StoredProfileName = "HarborNetwork";
+    u64 h1 = kOff;
+    u64 h2 = kOff ^ 0x9e3779b97f4a7c15ULL;
+
+    for (unsigned char c : name) {
+        h1 ^= c;
+        h1 *= kPrime;
+
+        h2 ^= static_cast<u8>(c ^ 0x5A);
+        h2 *= kPrime;
+    }
+    if (h1 == 0 && h2 == 0)
+        h1 = 1;
+
+    return {h1, h2};
+}
 
 // This is nn::nifm::RequestState
 enum class RequestState : u32 {
@@ -215,13 +215,21 @@ struct NifmNetworkProfileData {
 #pragma pack(pop)
 static_assert(sizeof(NifmNetworkProfileData) == 0x18E, "NifmNetworkProfileData has incorrect size.");
 
+struct PendingProfile {
+    std::array<char, 0x21> ssid{};
+    u8 ssid_len{};
+    std::array<char, 0x41> passphrase{};
+};
+
 constexpr Result ResultPendingConnection{ErrorModule::NIFM, 111};
 constexpr Result ResultInvalidInput{ErrorModule::NIFM, 112};
 constexpr Result ResultNetworkCommunicationDisabled{ErrorModule::NIFM, 1111};
 
+static std::mutex g_scan_mtx;
+static std::vector<Network::ScanData> g_last_scan_results;
+static std::mutex g_profile_mtx;
+static std::optional<PendingProfile> g_pending_profile;
 
-// A Wi-Fi scan completes at once with no access points: the guest's network is the host's,
-// there is nothing to pick, and the host's own networks are nobody's business (location data).
 class IScanRequest final : public ServiceFramework<IScanRequest> {
 public:
     explicit IScanRequest(Core::System& system_)
@@ -241,26 +249,49 @@ public:
     }
 
     ~IScanRequest() override {
+        state.store(State::Idle);
         svc_ctx.CloseEvent(evt_scan_complete);
         svc_ctx.CloseEvent(evt_processing);
+        if (worker.joinable())
+            worker.join();
     }
 
 private:
+    std::vector<Network::ScanData> scan_results;
+
     void Submit(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_NIFM, "called, completes at once with no access points");
-        evt_scan_complete->Signal(system.Kernel());
+
+        if (state.load() == State::Finished) {
+            if (worker.joinable())
+                worker.join();
+
+            state.store(State::Idle);
+            worker_result.store(ResultPendingConnection);
+        }
+
+        if (state.load() != State::Idle) {
+            IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
+            return;
+        }
+
+        state.store(State::Processing);
+        evt_processing->Signal(system.Kernel());
+
+        worker = std::thread(&IScanRequest::WorkerThread, this);
         IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
     }
 
     void IsProcessing(HLERequestContext& ctx) {
+        const bool processing = state.load() == State::Processing;
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
-        rb.Push<u8>(false);
+        rb.Push<u8>(processing);
     }
 
     void GetResult(HLERequestContext& ctx) {
+        const Result rc = worker_result.load();
         IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultSuccess);
+        rb.Push(rc);
     }
 
     void GetSystemEventReadableHandle(HLERequestContext& ctx) {
@@ -271,14 +302,40 @@ private:
     }
 
     void SetChannels(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_NIFM, "called");
+        LOG_WARNING(Service_NIFM, "(STUBBED) called");
         IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
+    }
+
+    enum class State { Idle, Processing, Finished };
+
+    void WorkerThread() {
+        using namespace std::chrono_literals;
+
+        scan_results = Network::ScanWifiNetworks(3s);
+
+        {
+            std::scoped_lock lk{g_scan_mtx};
+            g_last_scan_results = scan_results;
+        }
+
+        // choose result code
+        const bool ok = !scan_results.empty();
+        Finish(ok ? ResultSuccess : ResultPendingConnection);
+    }
+
+    void Finish(Result rc) {
+        worker_result.store(rc);
+        state.store(State::Finished);
+        evt_scan_complete->Signal(system.Kernel());
     }
 
     KernelHelpers::ServiceContext svc_ctx;
 
     Kernel::KEvent* evt_scan_complete{};
     Kernel::KEvent* evt_processing{};
+    std::thread worker;
+    std::atomic<State> state{State::Idle};
+    std::atomic<Result> worker_result{ResultPendingConnection};
 };
 
 class IRequest final : public ServiceFramework<IRequest> {
@@ -291,27 +348,26 @@ public:
             {2, &IRequest::GetSystemEventReadableHandles, "GetSystemEventReadableHandles"},
             {3, &IRequest::Cancel, "Cancel"},
             {4, &IRequest::Submit, "Submit"},
-            {5, &IRequest::StubSuccess, "SetRequirement"},
+            {5, nullptr, "SetRequirement"},
             {6, &IRequest::SetRequirementPreset, "SetRequirementPreset"},
-            // switchbrew has no 7; the Ryujinx Harbor's 7/8/9 are these three, one id low.
-            {8, &IRequest::SetPriority, "SetPriority"},
+            {8, nullptr, "SetPriority"},
             {9, &IRequest::SetNetworkProfileId, "SetNetworkProfileId"},
-            {10, &IRequest::SetRejectable, "SetRejectable"},
+            {10, nullptr, "SetRejectable"},
             {11, &IRequest::SetConnectionConfirmationOption, "SetConnectionConfirmationOption"},
-            {12, &IRequest::StubSuccess, "SetPersistent"},
-            {13, &IRequest::StubSuccess, "SetInstant"},
-            {14, &IRequest::StubSuccess, "SetSustainable"},
-            {15, &IRequest::StubSuccess, "SetRawPriority"},
-            {16, &IRequest::StubSuccess, "SetGreedy"},
-            {17, &IRequest::StubSuccess, "SetSharable"},
-            {18, &IRequest::StubSuccess, "SetRequirementByRevision"},
-            {19, &IRequest::GetRequirement, "GetRequirement"},
-            {20, &IRequest::GetRevision, "GetRevision"},
+            {12, nullptr, "SetPersistent"},
+            {13, nullptr, "SetInstant"},
+            {14, nullptr, "SetSustainable"},
+            {15, nullptr, "SetRawPriority"},
+            {16, nullptr, "SetGreedy"},
+            {17, nullptr, "SetSharable"},
+            {18, nullptr, "SetRequirementByRevision"},
+            {19, nullptr, "GetRequirement"},
+            {20, nullptr, "GetRevision"},
             {21, &IRequest::GetAppletInfo, "GetAppletInfo"},
-            {22, &IRequest::GetAdditionalInfo, "GetAdditionalInfo"},
-            {23, &IRequest::StubSuccess, "SetKeptInSleep"},
-            {24, &IRequest::StubSuccess, "RegisterSocketDescriptor"},
-            {25, &IRequest::StubSuccess, "UnregisterSocketDescriptor"},
+            {22, nullptr, "GetAdditionalInfo"},
+            {23, nullptr, "SetKeptInSleep"},
+            {24, nullptr, "RegisterSocketDescriptor"},
+            {25, nullptr, "UnregisterSocketDescriptor"},
             {26, nullptr, "GetNetworkAccessStatus"}, //21.0.0+
         };
         RegisterHandlers(functions);
@@ -322,7 +378,6 @@ public:
     }
 
     ~IRequest() override {
-        HoldSpeedLock(false);
         service_context.CloseEvent(event1);
         service_context.CloseEvent(event2);
     }
@@ -331,15 +386,16 @@ private:
     void Submit(HLERequestContext& ctx) {
         LOG_DEBUG(Service_NIFM, "(STUBBED) called");
 
-        // [OpenPak] Decide at once, from any state, and signal both events every time: a title
-        // that waits on them or polls the state would otherwise hang in OnHold or never wake.
+        // [OpenPak] Decide at once from the host link, as Harbor does: a title polling
+        // GetRequestState must see Accepted when the host has an address, not OnHold forever.
+        // OnHold is promoted to Accepted by GetResult once the host gains an address.
         const auto has_connection = Network::GetHostIPv4Address().has_value() &&
                                     !Settings::values.airplane_mode.GetValue();
-        awaiting_connection = !has_connection;
-        // [Harbor] An application's accepted request is online play: see core/online_speed_lock.h.
-        const auto* process = ctx.GetThread().GetOwnerProcess();
-        from_application = process != nullptr && process->IsApplication();
-        UpdateState(has_connection ? RequestState::Accepted : RequestState::OnHold);
+        if (state == RequestState::NotSubmitted) {
+            LOG_INFO(Service_NIFM, "[OpenPak] Submit -> {}",
+                     has_connection ? "Accepted" : "OnHold");
+            UpdateState(has_connection ? RequestState::Accepted : RequestState::OnHold);
+        }
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -347,8 +403,6 @@ private:
 
     void GetRequestState(HLERequestContext& ctx) {
         LOG_DEBUG(Service_NIFM, "(STUBBED) called");
-
-        AcceptIfConnected();
 
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
@@ -365,35 +419,22 @@ private:
         rb.Push(ResultSuccess);
     }
 
-    // Request options are recorded as set: the emulated network has one profile and no
-    // priority or rejection logic.
-    void SetPriority(HLERequestContext& ctx) {
-        IPC::RequestParser rp{ctx};
-        priority = rp.Pop<u8>();
-        LOG_DEBUG(Service_NIFM, "called, priority={}", priority);
-        IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
-    }
-
     void SetNetworkProfileId(HLERequestContext& ctx) {
-        // The argument is an nn::util::Uuid (16 bytes), not an SSID length.
         IPC::RequestParser rp{ctx};
-        network_profile_id = rp.PopRaw<u128>();
-        LOG_DEBUG(Service_NIFM, "called, stored profile={}",
-                  network_profile_id == StoredProfileUuid());
-        IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
-    }
+        const auto ssid_length = rp.Pop<u32>();
+        if (ssid_length > 0x20) {
+            LOG_ERROR(Service_NIFM, "Invalid SSID length: {}", ssid_length);
+            IPC::ResponseBuilder{ctx, 2}.Push(ResultInvalidInput);
+            return;
+        }
+        LOG_WARNING(Service_NIFM, "(STUBBED) called, ssid_length={}", ssid_length);
 
-    void SetRejectable(HLERequestContext& ctx) {
-        IPC::RequestParser rp{ctx};
-        rejectable = rp.Pop<bool>();
-        LOG_DEBUG(Service_NIFM, "called, rejectable={}", rejectable);
-        IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(1);
     }
 
     void GetResult(HLERequestContext& ctx) {
         LOG_DEBUG(Service_NIFM, "(STUBBED) called");
-
-        AcceptIfConnected();
 
         const auto result = [this] {
             const auto has_connection = Network::GetHostIPv4Address().has_value() &&
@@ -418,16 +459,6 @@ private:
         rb.Push(result);
     }
 
-    void GetRequirement(HLERequestContext& ctx) {
-        LOG_WARNING(Service_NIFM, "(STUBBED) called");
-
-        // nn::nifm::Requirement is 0x24 bytes on 3.0.0+; no requirement is tracked.
-        constexpr std::array<u8, 0x24> requirement{};
-        IPC::ResponseBuilder rb{ctx, 2 + sizeof(requirement) / sizeof(u32)};
-        rb.Push(ResultSuccess);
-        rb.PushRaw(requirement);
-    }
-
     void GetSystemEventReadableHandles(HLERequestContext& ctx) {
         LOG_WARNING(Service_NIFM, "(STUBBED) called");
 
@@ -438,12 +469,6 @@ private:
 
     void Cancel(HLERequestContext& ctx) {
         LOG_WARNING(Service_NIFM, "(STUBBED) called");
-
-        // The request goes back to Free/Error and says so on the first event.
-        awaiting_connection = false;
-        state = RequestState::Invalid;
-        HoldSpeedLock(false);
-        event1->Signal(system.Kernel());
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -463,81 +488,23 @@ private:
 
         ctx.WriteBuffer(out_buffer);
 
-        IPC::ResponseBuilder rb{ctx, 5};
+        IPC::ResponseBuilder rb{ctx, 6};
         rb.Push(ResultSuccess);
         rb.Push<u32>(0);
         rb.Push<u32>(0);
         rb.Push<u32>(0);
-    }
-
-    // [OpenPak] A request submitted while the host had no address is accepted once the host has
-    // one, without the title submitting again: a title that waits on the events or polls the
-    // state has no reason to.
-    void AcceptIfConnected() {
-        if (!awaiting_connection || !Network::GetHostIPv4Address().has_value() ||
-            Settings::values.airplane_mode.GetValue()) {
-            return;
-        }
-        awaiting_connection = false;
-        UpdateState(RequestState::Accepted);
     }
 
     void UpdateState(RequestState new_state) {
         LOG_DEBUG(Service_NIFM, "(STUBBED) called");
         state = new_state;
-        HoldSpeedLock(from_application && state == RequestState::Accepted);
         event1->Signal(system.Kernel());
-        // [OpenPak] Splatoon 3's NPLN readiness thread waits on the second event.
         event2->Signal(system.Kernel());
-    }
-
-    void StubSuccess(HLERequestContext& ctx) {
-        LOG_WARNING(Service_NIFM, "(STUBBED) called");
-
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultSuccess);
-    }
-
-    void HoldSpeedLock(bool hold) {
-        if (hold == speed_lock_held) {
-            return;
-        }
-        speed_lock_held = hold;
-        if (hold) {
-            speed_lock_ticket = Core::OnlineSpeedLock::Acquire("internet request");
-        } else {
-            Core::OnlineSpeedLock::Release("internet request", speed_lock_ticket);
-        }
-    }
-
-    void GetRevision(HLERequestContext& ctx) {
-        LOG_WARNING(Service_NIFM, "(STUBBED) called");
-
-        IPC::ResponseBuilder rb{ctx, 3};
-        rb.Push(ResultSuccess);
-        rb.Push<u32>(1); // Arbitrary revision number
-    }
-
-    void GetAdditionalInfo(HLERequestContext& ctx) {
-        LOG_WARNING(Service_NIFM, "(STUBBED) called");
-
-        IPC::ResponseBuilder rb{ctx, 3};
-        rb.Push(ResultSuccess);
-        rb.Push<u32>(0); // No additional info
     }
 
     KernelHelpers::ServiceContext service_context;
 
     RequestState state;
-    // [OpenPak] Submitted with no host address, and not accepted since.
-    bool awaiting_connection = false;
-    u8 priority = 0;
-    u128 network_profile_id{};
-    bool rejectable = false;
-    // [Harbor] Submitted by an application; holding the online speed lock while accepted.
-    bool from_application = false;
-    bool speed_lock_held = false;
-    u64 speed_lock_ticket = 0;
 
     Kernel::KEvent* event1;
     Kernel::KEvent* event2;
@@ -559,44 +526,10 @@ public:
     }
 };
 
-// The one stored profile: wired, automatic addressing, the host's address when it has one.
-static SfNetworkProfileData MakeStoredProfile() {
-    Network::RefreshFromHost();
-    auto& st = Network::EmuNetState::Get();
-
-    SfNetworkProfileData profile{};
-    profile.uuid = StoredProfileUuid();
-    std::memcpy(profile.network_name.data(), StoredProfileName.data(), StoredProfileName.size());
-    profile.profile_type = static_cast<u8>(NetworkProfileType::User);
-    profile.interface_type = static_cast<u8>(NetworkInterfaceType::Ethernet);
-    profile.is_auto_connect = 1;
-
-    profile.ip_setting_data.ip_address_setting.is_automatic = true;
-    profile.ip_setting_data.dns_setting.is_automatic = true;
-    profile.ip_setting_data.mtu = 1500;
-    {
-        std::scoped_lock lock{st.mtx};
-        if (st.connected) {
-            profile.ip_setting_data.ip_address_setting.ip_address = st.ip;
-            profile.ip_setting_data.ip_address_setting.subnet_mask = st.mask;
-            profile.ip_setting_data.ip_address_setting.default_gateway = st.gw;
-            profile.ip_setting_data.dns_setting.primary_dns = {1, 1, 1, 1};
-            profile.ip_setting_data.dns_setting.secondary_dns = {1, 0, 0, 1};
-        }
-    }
-
-    if (auto room_member = Network::GetRoomMember().lock()) {
-        if (room_member->IsConnected()) {
-            profile.ip_setting_data.ip_address_setting.ip_address = room_member->GetFakeIpAddress();
-        }
-    }
-    return profile;
-}
-
 void IGeneralService::GetClientId(HLERequestContext& ctx) {
     static constexpr u32 client_id = 1;
-    // nn::nifm::ClientId is a four-byte fixed-size output pointer buffer, not
-    // an inline response value. Leave the ID nonzero so clients can use it.
+    // nn::nifm::ClientId is a four-byte fixed-size output pointer buffer, not an inline response
+    // value. Leave the ID nonzero so clients can use it.
     ctx.WriteBuffer(&client_id, sizeof(client_id));
     LOG_INFO(Service_NIFM, "GetClientId: wrote client ID to output buffer");
 
@@ -623,111 +556,301 @@ void IGeneralService::CreateRequest(HLERequestContext& ctx) {
 }
 
 void IGeneralService::GetCurrentNetworkProfile(HLERequestContext& ctx) {
-    LOG_DEBUG(Service_NIFM, "called");
 
-    ctx.WriteBuffer(MakeStoredProfile());
+    Network::RefreshFromHost();
+    const auto net_iface = Network::GetSelectedNetworkInterface();
+    const auto& st = Network::EmuNetState::Get();
+
+    SfNetworkProfileData profile{};
+
+    if (st.connected) {
+
+        profile.ip_setting_data.ip_address_setting.is_automatic = true;
+        profile.ip_setting_data.ip_address_setting.ip_address = st.ip;
+        profile.ip_setting_data.ip_address_setting.subnet_mask = st.mask;
+        profile.ip_setting_data.ip_address_setting.default_gateway = st.gw;
+
+        profile.ip_setting_data.dns_setting.is_automatic = true;
+        profile.ip_setting_data.dns_setting.primary_dns = {1, 1, 1, 1};
+        profile.ip_setting_data.dns_setting.secondary_dns = {1, 0, 0, 1},
+
+        profile.uuid = MakeUuidFromName(st.ssid);
+        profile.profile_type = static_cast<u8>(NetworkProfileType::User);
+        profile.interface_type = static_cast<u8>(st.via_wifi ? NetworkInterfaceType::WiFi_Ieee80211
+                                                             : NetworkInterfaceType::Ethernet);
+
+        std::strncpy(profile.network_name.data(), st.ssid, sizeof(profile.network_name) - 1);
+
+        if (auto room_member = Network::GetRoomMember().lock()) {
+            if (room_member->IsConnected()) {
+                profile.ip_setting_data.ip_address_setting.ip_address =
+                    room_member->GetFakeIpAddress();
+            }
+            profile.ip_setting_data.dns_setting.secondary_dns = {8, 8, 8, 8};
+        }
+
+        if (st.via_wifi) {
+            profile.wireless_setting_data.ssid_length = static_cast<u8>(std::strlen(st.ssid));
+            std::memcpy(profile.wireless_setting_data.ssid.data(), st.ssid,
+                        profile.wireless_setting_data.ssid_length);
+        }
+    }
+
+    ctx.WriteBuffer(profile);
 
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
 }
 
-// One interface, "eth0": Ethernet whatever the host link is, connected when the host has one.
 void IGeneralService::EnumerateNetworkInterfaces(HLERequestContext& ctx) {
+
+    using Network::HostAdapterKind;
+
+    const auto adapters = Network::GetAvailableNetworkInterfaces();
     constexpr size_t kEntry = 0x3F0;
-    std::vector<u8> entry(kEntry, 0);
 
-    const u32 type = static_cast<u32>(NetworkInterfaceType::Ethernet);
-    const u32 enabled = 1;
-    std::memcpy(entry.data() + 0x0, &type, sizeof(type));
-    std::memcpy(entry.data() + 0x4, &enabled, sizeof(enabled));
+    std::vector<u8> blob(adapters.size() * kEntry, 0);
 
-    Network::RefreshFromHost();
-    auto& st = Network::EmuNetState::Get();
-    {
-        std::scoped_lock lock{st.mtx};
-        if (st.connected) {
-            std::memcpy(entry.data() + 0x18, st.ip.data(), st.ip.size());
-            std::memcpy(entry.data() + 0x1C, st.mask.data(), st.mask.size());
-            std::memcpy(entry.data() + 0x20, st.gw.data(), st.gw.size());
-        }
+    for (size_t i = 0; i < adapters.size(); ++i) {
+        const auto& host = adapters[i];
+        u8* const base = blob.data() + i * kEntry;
+
+        *reinterpret_cast<u32*>(base + 0x0) = host.kind == HostAdapterKind::Wifi ? 1u : 2u;
+        *reinterpret_cast<u32*>(base + 0x4) = 1u;
+
+        *reinterpret_cast<in_addr*>(base + 0x18) = host.ip_address;
+        *reinterpret_cast<in_addr*>(base + 0x1C) = host.subnet_mask;
+        *reinterpret_cast<in_addr*>(base + 0x20) = host.gateway;
+
+        std::string name_utf8 = host.name;
+        name_utf8.resize(0x110, '\0');
+        std::memcpy(base + 0x2E0, name_utf8.data(), 0x110);
     }
-    constexpr std::string_view name = "eth0";
-    std::memcpy(entry.data() + 0x2E0, name.data(), name.size());
 
     const size_t guest_bytes = ctx.GetWriteBufferSize();
-    if (guest_bytes != 0) {
-        ctx.WriteBuffer(entry.data(), (std::min)(guest_bytes, entry.size()));
-    }
+    if (guest_bytes && !blob.empty())
+        ctx.WriteBuffer(blob.data(), (std::min)(guest_bytes, blob.size()));
 
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
-    rb.Push<u32>(1);
+    rb.Push<u32>(static_cast<u32>(adapters.size()));
 }
 
 void IGeneralService::EnumerateNetworkProfiles(HLERequestContext& ctx) {
-    const u128 uuid = StoredProfileUuid();
-    if (ctx.GetWriteBufferSize() >= sizeof(uuid)) {
-        ctx.WriteBuffer(&uuid, sizeof(uuid));
+    const auto adapter = Network::GetSelectedNetworkInterface();
+
+    if (!adapter) {
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push(0);
+        return;
+    }
+
+    const u32 count = static_cast<u32>(1);
+
+    std::vector<u128> uuids;
+    uuids.reserve(count);
+
+    uuids.push_back(MakeUuidFromName(adapter.value().name));
+
+    const size_t guest_sz = ctx.GetWriteBufferSize();
+    if (guest_sz && uuids.size()) {
+        const size_t to_copy = (std::min)(guest_sz, uuids.size() * sizeof(u128));
+        ctx.WriteBuffer(uuids.data(), to_copy);
     }
 
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
-    rb.Push<s32>(1);
+    rb.Push(count);
 }
 
-// NetConnect asks for the profile EnumerateNetworkProfiles listed; any uuid gets the one profile.
 void IGeneralService::GetNetworkProfile(HLERequestContext& ctx) {
-    LOG_DEBUG(Service_NIFM, "called");
+    LOG_DEBUG(Service_NIFM, "GetNetworkProfile called");
 
-    ctx.WriteBuffer(MakeStoredProfile());
+    IPC::RequestParser rp{ctx};
+
+    ASSERT_MSG(ctx.GetWriteBufferSize() == sizeof(SfNetworkProfileData),
+               "Caller expects SfNetworkProfileData (0x17C bytes)");
+
+    const auto net_iface = Network::GetSelectedNetworkInterface();
+
+    SfNetworkProfileData profile = [&] {
+        if (!net_iface) {
+            return SfNetworkProfileData{};
+        }
+
+        const auto& net_state = Network::EmuNetState::Get();
+
+        std::array<char, 0x40> net_name{};
+        const size_t ssid_len = std::min<size_t>(std::strlen(net_state.ssid), net_name.size());
+        std::memcpy(net_name.data(), net_state.ssid, ssid_len);
+
+        SfWirelessSettingData wifi{};
+        wifi.ssid_length =
+            static_cast<u8>(std::min<size_t>(std::strlen(net_state.ssid), net_name.size()));
+        wifi.is_secured = !net_state.secure; // somehow reversed
+        wifi.passphrase = {"password"};
+        std::memcpy(wifi.ssid.data(), net_state.ssid, wifi.ssid_length);
+
+        LOG_INFO(Service_NIFM, "ssid={} lenght={}", wifi.ssid, wifi.ssid_length);
+
+        return SfNetworkProfileData{
+            .ip_setting_data{
+                .ip_address_setting{
+                    .is_automatic{true},
+                    .ip_address{Network::TranslateIPv4(net_iface->ip_address)},
+                    .subnet_mask{Network::TranslateIPv4(net_iface->subnet_mask)},
+                    .default_gateway{Network::TranslateIPv4(net_iface->gateway)},
+                },
+                .dns_setting{
+                    .is_automatic{true},
+                    .primary_dns{1, 1, 1, 1},
+                    .secondary_dns{1, 0, 0, 1},
+                },
+                .proxy_setting{
+                    .is_enabled{false},
+                },
+                .mtu{1500},
+            },
+            .uuid{MakeUuidFromName(net_state.ssid)},
+            .network_name{net_name},
+            .profile_type = static_cast<u8>(NetworkProfileType::User),
+            .interface_type = static_cast<u8>(net_iface->kind == Network::HostAdapterKind::Wifi
+                                                  ? NetworkInterfaceType::WiFi_Ieee80211
+                                                  : NetworkInterfaceType::Ethernet),
+            .wireless_setting_data{wifi}};
+    }();
+
+    if (auto room_member = Network::GetRoomMember().lock()) {
+        if (room_member->IsConnected()) {
+            profile.ip_setting_data.ip_address_setting.ip_address = room_member->GetFakeIpAddress();
+        }
+    }
+
+    ctx.WriteBuffer(profile);
 
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
+    rb.PushIpcInterface<INetworkProfile>(ctx, system);
 }
 
-// The edited profile is accepted and dropped (the network comes from the host); the stored
-// profile keeps its uuid. Nothing it carries, a Wi-Fi passphrase included, is kept.
 void IGeneralService::SetNetworkProfile(HLERequestContext& ctx) {
-    LOG_INFO(Service_NIFM, "SetNetworkProfile accepted, not stored ({} bytes)",
-             ctx.GetReadBufferSize());
+    LOG_DEBUG(Service_NIFM, "SetNetworkProfile called");
 
-    IPC::ResponseBuilder rb{ctx, 6};
-    rb.Push(ResultSuccess);
-    rb.PushRaw(StoredProfileUuid());
+    if (!ctx.CanReadBuffer(0) || ctx.GetReadBufferSize() < sizeof(NifmNetworkProfileData)) {
+        IPC::ResponseBuilder{ctx, 2}.Push(ResultInvalidInput);
+        return;
+    }
+
+    const auto data = ctx.ReadBufferCopy(0);
+    const auto* np = reinterpret_cast<const NifmNetworkProfileData*>(data.data());
+
+    PendingProfile prof{};
+    prof.ssid_len = np->wireless_setting_data.ssid_length;
+    std::memcpy(prof.ssid.data(), np->wireless_setting_data.ssid.data(), prof.ssid_len);
+    std::memcpy(prof.passphrase.data(), np->wireless_setting_data.passphrase.data(),
+                sizeof(prof.passphrase));
+
+    {
+        std::scoped_lock lk{g_profile_mtx};
+        g_pending_profile = prof;
+    }
+
+    IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
 }
 
 void IGeneralService::RemoveNetworkProfile(HLERequestContext& ctx) {
-    LOG_INFO(Service_NIFM, "RemoveNetworkProfile accepted; the stored profile stays");
+    LOG_WARNING(Service_NIFM, "(STUBBED) called");
 
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
 }
 
-// No access point is ever listed (see IScanRequest); the output array is zeroed.
-static void NoScanData(HLERequestContext& ctx) {
-    const size_t guest_bytes = ctx.GetWriteBufferSize();
-    if (guest_bytes != 0) {
-        const std::vector<u8> zeros(guest_bytes, 0);
-        ctx.WriteBuffer(zeros);
-    }
+void IGeneralService::GetScanData(HLERequestContext& ctx) {
+    LOG_INFO(Service_NIFM, "GetScanData called");
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
-    rb.Push<s32>(0);
-}
-
-void IGeneralService::GetScanData(HLERequestContext& ctx) {
-    LOG_DEBUG(Service_NIFM, "called, 0 access points");
-    NoScanData(ctx);
+    rb.Push(0);
 }
 
 void IGeneralService::GetScanDataV2(HLERequestContext& ctx) {
-    LOG_DEBUG(Service_NIFM, "called, 0 access points");
-    NoScanData(ctx);
+    IPC::RequestParser rp{ctx};
+
+    std::scoped_lock lk{g_scan_mtx};
+    const auto& scans = g_last_scan_results;
+
+    const auto& net_state = Network::EmuNetState::Get();
+
+    const std::size_t guest_bytes = ctx.GetWriteBufferSize();
+    const std::size_t max_rows = guest_bytes / sizeof(AccessPointDataV3);
+    const std::size_t rows_copy = std::min<std::size_t>(scans.size(), max_rows);
+
+    std::vector<AccessPointDataV3> rows;
+    rows.resize(rows_copy);
+
+    auto to_bars = [](u8 q) {
+        return static_cast<u8>((q + 16) / 33); // quick maths
+    };
+
+    for (std::size_t i = 0; i < rows_copy; ++i) {
+        const Network::ScanData& s = scans[i];
+        auto& ap = rows[i];
+
+        ap.ssid_len = s.ssid_len;
+        std::memcpy(ap.ssid, s.ssid, s.ssid_len);
+        ap.strength = to_bars(s.quality);
+
+        bool is_connected = std::strncmp(net_state.ssid, ap.ssid, ap.ssid_len) == 0 &&
+                            net_state.ssid[ap.ssid_len] == '\0';
+
+        ap.visible = (is_connected) ? 0 : 1;
+        ap.has_password = (s.flags & 2) ? 2 : 1;
+        ap.is_available = 1;
+    }
+
+    if (rows_copy)
+        ctx.WriteBuffer(rows.data(), rows_copy * sizeof(AccessPointDataV3));
+
+    IPC::ResponseBuilder rb{ctx, 3};
+    rb.Push(ResultSuccess);
+    rb.Push(static_cast<u32>(scans.size()));
 }
 
 void IGeneralService::GetScanDataV3(HLERequestContext& ctx) {
-    LOG_DEBUG(Service_NIFM, "called, 0 access points");
-    NoScanData(ctx);
+    IPC::RequestParser rp{ctx};
+
+    std::scoped_lock lk{g_scan_mtx};
+    const auto& scans = g_last_scan_results;
+
+    const std::size_t guest_bytes = ctx.GetWriteBufferSize();
+    const std::size_t max_rows = guest_bytes / sizeof(AccessPointDataV3);
+    const std::size_t rows_copy = std::min<std::size_t>(scans.size(), max_rows);
+
+    std::vector<AccessPointDataV3> rows;
+    rows.resize(rows_copy);
+
+    auto to_bars = [](u8 q) {
+        return static_cast<u8>((q + 16) / 33); // quick maths
+    };
+
+    for (std::size_t i = 0; i < rows_copy; ++i) {
+        const Network::ScanData& s = scans[i];
+        auto& ap = rows[i];
+
+        ap.ssid_len = s.ssid_len;
+        std::memcpy(ap.ssid, s.ssid, s.ssid_len);
+        ap.strength = to_bars(s.quality);
+        ap.visible = 1;
+        ap.has_password = (s.flags & 2) ? 2 : 1;
+        ap.is_available = 1;
+    }
+
+    if (rows_copy)
+        ctx.WriteBuffer(rows.data(), rows_copy * sizeof(AccessPointDataV3));
+
+    IPC::ResponseBuilder rb{ctx, 3};
+    rb.Push(ResultSuccess);
+    rb.Push(static_cast<u32>(scans.size()));
 }
 
 void IGeneralService::GetCurrentIpAddress(HLERequestContext& ctx) {
@@ -830,11 +953,15 @@ void IGeneralService::GetInternetConnectionStatus(HLERequestContext& ctx) {
     };
     Output out{};
 
-    // Wired, so no signal bars.
-    out.type = static_cast<u8>(NetworkInterfaceType::Ethernet);
-    out.bars = 0;
-    out.state = st.connected ? InternetConnectionStatus::Connected
-                             : InternetConnectionStatus::ConnectingUnknown1;
+    if (!st.connected) {
+        out.type = 1;
+        out.bars = 0;
+        out.state = InternetConnectionStatus::ConnectingUnknown1;
+    } else {
+        out.type = st.via_wifi ? 1 : 2;
+        out.bars = st.bars;
+        out.state = InternetConnectionStatus::Connected;
+    }
 
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
@@ -850,71 +977,42 @@ void IGeneralService::SetEthernetCommunicationEnabled(HLERequestContext& ctx) {
     IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
 }
 
-// The wired link is always enabled; airplane mode only switches wireless off.
 void IGeneralService::IsEthernetCommunicationEnabled(HLERequestContext& ctx) {
+    LOG_WARNING(Service_NIFM, "(STUBBED) called");
+
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
-    rb.Push<u8>(1);
-}
-
-void IGeneralService::NotifyConnectionStateChanged(HLERequestContext& ctx) {
-    // The real npns module (010000000000002F) calls this after its Penne stream changes
-    // state; an error here makes it throw fatal 2511-8191 and the stream goes deaf.
-    LOG_DEBUG(Service_NIFM, "called");
-    IPC::ResponseBuilder rb{ctx, 2};
-    rb.Push(ResultSuccess);
+    if (Network::GetHostIPv4Address().has_value() && !Settings::values.airplane_mode.GetValue()) {
+        rb.Push<u8>(1);
+    } else {
+        rb.Push<u8>(0);
+    }
 }
 
 void IGeneralService::IsAnyInternetRequestAccepted(HLERequestContext& ctx) {
-    const bool has_address = Network::GetHostIPv4Address().has_value();
-    const bool airplane_mode = Settings::values.airplane_mode.GetValue();
-    const bool accepted = has_address && !airplane_mode;
-    LOG_INFO(Service_NIFM,
-             "Internet request accepted: {} (host IPv4: {}, airplane mode: {})", accepted,
-             has_address, airplane_mode);
+    LOG_ERROR(Service_NIFM, "(STUBBED) called");
 
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
-    rb.Push<u8>(accepted);
+    if (Network::GetHostIPv4Address().has_value() && !Settings::values.airplane_mode.GetValue()) {
+        rb.Push<u8>(1);
+    } else {
+        rb.Push<u8>(0);
+    }
 }
 
 void IGeneralService::IsAnyForegroundRequestAccepted(HLERequestContext& ctx) {
-    LOG_DEBUG(Service_NIFM, "called");
+    const bool is_accepted{};
+
+    LOG_WARNING(Service_NIFM, "(STUBBED) called, is_accepted={}", is_accepted);
 
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
-    rb.Push<u8>(true);
-}
-
-// One client owning the network is a console power-management idea; emulation has nothing to
-// arbitrate, so the claim is accepted and forgotten.
-void IGeneralService::SetExclusiveClient(HLERequestContext& ctx) {
-    LOG_DEBUG(Service_NIFM, "called");
-    IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
-}
-
-void IGeneralService::SetDefaultIpSetting(HLERequestContext& ctx) {
-    LOG_DEBUG(Service_NIFM, "called, accepted and not stored");
-    IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
-}
-
-// Test-only switches titles poke before they trust the network: the answers they gate stay yes.
-void IGeneralService::SetWirelessCommunicationEnabledForTest(HLERequestContext& ctx) {
-    IPC::RequestParser rp{ctx};
-    LOG_DEBUG(Service_NIFM, "called, enabled={}", rp.Pop<bool>());
-    IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
-}
-
-void IGeneralService::SetEthernetCommunicationEnabledForTest(HLERequestContext& ctx) {
-    IPC::RequestParser rp{ctx};
-    LOG_DEBUG(Service_NIFM, "called, enabled={}", rp.Pop<bool>());
-    IPC::ResponseBuilder{ctx, 2}.Push(ResultSuccess);
+    rb.Push<u8>(is_accepted);
 }
 
 void IGeneralService::GetSsidListVersion(HLERequestContext& ctx) {
-    // The Nintendo Zone SSID list's version: there is no such list here. Its size and format are
-    // not established; one u32 0 is answered, as Eden did.
-    LOG_UNKNOWN_CONTRACT(Service_NIFM, "nifm IGeneralService 25 GetSsidListVersion: answered u32 0");
+    LOG_WARNING(Service_NIFM, "(STUBBED) called");
 
     constexpr u32 ssid_list_version = 0;
 
@@ -941,19 +1039,32 @@ void IGeneralService::SetBackgroundRequestEnabled(HLERequestContext& ctx) {
     rb.Push(ResultSuccess);
 }
 
-// The link is wired, so there is no access point: the record stays zeroed.
 void IGeneralService::GetCurrentAccessPoint(HLERequestContext& ctx) {
-    ctx.WriteBuffer(AccessPointDataV3{});
+    Network::RefreshFromHost();
+
+    const auto& st = Network::EmuNetState::Get();
+
+    AccessPointDataV3 access_point_info{};
+
+    if (st.connected && st.via_wifi) {
+        access_point_info.ssid_len = static_cast<u8>(std::strlen(st.ssid));
+        access_point_info.strength = st.bars;
+        access_point_info.visible = 1;
+        access_point_info.is_available = 1;
+        std::memcpy(access_point_info.ssid, st.ssid, access_point_info.ssid_len);
+    }
+
+    ctx.WriteBuffer(access_point_info);
 
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
 }
 
-IGeneralService::IGeneralService(Core::System& system_, bool privileged)
+IGeneralService::IGeneralService(Core::System& system_)
     : ServiceFramework{system_, "IGeneralService"} {
     // clang-format off
 
-    const FunctionInfo functions[] = {
+    static const FunctionInfo functions[] = {
         {1, &IGeneralService::GetClientId, "GetClientId"},
         {2, &IGeneralService::CreateScanRequest, "CreateScanRequest"},
         {4, &IGeneralService::CreateRequest, "CreateRequest"},
@@ -978,11 +1089,11 @@ IGeneralService::IGeneralService(Core::System& system_, bool privileged)
         {23, nullptr, "PutToSleep"},
         {24, nullptr, "WakeUp"},
         {25, &IGeneralService::GetSsidListVersion, "GetSsidListVersion"},
-        {26, &IGeneralService::SetExclusiveClient, "SetExclusiveClient"},
+        {26, nullptr, "SetExclusiveClient"},
         {27, nullptr, "GetDefaultIpSetting"},
-        {28, &IGeneralService::SetDefaultIpSetting, "SetDefaultIpSetting"},
-        {29, &IGeneralService::SetWirelessCommunicationEnabledForTest, "SetWirelessCommunicationEnabledForTest"},
-        {30, &IGeneralService::SetEthernetCommunicationEnabledForTest, "SetEthernetCommunicationEnabledForTest"},
+        {28, nullptr, "SetDefaultIpSetting"},
+        {29, nullptr, "SetWirelessCommunicationEnabledForTest"},
+        {30, nullptr, "SetEthernetCommunicationEnabledForTest"},
         {31, nullptr, "GetTelemetorySystemEventReadableHandle"},
         {32, nullptr, "GetTelemetryInfo"},
         {33, &IGeneralService::ConfirmSystemAvailability, "ConfirmSystemAvailability"}, // 2.0.0+
@@ -994,16 +1105,15 @@ IGeneralService::IGeneralService(Core::System& system_, bool privileged)
         {39, nullptr, "NotifyApplicationSuspended"},
         {40, nullptr, "SetAcceptableNetworkTypeFlag"},
         {41, nullptr, "GetAcceptableNetworkTypeFlag"},
-        {42, &IGeneralService::NotifyConnectionStateChanged, "NotifyConnectionStateChanged"},
-        {43, privileged ? &IGeneralService::SetWowlDelayedWakeTime : nullptr, "SetWowlDelayedWakeTime"},
+        {42, nullptr, "NotifyConnectionStateChanged"},
+        {43, nullptr, "SetWowlDelayedWakeTime"},
         {44, nullptr, "IsWiredConnectionAvailable"}, // 18.0.0+
         {45, nullptr, "IsNetworkEmulationFeatureEnabled"}, // 18.0.0+
         {46, nullptr, "SelectActiveNetworkEmulationProfileIdForDebug"}, // 18.0.0+
         {47, &IGeneralService::GetScanDataV3, "GetScanData"}, // 19.0.0+
         {50, nullptr, "IsRewriteFeatureEnabled"}, // 18.0.0+
         {51, nullptr, "CreateRewriteRule"}, // 18.0.0+
-        {52, nullptr, "DestroyRewriteRule"}, // 18.0.0+
-        {57, privileged ? &IGeneralService::SetWowlTcpKeepAliveTimeout : nullptr, "SetWowlTcpKeepAliveTimeout"}, // 20.0.0+
+        {52, nullptr, "DestroyRewriteRule"} // 18.0.0+
     };
     // clang-format on
 
@@ -1011,24 +1121,6 @@ IGeneralService::IGeneralService(Core::System& system_, bool privileged)
 }
 
 IGeneralService::~IGeneralService() = default;
-
-void IGeneralService::SetWowlDelayedWakeTime(HLERequestContext& ctx) {
-    IPC::RequestParser rp{ctx};
-    const auto value = rp.Pop<s32>();
-    Network::EmuNetState::Get().wowl_delayed_wake_time.store(value);
-    LOG_INFO(Service_NIFM, "guest wake delay set to {} (host radio wake is not emulated)", value);
-    IPC::ResponseBuilder rb{ctx, 2};
-    rb.Push(ResultSuccess);
-}
-
-void IGeneralService::SetWowlTcpKeepAliveTimeout(HLERequestContext& ctx) {
-    IPC::RequestParser rp{ctx};
-    const auto value = rp.Pop<s32>();
-    Network::EmuNetState::Get().wowl_tcp_keepalive_timeout.store(value);
-    LOG_INFO(Service_NIFM, "guest wake TCP timeout set to {} (host radio wake is not emulated)", value);
-    IPC::ResponseBuilder rb{ctx, 2};
-    rb.Push(ResultSuccess);
-}
 
 class NetworkInterface final : public ServiceFramework<NetworkInterface> {
 public:
@@ -1047,7 +1139,7 @@ private:
 
         IPC::ResponseBuilder rb{ctx, 2, 0, 1};
         rb.Push(ResultSuccess);
-        rb.PushIpcInterface<IGeneralService>(ctx, system, std::string_view{service_name} != "nifm:u");
+        rb.PushIpcInterface<IGeneralService>(ctx, system);
     }
 
     void CreateGeneralService(HLERequestContext& ctx) {
@@ -1055,7 +1147,7 @@ private:
 
         IPC::ResponseBuilder rb{ctx, 2, 0, 1};
         rb.Push(ResultSuccess);
-        rb.PushIpcInterface<IGeneralService>(ctx, system, std::string_view{service_name} != "nifm:u");
+        rb.PushIpcInterface<IGeneralService>(ctx, system);
     }
 };
 

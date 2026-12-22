@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
 
-    <string name="app_disclaimer">سيعمل هذا البرنامج على تشغيل ألعاب منصة ألعاب «نينتندو سويتش». لا يتضمن البرنامج أي ألعاب أو مفاتيح تفعيل.<br /><br /> قبل البدء، يرجى تحديد موقع ملف <![CDATA[<b> prod.keys</b> ]]> في مساحة التخزين بجهازك.<br /><br /><![CDATA[<a href=\"https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/QuickStart.md\">مزيد من المعلومات</a>]]></string>
+    <string name="app_disclaimer">سيعمل هذا البرنامج على تشغيل ألعاب جهاز Nintendo Switch. لا يتضمن البرنامج أي ألعاب أو مفاتيح تفعيل.<br /><br /> قبل البدء، يرجى تحديد موقع ملف <![CDATA[<b> prod.keys</b> ]]> على وحدة التخزين بجهازك.<br /><br /><![CDATA[<a href=\"https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/QuickStart.md\">مزيد من المعلومات</a>]]></string>
     <string name="notice_notification_channel_name">الإشعارات والأخطاء</string>
     <string name="notice_notification_channel_description">عرض الإشعارات عند حدوث خطأ ما.</string>
-    <string name="notification_permission_not_granted">لم يتم منح إذن الإشعار!</string>
-    <string name="app_notification_channel_description">إشعارات محاكي Harbor Switch</string>
-    <string name="app_notification_running">Harbor قيد التشغيل</string>
+    <string name="notification_permission_not_granted">لم يتم منح إذن الإشعارات!</string>
+    <string name="app_notification_channel_description">إشعارات محاكي Eden Switch</string>
+    <string name="app_notification_running">Eden قيد التشغيل</string>
     <string name="seconds">ثواني</string>
 
     <!-- Spinbox strings -->
@@ -26,25 +26,78 @@
     <string name="overlay_grid_size">حجم الشبكة</string>
     <string name="overlay_grid_size_description">حجم خلايا الشبكة بوحدة البكسل</string>
     <string name="input_overlay_behavior">السلوك</string>
+    <string name="overlay_color">تغيير لون الطبقة</string>
+    <string name="overlay_color_customize">تخصيص لون الطبقة</string>
+    <string name="overlay_color_customize_summary">تعديل لون عناصر التحكم التي تظهر على الشاشة</string>
+    <string name="overlay_color_section_create_use">إنشاء/استخدام الطبقات</string>
+    <string name="overlay_color_section_manage_files">إدارة ملفات الطبقة</string>
+    <string name="overlay_import_color_config">استيراد إعدادات الألوان</string>
+    <string name="overlay_import_color_config_summary">تحميل تصميم لون الطبقة محفوظ في ملف edenovl</string>
+    <string name="overlay_export_color_config">تصدير إعدادات الألوان</string>
+    <string name="overlay_export_color_config_summary">حفظ تصميم لون الطبقة مخصص في ملف edenovl</string>
+    <string name="overlay_color_app_theme">نسق التطبيق</string>
+    <string name="overlay_color_default">أصلي</string>
+    <string name="overlay_color_hex">لون سداسي عشري</string>
+    <string name="overlay_color_presets">الإعدادات المسبقة</string>
+    <string name="overlay_color_presets_summary">استخدم تصميمًا جاهزًا أو تصفح التصاميم المخصصة التي قمت بحفظها</string>
+    <string name="overlay_color_builtin_header">قوالب جاهزة</string>
+    <string name="overlay_color_save_preset_hint">حفظ تصميمك المخصص</string>
+    <string name="overlay_color_create_template">تصميم مخصص</string>
+    <string name="overlay_color_create_template_summary">قم بتعيين اللون الأساسي لون كل زر</string>
+    <string name="overlay_color_base">اللون الأساسي</string>
+    <string name="overlay_color_buttons">الأزرار</string>
+    <string name="overlay_color_left_stick">عصا التحكم اليسرى</string>
+    <string name="overlay_color_right_stick">عصا التحكم اليمنى</string>
+    <string name="overlay_color_match_base">استخدم اللون الأساسي</string>
+    <string name="overlay_color_using_base">باستخدام اللون الأساسي</string>
+    <string name="overlay_preset_applied">تم تطبيق ”%1$s“ الإعداد المسبق</string>
+    <string name="overlay_preset_eden">Eden</string>
+    <string name="overlay_preset_joycon">جوي-كون</string>
+    <string name="overlay_preset_super_famicom">Super Famicom</string>
+    <string name="overlay_preset_snes">Super NES</string>
+    <string name="overlay_preset_gamecube">GameCube</string>
+    <string name="overlay_preset_save">حفظ الإعداد المسبق</string>
+    <string name="overlay_preset_name">اسم الإعداد المسبق</string>
+    <string name="overlay_preset_saved">تم الحفظ %1$s</string>
+    <string name="overlay_preset_saved_header">تم الحفظ</string>
+    <string name="overlay_preset_imported_one">مطبق %1$s</string>
+    <string name="overlay_import_pick_one">اختر تصميمًا للاستيراد</string>
+    <string name="overlay_export_pick_one">اختر تصميمًا لتصديره</string>
+    <string name="overlay_export_current">الألوان المعروضة حاليًا على الشاشة</string>
+    <string name="overlay_export_none">لا يوجد ما يمكن تصديره. احفظ تصميمًا مخصصًا أولاً، أو غيّر الألوان بعيدًا عن الإعدادات المسبقة المدمجة.</string>
+    <string name="overlay_preset_same_as_builtin">هذه الألوان متطابقة بالفعل %1$s. استخدم الإعدادات المسبقة بدلاً من حفظ نسخة.</string>
+    <string name="overlay_preset_name_taken">هذا الاسم مطابق لإعداد مسبق مدمج. اختر اسمًا آخر.</string>
+    <string name="overlay_preset_overwrite">هل تريد استبدال التصميم المحفوظ؟</string>
+    <string name="overlay_preset_overwrite_message">يوجد تصميم باسم ”%1$s“ محفوظ بالفعل. هل تريد استبداله بهذا التصميم؟</string>
+    <string name="overlay_preset_overwrite_confirm">استبدال</string>
+    <string name="overlay_preset_exported">تم تصدير التصميم</string>
+    <string name="overlay_preset_import_failed">فشل الاستيراد، يرجى التحقق من تركيب الملف بحثًا عن أخطاء</string>
+    <string name="overlay_import_edenovl_only">يمكن استيراد ملفات edenovl فقط</string>
+    <string name="overlay_preset_delete">حذف الإعداد المسبق</string>
+    <string name="overlay_preset_delete_message">حذف %1$s؟ تظل الألوان على الشاشة كما هي.</string>
+    <string name="overlay_preset_nes">NES</string>
+    <string name="overlay_preset_famicom">Famicom</string>
+    <string name="overlay_stick_left_press">ضغط عصا التحكم اليسرى</string>
+    <string name="overlay_stick_right_press">ضغط عصا التحكم اليمنى</string>
     <string name="overlay_auto_hide">إخفاء الطبقة تلقائيًا</string>
-    <string name="overlay_auto_hide_description">إخفاء طبقة ذراع التحكم باللمس تلقائيًا بعد مرور الوقت المحدد من عدم النشاط.</string>
+    <string name="overlay_auto_hide_description">إخفاء طبقة التحكم باللمس تلقائيًا بعد مرور الوقت المحدد من عدم النشاط.</string>
     <string name="enable_input_overlay_auto_hide">تفعيل إخفاء الطبقة تلقائيًا</string>
-    <string name="hide_overlay_on_controller_input">إخفاء الطبقة عند إدخال ذراع التحكم</string>
-    <string name="hide_overlay_on_controller_input_description">إخفاء تلقائي لطبقة عناصر التحكم باللمس عند استخدام ذراع تحكم فعلية. تظهر الطبقة مرة أخرى عند فصل ذراع التحكم.</string>
-    <string name="invert_confirm_back_controller_buttons">عكس أزرار التأكيد/الرجوع في وحدة التحكم</string>
-    <string name="invert_confirm_back_controller_buttons_description">تبديل طريقة التعامل مع زري «تأكيد» و«رجوع» في نظام Android لتتوافق مع أنماط أجهزة Switch وXbox أثناء استخدام واجهة المستخدم الخاصة بالتطبيق.</string>
+    <string name="hide_overlay_on_controller_input">إخفاء الطبقة لحظة مدخلات يد التحكم</string>
+    <string name="hide_overlay_on_controller_input_description">إخفاء تلقائي لطبقة عناصر التحكم باللمس عند استخدام يد تحكم. تظهر الطبقة مرة أخرى عند فصل ذراع التحكم.</string>
+    <string name="invert_confirm_back_controller_buttons">عكس أزرار التأكيد/الرجوع في يد التحكم</string>
+    <string name="invert_confirm_back_controller_buttons_description">تبديل طريقة التعامل مع زري \'تأكيد\' و \'رجوع\' في نظام أندرويد لتتوافق مع أنماط أجهزة Switch وXbox أثناء استخدام واجهة المستخدم الخاصة بالتطبيق.</string>
 
     <string name="input_overlay_options">طبقة الإدخال</string>
-    <string name="input_overlay_options_description">ضبط ذراع التحكم على الشاشة</string>
-    <string name="edit_overlay_layout">تعديل تخطيط الطبقات</string>
+    <string name="input_overlay_options_description">ضبط عناصر التحكم على الشاشة</string>
+    <string name="edit_overlay_layout">تعديل مخطط الطبقة</string>
     <string name="edit_overlay_layout_description">ضبط موضع وحجم عناصر التحكم التي تظهر على الشاشة</string>
 
 
     <!-- Stats Overlay settings -->
     <string name="process_ram">Process RAM: %1$d MB</string>
     <string name="shaders_prefix">بناء</string>
-    <string name="shaders_suffix">تظليل(ات)</string>
-    <string name="charging">(يشحن)</string>
+    <string name="shaders_suffix">Shader(s)</string>
+    <string name="charging">(جاري الشحن)</string>
 
     <string name="system_info_label">النظام:</string>
     <string name="show_stats_overlay">عرض طبقة إحصائيات الأداء</string>
@@ -186,11 +239,9 @@
     <string name="multiplayer_lobby_type">نوع الغرفة</string>
     <string name="multiplayer_room_name_error">يجب أن يتكون من 3 إلى 20 حرفًا</string>
     <string name="multiplayer_required">مطلوب</string>
-    <string name="multiplayer_token_required">مطلوب رمز الويب، انتقل إلى الإعدادات المتقدمة -&gt; النظام -&gt; الشبكة</string>
     <string name="multiplayer_ip_error">تنسيق IP غير صالح</string>
     <string name="multiplayer_username_error">يجب أن يتكون من 4 إلى 20 حرفًا، وأن يحتوي على أحرف أبجدية رقمية ونقاط وشرطات وشرطات سفلية ومسافات فقط</string>
     <string name="multiplayer_nickname_invalid">اسم مستخدم غير صالح، تأكد من إعداده بشكل صحيح في النظام -&gt; الشبكة </string>
-    <string name="multiplayer_token_error">يجب أن يتكون من 48 حرفًا، وأحرف صغيرة من a-z فقط</string>
     <string name="multiplayer_port_error">يجب أن يكون بين 1 و65535</string>
     <string name="cancel">إلغاء</string>
     <string name="ok">موافق</string>
@@ -201,7 +252,7 @@
 
     <!-- Setup strings -->
     <string name="welcome">مرحبًا!</string>
-    <string name="welcome_description">تعلم كيفية إعداد <b>Harbor</b> والبدء في المحاكاة.</string>
+    <string name="welcome_description">تعلم كيفية إعداد <b>Eden</b> والبدء في المحاكاة.</string>
     <string name="get_started">ابدأ الآن</string>
     <string name="keys">المفاتيح</string>
     <string name="keys_description">حدد ملف <b>prod.keys</b> الخاص بك باستخدام الزر أدناه.</string>
@@ -239,7 +290,7 @@
     <string name="home_settings">الإعدادات</string>
     <string name="empty_gamelist">لم يتم العثور على أي ملفات أو لم يتم تحديد أي مجلد ألعاب بعد.</string>
     <string name="manage_game_folders">إدارة مجلدات اللعبة</string>
-    <string name="select_games_folder_description">يسمح لـ Harbor بملء قائمة الألعاب</string>
+    <string name="select_games_folder_description">يسمح لـ Eden بملء قائمة الألعاب</string>
     <string name="add_games_warning">تخطي تحديد مجلد الألعاب؟</string>
     <string name="add_games_warning_description">لن يتم عرض الألعاب في قائمة الألعاب إذا لم يتم تحديد مجلد.</string>
     <string name="add_games_warning_help">https://yuzu-mirror.github.io/help/quickstart/#dumping-games</string>
@@ -351,7 +402,7 @@
     <string name="frame_generation_unsupported">غير مدعوم (لا يتوفر نموذج ذاكرة Vulkan أو float16)</string>
     <string name="lossless_scaling">Lossless Scaling</string>
     <string name="lossless_scaling_description">قم بتوفير نسختك الخاصة من ملف Lossless.dll لتفعيل توليد الإطارات</string>
-    <string name="lossless_scaling_installed">مثبت</string>
+    <string name="lossless_scaling_installed">تم التثبيت</string>
     <string name="lossless_scaling_not_installed">غير مثبت</string>
     <string name="lossless_scaling_replace">استبدل</string>
     <string name="lossless_scaling_remove">إزالة</string>
@@ -376,11 +427,11 @@
     <string name="settings_description">ضبط إعدادات المحاكي</string>
     <string name="search_recently_played">تم تشغيلها مؤخرًا</string>
     <string name="search_recently_added">أضيفت مؤخراً</string>
-    <string name="open_user_folder">فتح مجلد Harbor</string>
-    <string name="open_user_folder_description">إدارة الملفات الداخلية لـ Harbor</string>
+    <string name="open_user_folder">فتح مجلد Eden</string>
+    <string name="open_user_folder_description">إدارة الملفات الداخلية لـ Eden</string>
     <string name="app_settings_description">تعديل سلوك ومظهر التطبيق</string>
     <string name="no_file_manager">لم يتم العثور على مدير الملفات</string>
-    <string name="notification_no_directory_link">تعذر فتح مجلد Harbor</string>
+    <string name="notification_no_directory_link">تعذر فتح مجلد Eden</string>
     <string name="notification_no_directory_link_description">يرجى تحديد موقع مجلد المستخدم يدويًا باستخدام اللوحة الجانبية لمدير الملفات.</string>
     <string name="manage_save_data">إدارة بيانات الحفظ</string>
     <string name="manage_save_data_description">تم العثور على بيانات محفوظة. يرجى تحديد أحد الخيارات أدناه.</string>
@@ -398,10 +449,10 @@
     <string name="firmware_installed_failure_description">تأكد من أن ملفات الفيرموير nca موجودة في جذر ملف مضغوط وحاول مرة أخرى.</string>
     <string name="firmware_uninstalled_failure">فشل إلغاء تثبيت الفيرموير</string>
     <string name="share_log">مشاركة سجلات التصحيح</string>
-    <string name="share_log_description">مشاركة ملف سجل Harbor لتصحيح الأخطاء</string>
+    <string name="share_log_description">مشاركة ملف سجل Eden لتصحيح الأخطاء</string>
     <string name="share_log_missing">لم يتم العثور على ملف السجل</string>
     <string name="share_gpu_log">مشاركة سجلات وحدة معالجة الرسومات</string>
-    <string name="share_gpu_log_description">شارك ملف سجل وحدة معالجة الرسومات الخاص بـ Harbor لتصحيح مشكلات الرسومات</string>
+    <string name="share_gpu_log_description">شارك ملف سجل وحدة معالجة الرسومات الخاص بـ Eden لتصحيح مشكلات الرسومات</string>
     <string name="share_gpu_log_missing">لم يتم العثور على ملف سجل وحدة معالجة الرسومات</string>
     <string name="install_game_content">تثبيت محتوى اللعبة</string>
     <string name="install_game_content_description">تثبيت تحديثات اللعبة أو المحتوى القابل للتنزيل</string>
@@ -416,7 +467,7 @@
     <string name="install_game_content_help_link">https://yuzu-mirror.github.io/help/quickstart/#dumping-installed-updates</string>
     <string name="custom_driver_not_supported">برامج التشغيل المخصصة غير مدعومة</string>
     <string name="custom_driver_not_supported_description">لا يتم دعم تحميل برنامج التشغيل المخصص حاليًا لهذا الجهاز.\nتحقق من هذا الخيار مرة أخرى في المستقبل لمعرفة ما إذا تمت إضافة الدعم!</string>
-    <string name="manage_yuzu_data">إدارة بيانات Harbor</string>
+    <string name="manage_yuzu_data">إدارة بيانات Eden</string>
     <string name="manage_yuzu_data_description">استيراد/تصدير فيرموير والمفاتيح وبيانات المستخدم والمزيد</string>
     <string name="game_folders">مجلدات اللعبة</string>
     <string name="deep_scan">فحص عميق</string>
@@ -485,13 +536,13 @@
     <string name="about_app_description">محاكي Switch مفتوح المصدر</string>
     <string name="contributors">المساهمين</string>
     <string name="contributors_description">الأشخاص الذين جعلوا تطبيق Eden لنظام Android ممكنًا</string>
-    <string name="licenses_description">المشاريع التي تجعل Harbor لأجهزة Android ممكنة</string>
+    <string name="licenses_description">المشاريع التي تجعل Eden لأجهزة Android ممكنة</string>
     <string name="build">الإصدار</string>
     <string name="user_data">بيانات المستخدم</string>
     <string name="user_data_description">استيراد/تصدير جميع بيانات التطبيق.\nعند استيراد بيانات المستخدم، سيتم حذف جميع بيانات المستخدم الموجودة!\nقد يُسبب استيراد البيانات من Citron بعض المشاكل. يُنصح باستيراد جميع البيانات المطلوبة يدويًا.</string>
     <string name="exporting_user_data">جارٍ تصدير بيانات المستخدم...</string>
     <string name="importing_user_data">جارٍ استيراد بيانات المستخدم...</string>
-    <string name="invalid_yuzu_backup">نسخة احتياطية Harbor غير صالحة</string>
+    <string name="invalid_yuzu_backup">نسخة احتياطية Eden غير صالحة</string>
     <string name="user_data_export_success">تم تصدير بيانات المستخدم بنجاح</string>
     <string name="user_data_import_success">تم استيراد بيانات المستخدم بنجاح</string>
     <string name="user_data_export_cancelled">تم إلغاء التصدير</string>
@@ -501,9 +552,9 @@
     <string name="frame_limit_enable_description">يحدد سرعة المحاكاة بنسبة مئوية محددة من السرعة العادية.</string>
     <string name="frame_limit_slider">نسبة الحد الأقصى للسرعة</string>
     <string name="frame_limit_slider_description">يحدد النسبة المئوية للحد من سرعة المحاكاة. %100 هي السرعة الطبيعية. القيم الأعلى أو الأقل ستزيد أو تقلل من الحد الأقصى للسرعة.</string>
-    <string name="turbo_speed_limit">سرعة تيربو</string>
+    <string name="turbo_speed_limit">السرعة الفائقة</string>
     <string name="turbo_speed_limit_description">عند تفعيل وضع التيربو، سيتم تشغيل المحاكاة بهذه السرعة.</string>
-    <string name="slow_speed_limit">سرعة بطيئة</string>
+    <string name="slow_speed_limit">السرعة البطيئة</string>
     <string name="slow_speed_limit_description">عند تفعيل الوضع البطيء، سيتم تشغيل المحاكاة بهذه السرعة.</string>
     <string name="cpu_backend">خلفية وحدة المعالجة المركزية</string>
     <string name="cpu_accuracy">دقة وحدة المعالجة المركزية</string>
@@ -514,7 +565,7 @@
 
     <!-- System settings strings -->
     <string name="device_name">اسم الجهاز</string>
-    <string name="use_docked_mode">وضع الإرساء</string>
+    <string name="use_docked_mode">وضع المنصة</string>
     <string name="use_docked_mode_description">يزيد الدقة ويقلل الأداء. يتم استخدام الوضع المحمول عند تعطيله، مما يقلل الدقة ويزيد الأداء.</string>
     <string name="emulated_region">المنطقة التي تمت محاكاتها</string>
     <string name="emulated_language">لغة المحاكاة</string>
@@ -536,14 +587,12 @@
     <string name="generate">إنشاء</string>
 
     <!-- Network settings strings -->
-    <string name="web_token">رمز الويب</string>
-    <string name="web_token_description">رمز الويب المستخدم لإنشاء غرف عامة. وهو سلسلة من 48 حرفًا تحتوي فقط على أحرف صغيرة من a-z.</string>
     <string name="web_username">اسم مستخدم الويب</string>
     <string name="web_username_description">اسم المستخدم الذي سيظهر في غرف الانتظار متعددة اللاعبين. يجب أن يتكون من 4 إلى 20 حرفًا، ويحتوي فقط على أحرف أبجدية رقمية وشرطات ونقاط وشرطات سفلية ومسافات.</string>
     <string name="network">الشبكة</string>
 
     <!-- Graphics settings strings -->
-    <string name="renderer_resolution">الدقة (الإرساء/محمول)</string>
+    <string name="renderer_resolution">الدقة (المنصة/محمول)</string>
     <string name="renderer_vsync">VSync وضع</string>
     <string name="renderer_scaling_filter">مرشح ملائم للنافذة</string>
     <string name="fsr_sharpness">حدة FSR/SGSR</string>
@@ -587,10 +636,8 @@
     <string name="fast_gpu_time_description">يجعل اللعبة تعتقد أن عمل وحدة معالجة الرسومات ينتهي بشكل أسرع مما هو عليه في الواقع، لذلك تتوقف عن خفض الدقة ومسافة العرض لتتناسب مع سرعات جهاز Switch.</string>
     <string name="skip_cpu_inner_invalidation">تخطي إبطال صلاحية وحدة المعالجة المركزية الداخلية</string>
     <string name="skip_cpu_inner_invalidation_description">يتخطى بعض عمليات إبطال ذاكرة التخزين المؤقتة من جانب وحدة المعالجة المركزية أثناء تحديثات الذاكرة، مما يقلل من استخدام وحدة المعالجة المركزية ويحسن أداءها. قد يتسبب ذلك في حدوث أعطال أو تعطل في بعض الألعاب.</string>
-    <string name="nce_invalidation_gpu_readback">إعادة قراءة وحدة معالجة الرسومات قبل إبطال صلاحية NCE</string>
-    <string name="nce_invalidation_gpu_readback_description">إصلاح مؤقت. يعالج مشكلة تعطل لعبة Ender Magnolia (وغيرها من ألعاب UE). قد يؤدي إلى انخفاض في الأداء. يجري العمل على تحسينه.</string>
     <string name="fix_bloom_effects">إصلاح تأثيرات التوهج</string>
-    <string name="fix_bloom_effects_description">يقلل من ضبابية التوهج في LA/EOW  (Adreno A6XX - A7XX/ Turnip)، ويزيل التوهج في Burnout. تحذير: قد يسبب تشوهات رسومية في ألعاب أخرى.</string>
+    <string name="fix_bloom_effects_description">يزيل تأثير التوهج في لعبة Burnout.</string>
     <string name="emulate_bgr565">محاكاة BGR565</string>
     <string name="emulate_bgr565_description">يُصلح مشاكل انعكاس الألوان في الألعاب أو ظهور تشوهات غريبة أو ظلال غريبة.</string>
     <string name="rescale_hack">تفعيل ميزة إعادة التحجيم القديمة</string>
@@ -651,7 +698,7 @@
     <string name="extended_logging">تفعيل التسجيل الموسع</string>
     <string name="extended_logging_description">يزيد الحد الأقصى لحجم ملف السجل من 100 ميجابايت إلى 1 جيجابايت.</string>
     <string name="log_filter">مرشح السجلات</string>
-    <string name="log_filter_description">يتحكم في فئات سجلات Harbor. مثال: *:Info Service.LM:Debug</string>
+    <string name="log_filter_description">يتحكم في فئات سجلات Eden. مثال: *:Info Service.LM:Debug</string>
 
     <!-- GPU Logging strings -->
     <string name="gpu_logging_header">تسجيل وحدة معالجة الرسومات</string>
@@ -696,7 +743,7 @@
     <string name="control_stick">عصا التحكم</string>
     <string name="right_stick">العصا اليمنى</string>
     <string name="c_stick">عصا-C</string>
-    <string name="pressed">مضغوط</string>
+    <string name="pressed">ضغط العصا</string>
     <string name="range">النطاق</string>
     <string name="deadzone">المنطقة الميتة</string>
     <string name="modifier">معدل</string>
@@ -716,16 +763,16 @@
     <string name="unused">غير مستخدم</string>
     <string name="input_mapping_filter">مرشح تعيين الإدخال</string>
     <string name="input_mapping_filter_description">حدد جهازًا لتصفية مدخلات التعيين</string>
-    <string name="auto_map">تعيين ذراع التحكم تلقائيًا</string>
+    <string name="auto_map">تعيين يد التحكم تلقائيًا</string>
     <string name="auto_map_description">حدد جهازًا لمحاولة التعيين التلقائي</string>
     <string name="attempted_auto_map">محاولة التعيين التلقائي مع %1$s</string>
-    <string name="controller_type">نوع ذراع التحكم</string>
+    <string name="controller_type">نوع يد التحكم</string>
     <string name="pro_controller">Pro Controller</string>
     <string name="handheld">محمول</string>
     <string name="dual_joycons">جوي كون ثنائي</string>
     <string name="left_joycon">جوي كون اليسرى</string>
     <string name="right_joycon">جوي كون اليمنى</string>
-    <string name="gamecube_controller">ذراع تحكم GameCube</string>
+    <string name="gamecube_controller">GameCube يد تحكم</string>
     <string name="invert_axis">عكس المحور</string>
     <string name="invert_button">عكس الزر</string>
     <string name="toggle_button">زر تفعيل/تعطيل</string>
@@ -753,7 +800,7 @@
     <string name="failed_to_load_profile">فشل تحميل ملف التعريف</string>
     <string name="failed_to_save_profile">فشل في حفظ ملف التعريف</string>
     <string name="reset_mapping">إعادة تعيين التعيينات</string>
-    <string name="reset_mapping_description">هل أنت متأكد من أنك تريد إعادة تعيين جميع التعيينات لذراع التحكم إلى الوضع الافتراضي؟ لا يمكن التراجع عن هذا</string>
+    <string name="reset_mapping_description">هل أنت متأكد من أنك تريد إعادة تعيين جميع التعيينات ليد التحكم إلى الوضع الافتراضي؟ لا يمكن التراجع عن هذا.</string>
 
     <!-- Miscellaneous -->
     <string name="slider_default">افتراضي</string>
@@ -823,16 +870,24 @@
     <!-- Preferences Screen -->
     <string name="preferences_settings">الإعدادات</string>
     <string name="preferences_system">النظام</string>
-    <string name="preferences_system_description">وضع الإرساء، المنطقة، اللغة</string>
+    <string name="preferences_system_description">وضع المنصة، المنطقة، اللغة</string>
     <string name="preferences_graphics">الرسومات</string>
     <string name="preferences_graphics_description">مستوى دقة المحاكاة، الدقة، ذاكرة التخزين المؤقتة للتظليل</string>
     <string name="quick_settings">الإعدادات السريعة</string>
+    <string name="cheats">رموز الغش</string>
+    <string name="enable_all_cheats">تفعيل جميع رموز الغش</string>
+    <string name="disable_all_cheats">تعطيل جميع رموز الغش</string>
+    <string name="unnamed_cheat">رمز الغش بدون اسم</string>
+    <string name="cheat_submenu_expanded">موسع</string>
+    <string name="cheat_submenu_collapsed">مطوي</string>
+    <string name="enable_cheats_by_default">تفعيل رموز الغش بشكل افتراضي</string>
+    <string name="enable_cheats_by_default_description">تفعيل رموز الغش الاعتيادية عند بدء اللعبة</string>
     <string name="enable_quick_settings">تفعيل الإعدادات السريعة</string>
     <string name="enable_quick_settings_description">السماح بالوصول إلى قائمة الإعدادات السريعة عن طريق التمرير و زر القائمة</string>
     <string name="preferences_audio">الصوت</string>
     <string name="preferences_audio_description">محرك الإخراج، مستوى الصوت</string>
     <string name="preferences_controls">ذراع التحكم</string>
-    <string name="preferences_controls_description">تعيين مدخلات ذراع التحكم</string>
+    <string name="preferences_controls_description">تعيين مدخلات يد التحكم</string>
     <string name="preferences_player">اللاعب %d</string>
     <string name="preferences_debug">تصحيح الأخطاء</string>
     <string name="preferences_debug_description">CPU/GPU debugging, graphics API, fastmem</string>
@@ -871,12 +926,12 @@
     <string name="copy_details">نسخ التفاصيل</string>
     <string name="add_ons">الإضافات</string>
     <string name="add_ons_description">تفعيل/تعطيل التعديلات، التحديثات، المحتوى القابل للتنزيل</string>
-    <string name="playtime">زمن اللعب:</string>
-    <string name="reset_playtime">مسح زمن اللعب</string>
-    <string name="reset_playtime_description">إعادة تعيين زمن اللعب للعبة الحالية إلى 0 ثانية</string>
-    <string name="reset_playtime_warning_description">سيؤدي هذا إلى مسح بيانات زمن اللعب الحالية للعبة. هل أنت متأكد؟</string>
-    <string name="playtime_reset_successfully">تمت إعادة تعيين زمن اللعب</string>
-    <string name="edit_playtime">تعديل زمن اللعب</string>
+    <string name="playtime">وقت اللعب:</string>
+    <string name="reset_playtime">مسح وقت اللعب</string>
+    <string name="reset_playtime_description">إعادة تعيين وقت لعب اللعبة الحالية إلى 0 ثانية</string>
+    <string name="reset_playtime_warning_description">سيؤدي هذا إلى مسح بيانات وقت اللعب للعبة الحالية. هل أنت متأكد؟</string>
+    <string name="playtime_reset_successfully">تمت إعادة تعيين وقت اللعب</string>
+    <string name="edit_playtime">تعديل وقت اللعب</string>
     <string name="hours">ساعات</string>
     <string name="minutes">دقائق</string>
     <string name="hours_abbr">س</string>
@@ -885,13 +940,13 @@
     <string name="hours_must_be_between_0_and_9999">يجب أن تكون الساعات بين 0 و 9999</string>
     <string name="minutes_must_be_between_0_and_59">يجب أن تكون الدقائق بين 0 و 59</string>
     <string name="seconds_must_be_between_0_and_59">يجب أن تكون الثواني بين 0 و 59</string>
-    <string name="playtime_updated_successfully">تم تحديث زمن اللعب بنجاح</string>
+    <string name="playtime_updated_successfully">تم تحديث وقت اللعب بنجاح</string>
     <string name="clear_shader_cache">مسح ذاكرة التخزين المؤقتة للتظليل</string>
     <string name="clear_shader_cache_description">يزيل جميع التظليلات التي تم إنشاؤها أثناء لعب هذه اللعبة</string>
     <string name="clear_shader_cache_warning_description">ستواجه المزيد من التقطع مع إعادة إنشاء ذاكرة التخزين المؤقتة للتظلل</string>
     <string name="cleared_shaders_successfully">تم مسح التظليل بنجاح</string>
     <string name="driver_shader_wipe_dialog_title">تم مسح التظليلات</string>
-    <string name="driver_shader_wipe_dialog_message">لقد قام Harbor تلقائيًا بمسح جميع ذاكرات التخزين المؤقتة لبرامج التظليل للحفاظ على صحة خط أنابيب Vulkan. وهذا ضروري عند تبديل برامج تشغيل وحدة معالجة الرسومات لمنع حدوث أعطال وتلف الرسومات. قد تواجه بعض التقطعات أثناء إعادة بناء التظليل.</string>
+    <string name="driver_shader_wipe_dialog_message">لقد قام Eden تلقائيًا بمسح جميع ذاكرات التخزين المؤقتة لبرامج التظليل للحفاظ على صحة خط أنابيب Vulkan. وهذا ضروري عند تبديل برامج تشغيل وحدة معالجة الرسومات لمنع حدوث أعطال وتلف الرسومات. قد تواجه بعض التقطعات أثناء إعادة بناء التظليل.</string>
     <string name="addons_game">إضافات: %1$s</string>
     <string name="save_data">البيانات المحفوظة</string>
     <string name="save_data_description">إدارة البيانات المحفوظة الخاصة بهذه اللعبة</string>
@@ -979,8 +1034,8 @@
     <string name="emulation_rel_stick_center">مركز العصا النسبي</string>
     <string name="emulation_dpad_slide">انزلاق الأسهم</string>
     <string name="emulation_haptics">الاهتزازات الديناميكية</string>
-    <string name="emulation_show_overlay">عرض ذراع التحكم</string>
-    <string name="emulation_hide_overlay">إخفاء ذراع التحكم</string>
+    <string name="emulation_show_overlay">عرض يد التحكم</string>
+    <string name="emulation_hide_overlay">إخفاء يد التحكم</string>
     <string name="emulation_toggle_all">تفعيل/تعطيل الكل</string>
     <string name="emulation_control_adjust">ضبط الطبقة</string>
     <string name="emulation_control_scale">الحجم</string>
@@ -1038,12 +1093,12 @@
     <string name="memory_8gb">8 جيجابايت (غير آمن)</string>
 
     <!-- CPU clock levels -->
-    <string name="clock_normal">طبيعي</string>
-    <string name="clock_boost">طبيعي</string>
+    <string name="clock_normal">قياسي</string>
+    <string name="clock_boost">تعزيز</string>
     <string name="clock_fast">كسر السرعة</string>
 
     <!-- GPU clock levels -->
-    <string name="fast_gpu_normal">طبيعي</string>
+    <string name="fast_gpu_normal">قياسي</string>
     <string name="fast_gpu_medium">تعزيز</string>
     <string name="fast_gpu_high">كسر السرعة</string>
 
@@ -1111,12 +1166,12 @@
     <string name="anti_aliasing_none">لا شيء</string>
     <!-- Screen Layouts -->
     <string name="screen_layout_auto">تلقائي</string>
-    <string name="screen_layout_sensor_landscape">منظر مستشعرات</string>
-    <string name="screen_layout_landscape">منظر طبيعي</string>
-    <string name="screen_layout_reverse_landscape">منظر عكسي</string>
-    <string name="screen_layout_sensor_portrait">صورة المستشعر</string>
-    <string name="screen_layout_portrait">عمودي</string>
-    <string name="screen_layout_reverse_portrait">صورة عكسية</string>
+    <string name="screen_layout_sensor_landscape">الوضع الأفقي المستشعر</string>
+    <string name="screen_layout_landscape">الوضع الأفقي</string>
+    <string name="screen_layout_reverse_landscape">الوضع الأفقي المقلوب</string>
+    <string name="screen_layout_sensor_portrait">الوضع العمودي المستشعر</string>
+    <string name="screen_layout_portrait">الوضع العمودي</string>
+    <string name="screen_layout_reverse_portrait">الوضع العمودي المقلوب</string>
 
     <string name="ratio_stretch">تمديد إلى النافذة</string>
 
@@ -1144,38 +1199,38 @@
     <string name="freedreno_error_setting_variable">فشل في تعيين المتغير</string>
     <string name="freedreno_info_title">حول إعدادات Freedreno</string>
     <string name="freedreno_info_description">قم بإعداد خيارات برنامج تشغيل Freedreno/Turnip لوحدة معالجة الرسومات لأغراض التصحيح، والتحليل، وتحسين الأداء. يتم حفظ التغييرات تلقائيًا. راجع https://docs.mesa3d.org/drivers/freedreno.html للحصول على الوثائق التفصيلية.</string>
-    <string name="freedreno_per_game_title">إعدادات Freedreno</string>
+    <string name="freedreno_per_game_title">Freedreno إعدادات</string>
     <string name="freedreno_per_game_description">ضبط إعدادات برنامج تشغيل وحدة معالجة الرسومات لهذه اللعبة</string>
-    <string name="freedreno_per_game_saved">تم حفظ إعدادات Freedreno</string>
+    <string name="freedreno_per_game_saved"> Freedreno تم حفظ إعدادات</string>
 
     <!-- Gamepad Buttons -->
     <string name="gamepad_d_pad">الأسهم</string>
-    <string name="gamepad_left_stick">العصا اليسرى</string>
-    <string name="gamepad_right_stick">العصا اليمنى</string>
-    <string name="gamepad_home">Home</string>
-    <string name="gamepad_screenshot">Screenshot</string>
+    <string name="gamepad_left_stick">عصا التحكم اليسرى</string>
+    <string name="gamepad_right_stick">عصا التحكم اليمنى</string>
+    <string name="gamepad_home">الشاشة الرئيسية</string>
+    <string name="gamepad_screenshot">لقطة شاشة</string>
 
     <!-- Disk shader cache -->
-    <string name="building_shaders">بناء التظليل</string>
+    <string name="building_shaders">Building shaders</string>
 
     <!-- App options -->
-    <string name="change_app_theme">تغيير سمة التطبيق</string>
+    <string name="change_app_theme">تغيير نسق التطبيق</string>
     <string name="theme_default">افتراضي</string>
     <string name="theme_material_you">ألوان ديناميكية</string>
     <string name="app_settings">إعدادات التطبيق</string>
-    <string name="theme_and_color">السمة واللون</string>
+    <string name="theme_and_color">النسق واللون</string>
     <string name="fullscreen_mode">وضع ملء الشاشة</string>
     <string name="fullscreen_mode_description">إخفاء أشرطة نظام Android عبر شاشات التطبيق. اسحب من أحد الحواف لإظهارها مؤقتًا.</string>
 
     <!-- Theme Modes -->
-    <string name="change_theme_mode">تغيير وضع السمة</string>
+    <string name="change_theme_mode">تغيير وضع النسق</string>
     <string name="theme_mode_follow_system">اتبع النظام</string>
     <string name="theme_mode_light">فاتح</string>
     <string name="theme_mode_dark">داكن</string>
 
     <!-- Black backgrounds theme -->
     <string name="use_black_backgrounds">خلفيات سوداء</string>
-    <string name="use_black_backgrounds_description">عند استخدام السمة الداكنة، قم بتطبيق خلفيات سوداء.</string>
+    <string name="use_black_backgrounds_description">عند استخدام النسق الداكن، قم بتطبيق خلفيات سوداء.</string>
 
     <!-- Buttons -->
     <string name="enable_folder_button">مجلد</string>
@@ -1188,7 +1243,7 @@
     <string name="app_language_description">تغيير لغة واجهة التطبيق</string>
     <string name="app_language_system">اتبع النظام</string>
     <!-- Static Themes -->
-    <string name="static_theme_color">لون السمة</string>
+    <string name="static_theme_color">لون النسق</string>
     <string name="eden_theme">إيدن</string>
     <string name="violet">بنفسجي</string>
     <string name="blue">أزرق</string>
@@ -1221,7 +1276,7 @@
     <string name="swkbd_applet">لوحة المفاتيح البرمجية</string>
 
     <string name="airplane_mode">وضع الطيران</string>
-    <string name="airplane_mode_description">يمرر وضع الطيران إلى نظام تشغيل Switch</string>
+    <string name="airplane_mode_description">Switch يمرر وضع الطيران إلى نظام تشغيل</string>
 
     <string name="enable_overlay">تفعيل التطبيق الصغير للطبقة</string>
     <string name="enable_overlay_description">تفعيل التطبيق الصغير المدمج في Horizon. اضغط مع الاستمرار على زر الشاشة الرئيسية لمدة 1 ثانية لإظهاره.</string>
@@ -1239,7 +1294,7 @@
     <string name="profile_uuid_description">هذا هو المعرف الفريد لملف تعريف المستخدم هذا. لا يمكن تغييره بعد إنشائه.</string>
     <string name="profile_generate">إنشاء</string>
     <string name="profile_avatar">صورة المستخدم</string>
-    <string name="profile_select_image">اختر صورة</string>
+    <string name="profile_select_image">إختر صورة</string>
     <string name="profile_firmware_avatars">صور رمزية للفيرموير</string>
     <string name="profile_firmware_avatars_unavailable">الصور الرمزية للفيرموير غير متوفرة. يرجى تثبيت الفيرموير لاستخدام هذه الميزة.</string>
     <string name="profile_revert_image">العودة إلى الإعدادات الافتراضية</string>
@@ -1247,8 +1302,8 @@
     <string name="profile_max_users_title">تم الوصول إلى الحد الأقصى للمستخدمين</string>
     <string name="profile_max_users_message">لا يمكنك إنشاء أكثر من 8 ملفات تعريف مستخدم. يرجى حذف ملف تعريف موجود لإنشاء ملف تعريف جديد.</string>
     <string name="profile_delete_confirm_title">حذف ملف التعريف؟</string>
-    <string name="profile_delete_confirm_message">هل تريد حذفها حقًا %1$s؟ سيتم حذف جميع البيانات المحفوظة لهذا المستخدم.</string>
-    <string name="profile_delete_current_user_message">هل تريد حذف هذا المستخدم %1$s؟ هذا هو المستخدم المحدد حالياً. سيتم تحديد أول مستخدم متاح بدلاً منه.</string>
+    <string name="profile_delete_confirm_message">هل تريد حذف %1$s؟ سيتم حذف جميع البيانات المحفوظة لهذا المستخدم.</string>
+    <string name="profile_delete_current_user_message">هل تريد حذف %1$s؟ هذا هو المستخدم المحدد حالياً. سيتم تحديد أول مستخدم متاح بدلاً منه.</string>
     <string name="profile_create_failed">فشل إنشاء ملف تعريف المستخدم</string>
     <string name="profile_update_failed">فشل تحديث ملف تعريف المستخدم</string>
     <string name="profile_image_load_error">فشل تحميل الصورة: %1$s</string>
@@ -1257,7 +1312,7 @@
 
     <!-- Licenses screen strings -->
     <string name="licenses">التراخيص</string>
-    <string name="license_fidelityfx_fsr_description">تحسين الجودة بدرجة عالية من AMD</string>
+    <string name="license_fidelityfx_fsr_description">High-quality upscaling from AMD</string>
     <string name="external_content">محتوى خارجي</string>
     <string name="add_folders">إضافة مجلد</string>
     <string name="percent">%1$d%%</string>

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <QApplication>
 #include "startup_checks.h"
 
@@ -8,13 +9,11 @@
 #include <cstring>
 #include "dedicated_room/yuzu_room.h"
 #endif
-#ifdef __unix__
-#include "qt_common/gui_settings.h"
-#endif
 
 #ifndef _WIN32
 #include <sys/resource.h>
-#include <unistd.h>
+#else
+#include <QScreen>
 #endif
 
 #if defined(__APPLE__)
@@ -23,25 +22,9 @@
 #include <cstring>
 #endif
 
-#include "common/harbor_crash.h"
-#include "common/logging.h"
-#include "harbor_setup/harbor_setup.h"
 #include "main_window.h"
 
-#ifdef _WIN32
-#include <QScreen>
-
-static void OverrideWindowsFont() {
-    // Qt5 chooses these fonts on Windows and they have fairly ugly alphanumeric/cyrillic characters
-    // Asking to use "MS Shell Dlg 2" gives better other chars while leaving the Chinese Characters.
-    const QString startup_font = QApplication::font().family();
-    const QStringList ugly_fonts = {QStringLiteral("SimSun"), QStringLiteral("PMingLiU")};
-    if (ugly_fonts.contains(startup_font)) {
-        QApplication::setFont(QFont(QStringLiteral("MS Shell Dlg 2"), 9, QFont::Normal));
-    }
-}
-#endif
-
+// TODO(crueter): This is very annoying, see if there are any other solutions.
 static Qt::HighDpiScaleFactorRoundingPolicy GetHighDpiRoundingPolicy() {
 #ifdef _WIN32
     // For Windows, we want to avoid scaling artifacts on fractional scaling ratios.
@@ -82,20 +65,45 @@ static Qt::HighDpiScaleFactorRoundingPolicy GetHighDpiRoundingPolicy() {
 }
 
 int main(int argc, char* argv[]) {
+    std::vector<std::string> args{argv, argv + argc};
 #if YUZU_ROOM
-    bool launch_room = false;
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--room") == 0) {
-            launch_room = true;
-        }
-    }
-
-    if (launch_room) {
+    if (std::ranges::find(args, "--room") != args.end()) {
         LaunchRoom(argc, argv, true);
         return 0;
     }
 #endif
 
+    // show a message on startup
+    QString message;
+    const auto msg_pos = std::ranges::find(args, "--message");
+    const auto msg_next = std::next(msg_pos);
+    if (msg_pos != args.end() && msg_next != args.end()) {
+        message = QString::fromStdString(*msg_next);
+        args.erase(msg_pos, msg_next + 1);
+    }
+
+    // ditto but title
+    QString title;
+    const auto title_pos = std::ranges::find(args, "--title");
+    const auto title_next = std::next(title_pos);
+    if (title_pos != args.end() && title_next != args.end()) {
+        title = QString::fromStdString(*title_next);
+        args.erase(title_pos, title_next + 1);
+    }
+
+    // rebuild argc/argv
+    std::vector<char*> new_argv;
+    new_argv.reserve(args.size() + 1);
+
+    for (auto& s : args)
+        new_argv.push_back(s.data());
+
+    new_argv.push_back(nullptr);
+
+    int argc2 = static_cast<int>(args.size());
+    char** argv2 = new_argv.data();
+
+    // startup checks and such
     bool has_broken_vulkan = false;
     bool is_child = false;
     if (CheckEnvVars(&is_child)) {
@@ -110,10 +118,6 @@ int main(int argc, char* argv[]) {
 #ifdef YUZU_CRASH_DUMPS
     Breakpad::InstallCrashHandler();
 #endif
-
-    // Init settings params
-    QCoreApplication::setOrganizationName(QStringLiteral("openpak"));
-    QCoreApplication::setApplicationName(QStringLiteral("harbor"));
 
     // Increases the maximum open file limit.
     // TODO: This should be common to all frontends.
@@ -153,76 +157,32 @@ int main(int argc, char* argv[]) {
     chdir(Common::FS::PathToUTF8String(bin_path).c_str());
 #endif
 
-#ifdef __unix__
-    // Set the DISPLAY variable in order to open web browsers
-    // TODO (lat9nq): Find a better solution for AppImages to start external applications
-    if (QString::fromLocal8Bit(qgetenv("DISPLAY")).isEmpty()) {
-        qputenv("DISPLAY", ":0");
-    }
-
-    if (GraphicsBackend::GetForceX11() && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
-        qputenv("QT_QPA_PLATFORM", "xcb");
-
-    // Fix the Wayland appId. This needs to match the name of the .desktop file without the .desktop
-    // suffix.
-    // Test runs (HARBOR_CONTROL) use their own app id so a window rule keeps every window of the
-    // run, dialogs included, on a hidden workspace.
-    QGuiApplication::setDesktopFileName(qEnvironmentVariableIsEmpty("HARBOR_CONTROL")
-                                            ? QStringLiteral("org.openpak.harbor")
-                                            : QStringLiteral("org.openpak.harbor.harness"));
-#endif
+    QtCommon::SetupApplication();
 
     auto rounding_policy = GetHighDpiRoundingPolicy();
-    QApplication::setHighDpiScaleFactorRoundingPolicy(rounding_policy);
-
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    // Disables the "?" button on all dialogs. Disabled by default on Qt6.
-    QCoreApplication::setAttribute(Qt::AA_DisableWindowContextHelpButton);
-#endif
-
-    // Enables the core to make the qt created contexts current on std::threads
-    QCoreApplication::setAttribute(Qt::AA_DontCheckOpenGLContextThreadAffinity);
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(rounding_policy);
 
 #ifdef _WIN32
     QApplication::setStyle(QStringLiteral("windowsvista"));
 #endif
 
-    // Harbor's crash reports (off until the user agrees): before anything can crash and before
-    // the JIT installs its fault handler, which chains to this one.
-    Common::HarborCrash::Install();
-
-    // Harbor's first-run setup, in its own SDL window before Qt starts: when this data directory
-    // cannot boot the console yet, or with --harbor-setup. Closing it before "Start Harbor" quits.
-    if (HarborSetup::RunDesktopIfNeeded(argc, argv) > 0) {
-        return 0;
-    }
-
-    QApplication app(argc, argv);
-
-#ifdef _WIN32
-    OverrideWindowsFont();
-#endif
-
-    // Workaround for QTBUG-85409, for Suzhou numerals the number 1 is actually \u3021
-    // so we can see if we get \u3008 instead
-    // TL;DR all other number formats are consecutive in unicode code points
-    // This bug is fixed in Qt6, specifically 6.0.0-alpha1
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    const QLocale locale = QLocale::system();
-    if (QStringLiteral("\u3008") == locale.toString(1)) {
-        QLocale::setDefault(QLocale::system().name());
-    }
-#endif
+    QApplication app(argc2, argv2);
 
     // Qt changes the locale and causes issues in float conversion using std::to_string() when
     // generating shaders
     setlocale(LC_ALL, "C");
 
-    MainWindow main_window{has_broken_vulkan};
-    // After settings have been loaded by GMainWindow, apply the filter
-    main_window.show();
+    int result = 0;
+    {
+        MainWindow main_window{has_broken_vulkan, message, title};
+        // After settings have been loaded by MainWindow, apply the filter
+        main_window.show();
 
-    app.connect(&app, &QGuiApplication::applicationStateChanged, &main_window, &MainWindow::OnAppFocusStateChanged);
-    const int exit_code = app.exec();
-    return exit_code;
+        app.connect(&app, &QGuiApplication::applicationStateChanged, &main_window, &MainWindow::OnAppFocusStateChanged);
+        result = app.exec();
+    }
+
+    // forcefully tear down core before static destructors run
+    QtCommon::Shutdown();
+    return result;
 }

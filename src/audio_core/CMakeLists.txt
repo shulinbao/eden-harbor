@@ -22,8 +22,10 @@ add_library(audio_core STATIC
     adsp/apps/opus/shared_memory.h
     audio_core.cpp
     audio_core.h
+    host.h
     audio_event.h
     audio_event.cpp
+    errors.h
     audio_render_manager.cpp
     audio_render_manager.h
     audio_in_manager.cpp
@@ -213,15 +215,13 @@ add_library(audio_core STATIC
 )
 
 if (MSVC)
-    if (ENABLE_WERROR)
-        target_compile_options(audio_core PRIVATE
-            /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-            /we4244 # 'conversion': conversion from 'type1' to 'type2', possible loss of data
-            /we4245 # 'conversion': conversion from 'type1' to 'type2', signed/unsigned mismatch
-            /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
-            /we4800 # Implicit conversion from 'type' to bool. Possible information loss
-        )
-    endif()
+    target_compile_options(audio_core PRIVATE
+        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
+        /we4244 # 'conversion': conversion from 'type1' to 'type2', possible loss of data
+        /we4245 # 'conversion': conversion from 'type1' to 'type2', signed/unsigned mismatch
+        /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
+        /we4800 # Implicit conversion from 'type' to bool. Possible information loss
+    )
 else()
     target_compile_options(audio_core PRIVATE
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wconversion>
@@ -229,7 +229,7 @@ else()
 endif()
 
 target_include_directories(audio_core PRIVATE ${OPUS_INCLUDE_DIRS})
-target_link_libraries(audio_core PUBLIC common core Opus::opus)
+target_link_libraries(audio_core PUBLIC common Opus::opus)
 
 if (ENABLE_CUBEB)
     target_sources(audio_core PRIVATE
