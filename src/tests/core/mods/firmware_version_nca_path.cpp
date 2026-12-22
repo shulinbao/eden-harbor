@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Second, independent look at the GetFirmwareVersion memory report: exact heap bytes (glibc
 // mallinfo2, not RSS) for the synthesized path AND the real-firmware NCA path that a device with

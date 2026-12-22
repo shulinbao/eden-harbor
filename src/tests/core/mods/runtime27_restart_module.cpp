@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Runtime 27: the "restart_module" action (ActionKind::RestartModule, mod_actions.cpp): the
 // manifest parser accepts the kind, an unknown kind is still dropped (what an older runtime does

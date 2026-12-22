@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Eden Duo: SAF document operations for shared-folder import, on top of fs_android.h. Header-only

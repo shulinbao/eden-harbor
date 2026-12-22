@@ -24,12 +24,12 @@ class CompanionAppRulesTest {
     fun pickerDropsOwnAppSortsAndDisambiguates() {
         val entries = listOf(
             CompanionAppRules.Entry("Spotify", "com.spotify/.Main", "com.spotify"),
-            CompanionAppRules.Entry("Eden Duo", "dev.igawa6.edenduo/.Main", "dev.igawa6.edenduo"),
+            CompanionAppRules.Entry("Eden Duo", "dev.shulinbao.edenduo/.Main", "dev.shulinbao.edenduo"),
             CompanionAppRules.Entry("Browser", "org.b/.Main", "org.b"),
             CompanionAppRules.Entry("Browser", "com.a/.Main", "com.a"),
             CompanionAppRules.Entry("Spotify", "com.spotify/.Main", "com.spotify")
         )
-        val picked = CompanionAppRules.forPicker(entries, "dev.igawa6.edenduo") { a, b ->
+        val picked = CompanionAppRules.forPicker(entries, "dev.shulinbao.edenduo") { a, b ->
             a.compareTo(b, ignoreCase = true)
         }
         assertEquals(

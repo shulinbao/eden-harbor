@@ -1,7 +1,7 @@
 # Launching Eden Duo from a frontend
 
-Ready-made configuration files that add Eden Duo (`dev.igawa6.edenduo`) and the Eden Duo Dev build
-(`dev.igawa6.edenduo.dev`) as Nintendo Switch emulators. Both launch a game directly into
+Ready-made configuration files that add Eden Duo (`dev.shulinbao.edenduo`) and the Eden Duo Dev build
+(`dev.shulinbao.edenduo.dev`) as Nintendo Switch emulators. Both launch a game directly into
 `org.yuzu.yuzu_emu.activities.EmulationActivity`, the same way the stock Eden entries do.
 
 ## CocoonFE

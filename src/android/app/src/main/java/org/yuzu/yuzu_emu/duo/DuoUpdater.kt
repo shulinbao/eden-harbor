@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package org.yuzu.yuzu_emu.duo
@@ -61,7 +61,7 @@ object DuoUpdater {
     private const val MAX_APK_BYTES = 256L * 1024 * 1024
 
     /** The published app id; dev builds (.dev) cannot install a release over themselves. */
-    private const val RELEASE_PACKAGE = "dev.igawa6.edenduo"
+    private const val RELEASE_PACKAGE = "dev.shulinbao.edenduo"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -506,6 +506,6 @@ class DuoInstallReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION = "dev.igawa6.edenduo.UPDATE_INSTALL_STATUS"
+        const val ACTION = "dev.shulinbao.edenduo.UPDATE_INSTALL_STATUS"
     }
 }

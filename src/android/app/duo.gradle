@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Eden Duo overlay for build.gradle.kts, applied by its last line. Everything Eden Duo
@@ -15,7 +15,7 @@ def isNightly = providers.gradleProperty('nightly').getOrNull() == 'true'
 
 android {
     defaultConfig {
-        applicationId = 'dev.igawa6.edenduo'
+        applicationId = 'dev.shulinbao.edenharbor'
         // Eden Duo release version (shown to users); versionCode stays upstream's time-based
         // value so every new build installs as an update.
         versionName = '1.4.2'

@@ -153,7 +153,7 @@
 
 **New**
 
-- For companion makers (see the [Package Format](https://github.com/igawa6/eden-duo-companions/blob/main/docs/PACKAGE_FORMAT.md)):
+- For companion makers (see the [Package Format](https://github.com/shulinbao/eden-duo-companions/blob/main/docs/PACKAGE_FORMAT.md)):
   - Runtime 21: companions can show the device's battery level and charging state and the game's FPS, emulation speed and frame time. Module ABI 1 stays compatible with existing companions.
   - Runtime 22: a map widget can turn with the game's camera (`view_rotate_bind`, degrees clockwise): the map picture and its tiles rotate about the widget centre; markers, labels and pins keep their place but stay upright; a marker heading (`marker_rotate_bind`) turns with the map; taps, drags and pinches work on the turned map. Older Eden Duo versions ignore the key and show the map north-up.
   - Scroll regions can scroll on both axes (`axes`: `"x"`, `"y"` or `"xy"`, with `lock_axis`), take their content size from a value (`content_w`/`content_h`, `content_w_bind`/`content_h_bind`) so one large module-drawn picture scrolls natively with the finger, let a widget follow only one axis (`scroll_follow`: a frozen header row or label column), fling horizontally, show a horizontal scrollbar, and hand a tap's content-relative point to an action (`"payload": "$tap"`). Older runtimes ignore the keys and scroll vertically as before.
@@ -185,7 +185,7 @@
 Update: install over your current Eden Duo. Your games and settings are kept, and existing companions keep working.
 
 - Requires Android 13+ (arm64) and a device with a second display.
-- Companion packages for supported games: https://github.com/igawa6/eden-duo-companions
+- Companion packages for supported games: https://github.com/shulinbao/eden-duo-companions
 
 ## 1.2.0
 
@@ -193,7 +193,7 @@ Update: install over your current Eden Duo. Your games and settings are kept, an
 
 - **Eden Nightly.** Eden Duo now follows Eden's nightly builds, so upstream fixes and improvements reach you sooner, with an Eden Duo update at least every week. This release is based on Eden Nightly of October 8, 2026.
 - **Pokémon Brilliant Diamond / Shining Pearl (including Luminescent Platinum)**, **Crash Team Racing Nitro-Fueled**, **Dragon Quest III HD-2D Remake** and **Chained Echoes** companion support.
-- For companion makers (see the [Package Format](https://github.com/igawa6/eden-duo-companions/blob/main/docs/PACKAGE_FORMAT.md)):
+- For companion makers (see the [Package Format](https://github.com/shulinbao/eden-duo-companions/blob/main/docs/PACKAGE_FORMAT.md)):
   - Runtime 19: larger companion manifests and guest helpers, with module lifecycle corrections. Module ABI 1 stays compatible with existing companions.
   - Game-file/image decoding and map and scroll rendering corrections.
 
@@ -213,7 +213,7 @@ Update: install over your current Eden Duo. Your games and settings are kept, an
 Update: install over your current Eden Duo. Your games and settings are kept, and existing companions keep working.
 
 - Requires Android 13+ (arm64) and a device with a second display.
-- Companion packages for supported games: https://github.com/igawa6/eden-duo-companions
+- Companion packages for supported games: https://github.com/shulinbao/eden-duo-companions
 
 ## 1.1.0
 
@@ -224,7 +224,7 @@ Update: install over your current Eden Duo. Your games and settings are kept, an
 - **No Companion.** Give the bottom screen a purpose even when a game has no dualscreen mod yet: automatically launch your favourite guide app, browser, media player or other app alongside the game. Choose **App**, then pick the app you want, in **Settings → Graphics → Second Screen**. Icon, Black and Off are available too.
 - **Companion Ratio.** Fit keeps the companion's shape; Stretch fills the screen.
 - Choose your above 3 layout **per game**, or set a global default.
-- For companion makers (see the [Package Format](https://github.com/igawa6/eden-duo-companions/blob/main/docs/PACKAGE_FORMAT.md)):
+- For companion makers (see the [Package Format](https://github.com/shulinbao/eden-duo-companions/blob/main/docs/PACKAGE_FORMAT.md)):
   - Controller navigation, saved settings, player files, charts and image transforms.
   - Fitted and vertically centered text, game-art scrollbars, map-marker size caps and font refresh after language changes.
 
@@ -246,7 +246,7 @@ Update: install over your current Eden Duo. Your games and settings are kept, an
 Update: install over your current Eden Duo. Your games and settings are kept, and existing companions keep working.
 
 - Requires Android 13+ (arm64) and a device with a second display.
-- Companion packages for supported games: https://github.com/igawa6/eden-duo-companions
+- Companion packages for supported games: https://github.com/shulinbao/eden-duo-companions
 
 SHA-256: 97cb25102fdffef9689795139295801da7ad0110540848e6d602fc0fe408ff33
 
@@ -256,8 +256,8 @@ Companion runtime 15. Needed by the Super Mario Bros. Wonder companion. Companio
 
 **New**
 
-- **Super Mario Bros. Wonder** companion support (game version 1.2.1). The companion itself is in [Eden Duo Companions](https://github.com/igawa6/eden-duo-companions#super-mario-bros-wonder).
-- For companion makers (see the [Package Format](https://github.com/igawa6/eden-duo-companions/blob/main/docs/PACKAGE_FORMAT.md)):
+- **Super Mario Bros. Wonder** companion support (game version 1.2.1). The companion itself is in [Eden Duo Companions](https://github.com/shulinbao/eden-duo-companions#super-mario-bros-wonder).
+- For companion makers (see the [Package Format](https://github.com/shulinbao/eden-duo-companions/blob/main/docs/PACKAGE_FORMAT.md)):
   - **Swipes.** `on_swipe_left` / `on_swipe_right` / `on_swipe_up` / `on_swipe_down` on any widget.
   - **Pan and zoom.** Map and `pan_zoom` widgets take a default view from a bound rectangle or from bound zoom and centre values, with a reset action.
   - **Map layers.** The map's base picture, overlays and per-slot marker pictures can come from bindings. Modules can read the last map tap.
@@ -298,7 +298,7 @@ Companion runtime 13. Needed by the Mario Kart 8 Deluxe companion; the other com
 
 **New**
 
-- **Mario Kart 8 Deluxe** companion support (game versions 4.0.0 and 3.0.3, also with CTGP-DX v1.1.1). The companion itself is in [Eden Duo Companions](https://github.com/igawa6/eden-duo-companions#mario-kart-8-deluxe).
+- **Mario Kart 8 Deluxe** companion support (game versions 4.0.0 and 3.0.3, also with CTGP-DX v1.1.1). The companion itself is in [Eden Duo Companions](https://github.com/shulinbao/eden-duo-companions#mario-kart-8-deluxe).
 - **Press-and-hold** on the second screen. A companion can run an action when a finger rests on a spot, for example to switch a theme, without also counting it as a tap. Holds give a stronger haptic than taps.
 
 **Faster**

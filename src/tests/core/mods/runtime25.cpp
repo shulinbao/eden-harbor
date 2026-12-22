@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Runtime 25: pane geometry host values (@screen.*, mod_host_values.h), the optional
 // "canvas_alt" manifest canvas and its per-widget "rect_alt" (SelectCanvasAspect,

@@ -30,7 +30,7 @@ class DualScreenModRepositoryTest {
         draft: Boolean = false,
         prerelease: Boolean = false,
         assetName: String = "$titleId-Companion-$version.dsmod.zip",
-        repository: String = "igawa6/eden-duo-companions"
+        repository: String = "shulinbao/eden-duo-companions"
     ): Map<String, Any> = mapOf(
         "name" to "Companion $version",
         "tag_name" to "companion-$version",

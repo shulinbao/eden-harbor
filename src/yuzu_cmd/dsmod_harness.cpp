@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Eden Duo: the eden-cli test harness, see dsmod_harness.h. Moved out of yuzu.cpp so upstream's

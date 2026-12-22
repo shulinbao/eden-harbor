@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Runtime 22: the map widget's turned view ("view_rotate_bind"): parsing and normalisation, the
 // base picture and overlays drawn turned about the widget centre and clipped to it, markers placed

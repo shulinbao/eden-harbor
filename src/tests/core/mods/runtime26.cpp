@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Runtime 26: the wide alternate canvas. Manifest "canvas_wide" (and the "canvas_alt" "when":
 // "wide" alias) fills the one alternate slot with CanvasAltWhen::Wide (mod_manifest.cpp);

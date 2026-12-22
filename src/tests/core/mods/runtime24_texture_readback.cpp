@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Runtime 24: guest texture readback -- the request rules, the image picker, pixel packing and
 // the broker's limits and fail-closed paths (mod_texture_readback.h,

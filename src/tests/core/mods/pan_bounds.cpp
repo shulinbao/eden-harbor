@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Image "pan_bounds": the part of a pan_zoom picture the view window may show (ClampPanAxis,
 // mod_view_default.h) -- in the draw clamp, the default view, the view_custom comparison, the

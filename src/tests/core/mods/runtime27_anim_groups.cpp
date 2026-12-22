@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Runtime 27 page "anim_groups" (one entry hands its anim to every widget inside its box) and the
 // anim "dist" key (a slide that travels a set distance with a fade; its box grows by dist).

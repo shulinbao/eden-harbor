@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // MapViewHostValueFrom / PanZoomViewHostValueFrom (mod_input.cpp): the pure matching logic behind
 // ModRuntime::MapViewHostValue / ModRuntime::PanZoomViewHostValue, which the get_f64/get_i64

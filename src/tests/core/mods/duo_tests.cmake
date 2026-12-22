@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2026 igawa6
+# SPDX-FileCopyrightText: Copyright 2026 shulinbao
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Eden Duo test sources and test targets, included with one line from src/tests/CMakeLists.txt so

@@ -11,8 +11,8 @@ import org.junit.rules.TemporaryFolder
 class EmulatorImportConfigTest {
     @get:Rule val temporary = TemporaryFolder()
     private val source = "dev.eden.eden_emulator.dualscreen.debug.user"
-    private val own = "dev.igawa6.edenduo.user"
-    private val destination = File("/storage/emulated/0/Android/data/dev.igawa6.edenduo/files")
+    private val own = "dev.shulinbao.edenduo.user"
+    private val destination = File("/storage/emulated/0/Android/data/dev.shulinbao.edenduo/files")
     private val original = "/storage/emulated/0/Android/data/dev.eden.eden_emulator.dualscreen.debug/files"
     private val games = "content://com.android.externalstorage.documents/tree/primary%3ASwitch%2FGames"
     private val skipped = "content://com.android.externalstorage.documents/tree/primary%3ASkipped"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: Copyright 2026 igawa6
+# SPDX-FileCopyrightText: Copyright 2026 shulinbao
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Merge a new Eden nightly source commit into Eden Duo.

@@ -5,9 +5,9 @@ affiliated with the Eden project, so please do not take Eden Duo issues, patches
 Eden's trackers, Discord or mailing lists.
 
 - Report bugs and request features in this repository's
-  [issue tracker](https://github.com/igawa6/eden-duo/issues).
+  [issue tracker](https://github.com/shulinbao/eden-duo/issues).
 - Companion packages (the per-game `.dsmod.zip` files), their documentation and their issues
-  belong in [Eden Duo Companions](https://github.com/igawa6/eden-duo-companions).
+  belong in [Eden Duo Companions](https://github.com/shulinbao/eden-duo-companions).
 - Pull requests are welcome. New code should follow the style of the surrounding code, and the
   build and tests (`tests '[dsmod]'`) should pass.
 - Eden Duo was developed with AI assistance (see the README's "AI Assistance" section). Upstream

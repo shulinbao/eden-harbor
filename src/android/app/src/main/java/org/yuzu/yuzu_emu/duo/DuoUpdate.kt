@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package org.yuzu.yuzu_emu.duo
@@ -13,7 +13,7 @@ import java.math.BigInteger
  * (duo.gradle) because it reads upstream Eden's feed.
  */
 object DuoUpdate {
-    const val REPOSITORY = "igawa6/eden-duo"
+    const val REPOSITORY = "shulinbao/eden-duo"
     const val LATEST_URL = "https://api.github.com/repos/$REPOSITORY/releases/latest"
     private const val DOWNLOAD_PREFIX = "https://github.com/$REPOSITORY/releases/download/"
 

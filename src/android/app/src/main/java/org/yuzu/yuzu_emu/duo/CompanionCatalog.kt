@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package org.yuzu.yuzu_emu.duo
@@ -35,7 +35,7 @@ object CompanionCatalog {
     private const val ASSET = "duo/companion_catalog.json"
     /** Published with every companion release, so new games show without an APK update. */
     const val ONLINE_URL =
-        "https://raw.githubusercontent.com/igawa6/eden-duo-companions/main/catalog.json"
+        "https://raw.githubusercontent.com/shulinbao/eden-duo-companions/main/catalog.json"
     private const val CACHE = "duo/companion_catalog_online.json"
     private val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient.Builder()

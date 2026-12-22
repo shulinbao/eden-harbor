@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Runtime 27 eased values: the derived "ease" and "pulse" forms (mod_ease.h, driven here with
 // explicit time points, no ModRuntime and no real clock) and a Bar drawn from the float form of its

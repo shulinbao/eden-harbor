@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: Copyright 2026 igawa6
+# SPDX-FileCopyrightText: Copyright 2026 shulinbao
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # List every path where Eden Duo differs from the Eden upstream commit recorded in

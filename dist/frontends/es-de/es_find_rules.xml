@@ -46,13 +46,13 @@
     <emulator name="EDEN-DUO">
         <!-- Nintendo Switch emulator Eden Duo (dual-screen fork of Eden) -->
         <rule type="androidpackage">
-            <entry>dev.igawa6.edenduo/org.yuzu.yuzu_emu.activities.EmulationActivity</entry>
+            <entry>dev.shulinbao.edenduo/org.yuzu.yuzu_emu.activities.EmulationActivity</entry>
         </rule>
     </emulator>
     <emulator name="EDEN-DUO-DEV">
         <!-- Nintendo Switch emulator Eden Duo, development build -->
         <rule type="androidpackage">
-            <entry>dev.igawa6.edenduo.dev/org.yuzu.yuzu_emu.activities.EmulationActivity</entry>
+            <entry>dev.shulinbao.edenduo.dev/org.yuzu.yuzu_emu.activities.EmulationActivity</entry>
         </rule>
     </emulator>
     <emulator name="CITRON">

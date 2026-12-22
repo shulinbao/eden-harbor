@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A landed module picture repaints only the visible Image widgets that draw it
 // (AttributeLandedImages, mod_redraw.cpp); an Image widget's own draw asks the image provider

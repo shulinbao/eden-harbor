@@ -15,7 +15,7 @@ import org.yuzu.yuzu_emu.model.DualScreenModRelease
 
 /** Published companion packages, matched by title ID rather than a game's display name. */
 object DualScreenModRepository {
-    private const val REPOSITORY = "igawa6/eden-duo-companions"
+    private const val REPOSITORY = "shulinbao/eden-duo-companions"
     private const val PAGE_SIZE = 100
     private const val MAX_DOWNLOAD_BYTES = 512L * 1024 * 1024
     private val mapper = jacksonObjectMapper()

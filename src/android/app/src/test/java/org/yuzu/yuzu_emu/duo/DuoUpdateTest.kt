@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package org.yuzu.yuzu_emu.duo
@@ -22,18 +22,18 @@ class DuoUpdateTest {
         assets: String = asset("EdenDuo-1.3.4.apk", tag)
     ) = """
         {
-          "html_url": "https://github.com/igawa6/eden-duo/releases/tag/$tag",
+          "html_url": "https://github.com/shulinbao/eden-duo/releases/tag/$tag",
           "tag_name": "$tag",
           "name": "Eden Duo ${tag.removePrefix("v")}",
           "draft": $draft,
           "prerelease": $prerelease,
           "published_at": "2026-11-02T12:13:28Z",
           "assets": [$assets],
-          "body": "Eden Duo is updated to the latest Eden nightly ([v1793569440.7a6d055094](https://git.eden-emu.dev/eden-ci/nightly/releases/tag/v1793569440.7a6d055094), 2026-11-02).\r\n\r\nUpdate: install over your current Eden Duo.\r\n\r\n- Requires Android 13+ (arm64) and a device with a second display.\r\n- **Companions**: https://github.com/igawa6/eden-duo-companions"
+          "body": "Eden Duo is updated to the latest Eden nightly ([v1793569440.7a6d055094](https://git.eden-emu.dev/eden-ci/nightly/releases/tag/v1793569440.7a6d055094), 2026-11-02).\r\n\r\nUpdate: install over your current Eden Duo.\r\n\r\n- Requires Android 13+ (arm64) and a device with a second display.\r\n- **Companions**: https://github.com/shulinbao/eden-duo-companions"
         }
     """.trimIndent()
 
-    private fun asset(name: String, tag: String = "v1.3.4", repo: String = "igawa6/eden-duo") =
+    private fun asset(name: String, tag: String = "v1.3.4", repo: String = "shulinbao/eden-duo") =
         """
         {
           "name": "$name",
@@ -110,12 +110,12 @@ class DuoUpdateTest {
         assertEquals("v1.3.4", release.tag)
         assertEquals("EdenDuo-1.3.4.apk", release.assetName)
         assertEquals(
-            "https://github.com/igawa6/eden-duo/releases/download/v1.3.4/EdenDuo-1.3.4.apk",
+            "https://github.com/shulinbao/eden-duo/releases/download/v1.3.4/EdenDuo-1.3.4.apk",
             release.downloadUrl
         )
         assertEquals(22911033L, release.size)
         assertEquals(sha, release.sha256)
-        assertEquals("https://github.com/igawa6/eden-duo/releases/tag/v1.3.4", release.pageUrl)
+        assertEquals("https://github.com/shulinbao/eden-duo/releases/tag/v1.3.4", release.pageUrl)
         assertTrue(release.notes.startsWith("Eden Duo is updated"))
     }
 
@@ -192,7 +192,7 @@ class DuoUpdateTest {
             "Eden Duo is updated to the latest Eden nightly (v1793569440.7a6d055094, " +
                 "2026-11-02).\n\nUpdate: install over your current Eden Duo.\n\n" +
                 "• Requires Android 13+ (arm64) and a device with a second display.\n" +
-                "• Companions: https://github.com/igawa6/eden-duo-companions",
+                "• Companions: https://github.com/shulinbao/eden-duo-companions",
             notes
         )
         assertEquals("Fixed\n\nA b c", DuoUpdate.plainNotes("## Fixed\n\n\n\nA `b` c"))

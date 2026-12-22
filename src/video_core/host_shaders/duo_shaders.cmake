@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2026 igawa6
+# SPDX-FileCopyrightText: Copyright 2026 shulinbao
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Eden Duo second-screen compositor shaders, appended to the upstream SHADER_FILES list by one

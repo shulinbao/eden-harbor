@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Image widget draw continuity (ImageFallbackState, mod_ui.h): a src_bind resolving to a source
 // key the image provider has not decoded yet (GetModuleImage/CacheFindImage's own "pending"

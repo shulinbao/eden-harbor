@@ -23,20 +23,20 @@
   "playerList": [
     {
       "name": "Eden Duo",
-      "uniqueId": "switch.dev.igawa6.edenduo",
+      "uniqueId": "switch.dev.shulinbao.edenduo",
       "description": "Supported extensions: nro, nso, nca, xci, nsp.",
       "acceptedFilenameRegex": "^(.*)\\.(?:nro|nso|nca|xci|nsp)$",
-      "amStartArguments": "-n dev.igawa6.edenduo/org.yuzu.yuzu_emu.activities.EmulationActivity\n  -a android.nfc.action.TECH_DISCOVERED\n  -d {file.uri}",
+      "amStartArguments": "-n dev.shulinbao.edenduo/org.yuzu.yuzu_emu.activities.EmulationActivity\n  -a android.nfc.action.TECH_DISCOVERED\n  -d {file.uri}",
       "killPackageProcesses": false,
       "killPackageProcessesWarning": false,
       "extra": ""
     },
     {
       "name": "Eden Duo Dev",
-      "uniqueId": "switch.dev.igawa6.edenduo.dev",
+      "uniqueId": "switch.dev.shulinbao.edenduo.dev",
       "description": "Supported extensions: nro, nso, nca, xci, nsp.",
       "acceptedFilenameRegex": "^(.*)\\.(?:nro|nso|nca|xci|nsp)$",
-      "amStartArguments": "-n dev.igawa6.edenduo.dev/org.yuzu.yuzu_emu.activities.EmulationActivity\n  -a android.nfc.action.TECH_DISCOVERED\n  -d {file.uri}",
+      "amStartArguments": "-n dev.shulinbao.edenduo.dev/org.yuzu.yuzu_emu.activities.EmulationActivity\n  -a android.nfc.action.TECH_DISCOVERED\n  -d {file.uri}",
       "killPackageProcesses": false,
       "killPackageProcessesWarning": false,
       "extra": ""

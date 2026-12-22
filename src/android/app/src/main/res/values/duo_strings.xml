@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    SPDX-FileCopyrightText: Copyright 2026 igawa6
+    SPDX-FileCopyrightText: Copyright 2026 shulinbao
     SPDX-License-Identifier: GPL-3.0-or-later
 -->
 <!-- Eden Duo strings. Duo ships these in English only; upstream strings.xml stays untouched. -->
@@ -104,7 +104,7 @@
     <string name="about_discord" translatable="false">Discord</string>
     <string name="about_github" translatable="false">GitHub</string>
     <string name="eden_duo_discord_link" translatable="false">https://discord.gg/r6vBWKAqCK</string>
-    <string name="eden_duo_github_link" translatable="false">https://github.com/igawa6/eden-duo</string>
+    <string name="eden_duo_github_link" translatable="false">https://github.com/shulinbao/eden-duo</string>
     <string name="dual_screen_mod_fetch_source">Eden Duo companions for %1$s</string>
     <string name="dual_screen_mod_fetch_loading">Fetching published companion releases…</string>
     <string name="dual_screen_mod_fetch_empty">No published companion releases for this game yet.</string>
@@ -136,7 +136,7 @@
     <string name="dual_screen_mod_cannot_write">Eden Duo cannot write to %1$s. Files copied there with adb or by another app can cause this; remove them and try again.</string>
     <string name="about_kofi" translatable="false">Ko-fi</string>
     <string name="about_next_game_poll">Next game poll</string>
-    <string name="eden_duo_kofi_link" translatable="false">https://ko-fi.com/igawa6</string>
+    <string name="eden_duo_kofi_link" translatable="false">https://ko-fi.com/shulinbao</string>
     <string name="eden_duo_poll_link" translatable="false">https://ko-fi.com/polls/3rd-Poll-Next-Switch-Game-on-Eden-Duo-C7J128KB48</string>
     <!-- The library's "not in your library" section. -->
     <string name="companion_unowned_header">Dual-screen games not in your library</string>
@@ -147,7 +147,7 @@
     <string name="companion_unowned_dialog_link">Companion list</string>
     <string name="companion_unowned_tile_description">%1$s, not in your library. Dual-screen companion available.</string>
     <string name="companion_unowned_setting">Show dual-screen games not in your library</string>
-    <string name="companion_unowned_link" translatable="false">https://github.com/igawa6/eden-duo-companions#readme</string>
+    <string name="companion_unowned_link" translatable="false">https://github.com/shulinbao/eden-duo-companions#readme</string>
     <string name="about_cover_art_credit" translatable="false">Game cover art: GameTDB (https://www.gametdb.com)</string>
     <!-- Importing saves and user data. -->
     <string name="duo_task_failed">Something went wrong</string>

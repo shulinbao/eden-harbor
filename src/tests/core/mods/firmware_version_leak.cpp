@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 igawa6
+// SPDX-FileCopyrightText: Copyright 2026 shulinbao
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Does the SystemVersion archive that set:sys GetFirmwareVersion synthesizes and extracts on every
 // call get freed again? (User report: a game polling GetFirmwareVersion at kHz rates ran the
