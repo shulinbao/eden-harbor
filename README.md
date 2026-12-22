@@ -1,14 +1,14 @@
 <h1 align="center">Eden Harbor</h1>
 
 <p align="center">
-  OpenPak's Harbor Emulator + Eden Duo's dual-screen companions.
+  The Eden emulator with OpenPak online, plus the dual-screen companion layer.
 </p>
 
 ---
 
-Eden Harbor is a fork of **[Harbor](https://github.com/openpak/harbor)** (OpenPak's online Switch emulator, based on Eden/yuzu) with the **dual-screen companion** layer from **[Eden Duo](https://github.com/igawa6/eden-duo)** on top. Play Switch games online through OpenPak's replacement services, with a touch companion page on a second display.
+Eden Harbor is the **Eden** Switch emulator — Eden's own emulation mode — with **OpenPak online** (friends, matchmaking, invitations, news, cloud saves) taken from [Harbor](https://github.com/openpak/harbor), and the **dual-screen** companion layer from [Eden Duo](https://github.com/igawa6/eden-duo).
 
-This repository is a fork of Harbor so that Harbor's upstream updates can be merged at any time.
+It is a fork of Harbor so Harbor's upstream updates can be merged at any time; the point is to keep Eden's emulation, not just to add a second screen.
 
 ## 登录 / Login
 
@@ -41,8 +41,8 @@ These games fail online because the AI assistant was unable to complete the adap
 
 ## Dual screen
 
-Eden Duo's dual-screen companion feature is included unchanged: the game runs on the main screen, and a touch companion (maps, menus, status) shows on a second display or next to the game on a single screen. Companions are separate installable `.dsmod.zip` packages — see [Eden Duo Companions](https://github.com/igawa6/eden-duo-companions).
+Eden Duo's dual-screen companion feature is included: the game runs on the main screen, and a touch companion (maps, menus, status) shows on a second display or next to the game on a single screen. Companions are separate installable `.dsmod.zip` packages — see [Eden Duo Companions](https://github.com/igawa6/eden-duo-companions).
 
 ## License
 
-Based on [Harbor](https://github.com/openpak/harbor) and [Eden Duo](https://github.com/igawa6/eden-duo), both GPL-3.0-or-later. Files with Harbor's own header are AGPL-3.0-only. See [LICENSE.txt](LICENSE.txt) and the [LICENSES](LICENSES) directory.
+Based on [Eden](https://git.eden-emu.dev/eden-emu/eden), [Harbor](https://github.com/openpak/harbor) and [Eden Duo](https://github.com/igawa6/eden-duo), all GPL-3.0-or-later. Files with Harbor's own header are AGPL-3.0-only. See [LICENSE.txt](LICENSE.txt) and the [LICENSES](LICENSES) directory.
