@@ -155,6 +155,30 @@ class GamesFragment : Fragment() {
                 for (i in 0 until arr.length()) {
                     val t = arr.optJSONObject(i) ?: continue
                     if (t.optString("console") != "Switch") continue
+                    // [Eden Harbor] Only titles OpenPak actually runs online belong in the
+                    // "supported" set behind the yellow "不支持联机" badge. The API also carries
+                    // the wish-list (status "requestable", e.g. Pokemon Sword / Shield, progress 0,
+                    // "not started") and "alpha" plus "no-multiplayer" entries, and a beta title
+                    // can still declare its online features unsupported (e.g. Big Brain Academy:
+                    // "Online Multiplayer" false). Require status live/beta, at least one supported
+                    // feature, and no explicitly unsupported "Online Multiplayer" feature.
+                    val status = t.optString("status")
+                    if (status != "live" && status != "beta") continue
+                    val features = t.optJSONArray("features")
+                    var onlineSupported = false
+                    if (features != null) {
+                        for (j in 0 until features.length()) {
+                            val f = features.optJSONObject(j) ?: continue
+                            val supported = f.optBoolean("supported", false)
+                            if (!supported &&
+                                f.optString("label").contains("Online Multiplayer", ignoreCase = true)) {
+                                onlineSupported = false
+                                break
+                            }
+                            if (supported) onlineSupported = true
+                        }
+                    }
+                    if (!onlineSupported) continue
                     val ids = t.optJSONArray("title_ids")
                     if (ids != null) {
                         for (j in 0 until ids.length()) {
