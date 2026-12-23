@@ -15,6 +15,7 @@
 #include "core/hle/service/am/event_observer.h"
 #include "core/hle/service/am/process_creation.h"
 #include "core/hle/service/am/window_system.h"
+#include "core/hle/service/friend/friend.h"
 
 namespace Service::AM {
 
@@ -59,6 +60,7 @@ void WindowSystem::Update() {
 }
 
 void WindowSystem::TrackApplet(std::shared_ptr<Applet> applet, bool is_application) {
+    std::optional<u64> started_application_id;
     {
         std::scoped_lock lk{m_lock};
 
@@ -70,12 +72,20 @@ void WindowSystem::TrackApplet(std::shared_ptr<Applet> applet, bool is_applicati
         } else if (is_application) {
             ASSERT(m_application == nullptr);
             m_application = applet.get();
+            started_application_id = applet->program_id;
         }
 
         this->UpdateCurrentApplicationLocked();
 
         m_event_observer->TrackAppletProcess(*applet);
         m_applets.emplace(applet->aruid.pid, std::move(applet));
+    }
+
+    // [Eden Harbor] Harbor parity: a console's friends presence knows the running application and
+    // its NACP presence group; without this OpenPak presence stays INACTIVE and friends cannot
+    // find a room by "search for a friend".
+    if (started_application_id) {
+        Service::Friend::OnApplicationStarted(m_system, *started_application_id);
     }
 
     this->NotifyApplicationChangedIfNeeded();
@@ -357,6 +367,7 @@ void WindowSystem::PruneTerminatedAppletsLocked() {
         // If this was the application, we should try to switch to the home menu.
         if (applet.get() == m_application) {
             m_application = nullptr;
+            Service::Friend::OnApplicationExited();
             m_foreground_requested_applet = m_home_menu;
 
             // If we have a home menu, send it the application exited message.

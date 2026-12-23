@@ -32,4 +32,11 @@ public:
 
 void LoopProcess(Core::System& system);
 
+// [Eden Harbor] Harbor parity: am tells the friends module when a title starts and exits so the
+// OpenPak presence knows which application (and NACP presence group) is running. Without it the
+// published presence is always INACTIVE / appId 0 and friends cannot find a room by "search for
+// a friend".
+void OnApplicationStarted(Core::System& system, u64 program_id);
+void OnApplicationExited();
+
 } // namespace Service::Friend

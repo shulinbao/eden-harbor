@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+﻿// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
@@ -14,6 +14,8 @@
 #include "common/nextendo_nat.h"
 #include "common/uuid.h"
 #include "core/core.h"
+#include "core/file_sys/control_metadata.h"
+#include "core/file_sys/patch_manager.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/service/acc/errors.h"
 #include "core/hle/service/friend/friend.h"
@@ -293,6 +295,8 @@ private:
     void GetFriendList(HLERequestContext& ctx) {
         IPC::RequestParser rp{ctx};
         const auto friend_offset = rp.Pop<u32>();
+        // CMIF aligns the Uid argument to 8 bytes: 4 bytes of padding follow the u32 offset.
+        rp.Skip(1, false);
         const auto uuid = rp.PopRaw<Common::UUID>();
         const auto filter = rp.PopRaw<OpenPak::Friends::SizedFriendFilter>();
         [[maybe_unused]] const auto pid = rp.Pop<u64>();
@@ -306,6 +310,19 @@ private:
                 OpenPak::Friends::PresenceState::Instance().OwnPresenceGroupId();
             const auto matched = OpenPak::Friends::Filtered(
                 *friends, filter, static_cast<int>(friend_offset), own_group);
+
+            // [Eden Harbor] diagnostic: what the friend cache holds for this caller (presence
+            // state/app/group/appField) and the caller's own group, to see why a friend's room
+            // is/isn't listed by "search for a friend".
+            LOG_DEBUG(Service_Friend, "[OpenPak] GetFriendList own_group={:016X} cached={} matched={}",
+                     own_group, friends->size(), matched.size());
+            for (const auto& f_ : matched) {
+                LOG_INFO(Service_Friend,
+                         "[OpenPak] friend id={} nickname='{}' state={} app={:016X} group={:016X} "
+                         "acd={} appField='{}'",
+                         f_.id, f_.nickname, f_.state, f_.application_id, f_.presence_group_id,
+                         f_.acd_index, f_.app_field);
+            }
 
             const OpenPak::Friends::Uid user_id = ToOpenPakUid(uuid);
             const std::size_t capacity =
@@ -336,6 +353,8 @@ private:
     void GetFriendListIds(HLERequestContext& ctx) {
         IPC::RequestParser rp{ctx};
         const auto offset = rp.Pop<s32>();
+        // CMIF aligns the Uid argument to 8 bytes: 4 bytes of padding follow the s32 offset.
+        rp.Skip(1, false);
         const auto uuid = rp.PopRaw<Common::UUID>();
         const auto filter = rp.PopRaw<OpenPak::Friends::SizedFriendFilter>();
 
@@ -559,6 +578,8 @@ private:
     void GetPlayHistoryRegistrationKey(HLERequestContext& ctx) {
         IPC::RequestParser rp{ctx};
         const auto local_play = rp.Pop<bool>();
+        // CMIF aligns the Uid argument to 8 bytes: padding follows the bool.
+        rp.Skip(1, false);
         const auto uuid = rp.PopRaw<Common::UUID>();
 
         LOG_WARNING(Service_Friend, "(STUBBED) called, local_play={}, uuid=0x{}", local_play,
@@ -880,6 +901,31 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("friend:v", std::make_shared<Friend>(module, system, "friend:v"));
 
     ServerManager::RunServer(std::move(server_manager));
+}
+
+// [Eden Harbor] Harbor parity (am/window_system.cpp calls these): tell OpenPak presence which
+// application (and NACP presence group) is running. Without it PresenceState::Application() is
+// (0, 0), Current() publishes INACTIVE and friends never see this console playing the title or
+// in the same presence group.
+void OnApplicationStarted(Core::System& system, u64 program_id) {
+    u64 presence_group_id = 0;
+    const FileSys::PatchManager patches{program_id, system.GetFileSystemController(),
+                                        system.GetContentProvider()};
+    if (const auto [nacp, icon] = patches.GetControlMetadata(); nacp) {
+        const std::vector<u8> raw = nacp->GetRawBytes();
+        constexpr std::size_t offset = offsetof(FileSys::RawNACP, presence_group_id);
+        if (raw.size() >= offset + sizeof(presence_group_id)) {
+            std::memcpy(&presence_group_id, raw.data() + offset, sizeof(presence_group_id));
+        }
+    }
+    LOG_INFO(Service_Friend, "friends: application {:016X} started (presence group {:016X})",
+             program_id, presence_group_id);
+    OpenPak::Session::SetRunningApplication(program_id, presence_group_id);
+}
+
+void OnApplicationExited() {
+    LOG_INFO(Service_Friend, "friends: the application exited");
+    OpenPak::Session::SetRunningApplication(0, 0);
 }
 
 } // namespace Service::Friend

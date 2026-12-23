@@ -1198,9 +1198,12 @@ void PublishPresence(State& state, bool force) {
         return;
     }
 
+    LOG_DEBUG(WebService, "[OpenPak] Presence publish: {}", body);
+
     // Kept only once the server has it: a publish that failed is one to try again.
     if (SendPresence(state, body)) {
         state.published_presence = body;
+        LOG_DEBUG(WebService, "[OpenPak] Presence published ok");
     }
 }
 
