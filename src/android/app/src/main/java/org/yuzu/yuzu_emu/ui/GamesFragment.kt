@@ -99,6 +99,25 @@ class GamesFragment : Fragment() {
                             }
                         }
                     }
+                    // [Eden Harbor] OpenPak's aauth version gate compares the installed title
+                    // version with the latest one in titledb's versions.json (nx-baas
+                    // internal/dauth/versiongate.go). Fetch the same table so the yellow
+                    // "version wrong" badge can name the version to update to. It is ~1.8 MiB,
+                    // so refresh rarely; a failed fetch keeps the last known table.
+                    val now = System.currentTimeMillis()
+                    if (requiredVersions.isEmpty() ||
+                        now - requiredVersionsFetchedAt > 6 * 60 * 60 * 1000L) {
+                        val versions = fetchOpenPakRequiredVersions()
+                        if (!versions.isNullOrEmpty()) {
+                            requiredVersions = versions
+                            requiredVersionsFetchedAt = now
+                            onlineCountsHandler.post {
+                                if (_binding != null && ::gameAdapter.isInitialized) {
+                                    gameAdapter.setRequiredVersions(versions)
+                                }
+                            }
+                        }
+                    }
                 } catch (e: Exception) {
                     // ignore, retry on the next tick
                 }
@@ -189,6 +208,47 @@ class GamesFragment : Fragment() {
                         val tid = t.optString("title_id")
                         if (tid.isNotEmpty()) out.add(tid.lowercase())
                     }
+                }
+                return out
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            return null
+        }
+    }
+
+    // [Eden Harbor] OpenPak's required (latest) title versions: borntohonk/titledb
+    // versions.json, the table nx-baas's aauth version gate reads
+    // (openpak/nx-baas internal/dauth/versiongate.go). Each base title id maps version
+    // number -> release date; the highest number is the one aauth requires. Titles missing
+    // here are not gated by OpenPak.
+    @Volatile private var requiredVersions: Map<String, Long> = emptyMap()
+    private var requiredVersionsFetchedAt = 0L
+
+    private fun fetchOpenPakRequiredVersions(): Map<String, Long>? {
+        try {
+            val conn = java.net.URL(
+                "https://raw.githubusercontent.com/borntohonk/titledb/master/versions.json"
+            ).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 8000
+            conn.readTimeout = 15000
+            try {
+                if (conn.responseCode != 200) return null
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val obj = JSONObject(body)
+                val out = HashMap<String, Long>()
+                val ids = obj.keys()
+                while (ids.hasNext()) {
+                    val tid = ids.next().lowercase()
+                    val versions = obj.optJSONObject(tid) ?: continue
+                    var best = 0L
+                    val vk = versions.keys()
+                    while (vk.hasNext()) {
+                        val v = vk.next().toLongOrNull() ?: continue
+                        if (v > best) best = v
+                    }
+                    if (best > 0L) out[tid] = best
                 }
                 return out
             } finally {

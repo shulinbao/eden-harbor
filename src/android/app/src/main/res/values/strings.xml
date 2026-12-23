@@ -1943,6 +1943,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="percent">%1$d%%</string>
 
     <string name="openpak_badge_version_wrong">Version mismatch</string>
+    <string name="openpak_badge_version_wrong_to">Update to v%1$d (0x%2$s)</string>
     <string name="openpak_badge_online">%1$d online</string>
     <string name="openpak_badge_unsupported">No online support</string>
 

@@ -1232,6 +1232,7 @@
     <string name="license_fidelityfx_fsr_description">來自 AMD 的升級圖像品質</string>
 
     <string name="openpak_badge_version_wrong">版本不符</string>
+    <string name="openpak_badge_version_wrong_to">需更新到 v%1$d (0x%2$s)</string>
     <string name="openpak_badge_online">%1$d 人在線</string>
     <string name="openpak_badge_unsupported">不支援連線</string>
     </resources>

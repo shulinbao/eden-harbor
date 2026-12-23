@@ -75,6 +75,20 @@ class GameAdapter(private val activity: AppCompatActivity) :
         }
     }
 
+    // [Eden Harbor] OpenPak's aauth version gate requires the latest title version: nx-baas
+    // internal/dauth/versiongate.go compares the installed title version with the highest key
+    // of borntohonk/titledb versions.json and answers 0111 (-> 2124-3001) when it is older.
+    // Those latest versions (lowercase 16-hex title id -> u32 version) let the yellow badge
+    // name the version to update to.
+    private var requiredVersions: Map<String, Long> = emptyMap()
+
+    fun setRequiredVersions(versions: Map<String, Long>) {
+        if (versions != requiredVersions) {
+            requiredVersions = versions
+            notifyDataSetChanged()
+        }
+    }
+
     // [OpenPak] per-title aauth verdict, cached so the list does not re-ask the server per bind.
     // Key = "16hex-title-id:08x-cnmt-version"; value = NativeLibrary.OPENPAK_VERSION_* (ok /
     // update required / error). A missing key means "not checked yet".
@@ -211,10 +225,24 @@ class GameAdapter(private val activity: AppCompatActivity) :
             val count = onlineCounts[id] ?: 0
             val text = android.text.SpannableStringBuilder(base)
 
-            // Yellow "version wrong" badge: only once aauth has answered 0111 for the game's CNMT
-            // version. It coexists with the green online badge below (as in DEN).
-            if (resolveVersionState(model, id) == NativeLibrary.OPENPAK_VERSION_UPDATE_REQUIRED) {
-                val badge = "\u26A0 " + binding.root.context.getString(R.string.openpak_badge_version_wrong)
+            // Yellow "version wrong" badge. aauth 0111 means the installed version is older than
+            // the latest one OpenPak requires; when the required version is known from the same
+            // table (versions.json), name it so the user knows what to update to.
+            val required = requiredVersions[id]
+            val installed = GameMetadata.getTitleVersion(model.path)
+            val outdated = resolveVersionState(model, id) == NativeLibrary.OPENPAK_VERSION_UPDATE_REQUIRED ||
+                (required != null && required > 0L && installed >= 0L && installed < required)
+            if (outdated) {
+                val label = if (required != null && required > 0L) {
+                    binding.root.context.getString(
+                        R.string.openpak_badge_version_wrong_to,
+                        required,
+                        "%08X".format(required)
+                    )
+                } else {
+                    binding.root.context.getString(R.string.openpak_badge_version_wrong)
+                }
+                val badge = "\u26A0 " + label
                 val start = text.length + 2
                 text.append("  ").append(badge)
                 text.setSpan(

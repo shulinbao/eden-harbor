@@ -1308,6 +1308,7 @@
     <string name="percent">%1$d%%</string>
 
     <string name="openpak_badge_version_wrong">版本不对</string>
+    <string name="openpak_badge_version_wrong_to">需更新到 v%1$d (0x%2$s)</string>
     <string name="openpak_badge_online">%1$d 人在线</string>
     <string name="openpak_badge_unsupported">不支持联机</string>
 
