@@ -342,10 +342,13 @@ private:
         // [OpenPak] Rewrite the station address in outgoing NEX payloads (PRUDP/RMC inside the
         // WebSocket): a title that reports its private LAN IP instead of the external IP the NAT
         // check already gave us gets that address fixed up before it reaches the server.
-        std::vector<u8> rewritten;
         const std::span<const u8> in_data = data;
-        const bool did_rewrite = TryFixupStationAddress(in_data, rewritten);
-        const std::span<const u8> send_data = did_rewrite ? std::span<const u8>(rewritten) : in_data;
+        // [Eden Harbor] Harbor parity: do NOT rewrite station addresses. Harbor leaves the
+        // console's own station (LAN address + its NAT type) untouched; the OpenPak server adds
+        // the public station (type=11;Pa=<public IP>) itself. Rewriting the real station's LAN
+        // address to the public IP removes the LAN candidate a same-network joiner uses.
+        const bool did_rewrite = false;
+        const std::span<const u8> send_data = in_data;
         auto const res = backend->Write(&tmp, send_data);
         *out_size = (did_rewrite && res.IsSuccess()) ? u32(in_data.size()) : u32(tmp);
         return res;
