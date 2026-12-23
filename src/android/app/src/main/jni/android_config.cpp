@@ -46,6 +46,12 @@ void AndroidConfig::ReadAndroidValues() {
     }
     ReadDriverValues();
     ReadAndroidControlValues();
+
+    // [Harbor 907cb2bc] A console has one network interface: always the one the host reaches the
+    // internet through, never a saved pick (a VPN chosen once would stay the console's address).
+    if (global) {
+        Settings::values.network_interface.SetValue(std::string());
+    }
 }
 
 void AndroidConfig::ReadAndroidUIValues() {
