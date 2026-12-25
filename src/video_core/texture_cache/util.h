@@ -72,11 +72,12 @@ struct OverlapResult {
 void ConvertImage(std::span<const u8> input, const ImageInfo& info, std::span<u8> output,
                   std::span<BufferImageCopy> copies);
 
-/// Returns true when guest texels of a packed float format hold a NaN or an infinity
+/// Returns true when guest texels of a B10G11R11 or R16G16B16A16 float format hold a NaN or an
+/// infinity
 [[nodiscard]] bool HasNonFiniteTexels(VideoCore::Surface::PixelFormat format,
                                       std::span<const u8> data);
 
-/// Replaces the NaN and infinite components of linear texels in a packed float format with zero
+/// Replaces the NaN and infinite components of linear texels in those formats with zero
 void ClearNonFiniteTexels(VideoCore::Surface::PixelFormat format, std::span<u8> data);
 
 [[nodiscard]] boost::container::small_vector<BufferImageCopy, 16> FullDownloadCopies(

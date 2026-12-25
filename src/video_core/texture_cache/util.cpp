@@ -996,25 +996,47 @@ void ConvertImage(std::span<const u8> input, const ImageInfo& info, std::span<u8
 }
 
 namespace {
-// Exponent bits of the three components in B10G11R11_FLOAT. All ones means NaN or infinity.
+// An exponent with all its bits set means NaN or infinity.
 constexpr std::array<u32, 3> B10G11R11_EXPONENTS{0x7c0u, 0x7c0u << 11, 0x3e0u << 22};
 constexpr std::array<u32, 3> B10G11R11_COMPONENTS{0x7ffu, 0x7ffu << 11, 0x3ffu << 22};
-} // Anonymous namespace
+constexpr u16 F16_EXPONENT = 0x7c00;
 
-bool HasNonFiniteTexels(PixelFormat format, std::span<const u8> data) {
-    if (format != PixelFormat::B10G11R11_FLOAT) {
-        return false;
+[[nodiscard]] constexpr bool IsNonFinite(u16 value) {
+    return (value & F16_EXPONENT) == F16_EXPONENT;
+}
+
+[[nodiscard]] constexpr bool IsNonFinite(u32 texel) {
+    bool result = false;
+    for (const u32 exponent : B10G11R11_EXPONENTS) {
+        result |= (texel & exponent) == exponent;
     }
+    return result;
+}
+
+[[nodiscard]] constexpr u16 ClearNonFinite(u16 value) {
+    return IsNonFinite(value) ? u16{0} : value;
+}
+
+[[nodiscard]] constexpr u32 ClearNonFinite(u32 texel) {
+    u32 result = texel;
+    for (size_t i = 0; i < B10G11R11_EXPONENTS.size(); ++i) {
+        if ((texel & B10G11R11_EXPONENTS[i]) == B10G11R11_EXPONENTS[i]) {
+            result &= ~B10G11R11_COMPONENTS[i];
+        }
+    }
+    return result;
+}
+
+template <typename T>
+[[nodiscard]] bool HasNonFinite(std::span<const u8> data) {
     static constexpr size_t BLOCK_SIZE = 4096;
     for (size_t block = 0; block < data.size(); block += BLOCK_SIZE) {
         const size_t end = std::min(block + BLOCK_SIZE, data.size());
         u32 found = 0;
-        for (size_t offset = block; offset + sizeof(u32) <= end; offset += sizeof(u32)) {
-            u32 texel;
-            std::memcpy(&texel, data.data() + offset, sizeof(texel));
-            for (const u32 exponent : B10G11R11_EXPONENTS) {
-                found |= static_cast<u32>((texel & exponent) == exponent);
-            }
+        for (size_t offset = block; offset + sizeof(T) <= end; offset += sizeof(T)) {
+            T value;
+            std::memcpy(&value, data.data() + offset, sizeof(T));
+            found |= static_cast<u32>(IsNonFinite(value));
         }
         if (found != 0) {
             return true;
@@ -1023,22 +1045,40 @@ bool HasNonFiniteTexels(PixelFormat format, std::span<const u8> data) {
     return false;
 }
 
-void ClearNonFiniteTexels(PixelFormat format, std::span<u8> data) {
-    if (format != PixelFormat::B10G11R11_FLOAT) {
-        return;
+template <typename T>
+void ClearNonFinite(std::span<u8> data) {
+    for (size_t offset = 0; offset + sizeof(T) <= data.size(); offset += sizeof(T)) {
+        T value;
+        std::memcpy(&value, data.data() + offset, sizeof(T));
+        const T result = ClearNonFinite(value);
+        if (result != value) {
+            std::memcpy(data.data() + offset, &result, sizeof(T));
+        }
     }
-    for (size_t offset = 0; offset + sizeof(u32) <= data.size(); offset += sizeof(u32)) {
-        u32 texel;
-        std::memcpy(&texel, data.data() + offset, sizeof(texel));
-        u32 result = texel;
-        for (size_t i = 0; i < B10G11R11_EXPONENTS.size(); ++i) {
-            if ((texel & B10G11R11_EXPONENTS[i]) == B10G11R11_EXPONENTS[i]) {
-                result &= ~B10G11R11_COMPONENTS[i];
-            }
-        }
-        if (result != texel) {
-            std::memcpy(data.data() + offset, &result, sizeof(result));
-        }
+}
+} // Anonymous namespace
+
+bool HasNonFiniteTexels(PixelFormat format, std::span<const u8> data) {
+    switch (format) {
+    case PixelFormat::B10G11R11_FLOAT:
+        return HasNonFinite<u32>(data);
+    case PixelFormat::R16G16B16A16_FLOAT:
+        return HasNonFinite<u16>(data);
+    default:
+        return false;
+    }
+}
+
+void ClearNonFiniteTexels(PixelFormat format, std::span<u8> data) {
+    switch (format) {
+    case PixelFormat::B10G11R11_FLOAT:
+        ClearNonFinite<u32>(data);
+        break;
+    case PixelFormat::R16G16B16A16_FLOAT:
+        ClearNonFinite<u16>(data);
+        break;
+    default:
+        break;
     }
 }
 
