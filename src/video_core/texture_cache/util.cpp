@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -991,6 +992,53 @@ void ConvertImage(std::span<const u8> input, const ImageInfo& info, std::span<u8
 
         copy.buffer_row_length = mip_size.width;
         copy.buffer_image_height = mip_size.height;
+    }
+}
+
+namespace {
+// Exponent bits of the three components in B10G11R11_FLOAT. All ones means NaN or infinity.
+constexpr std::array<u32, 3> B10G11R11_EXPONENTS{0x7c0u, 0x7c0u << 11, 0x3e0u << 22};
+constexpr std::array<u32, 3> B10G11R11_COMPONENTS{0x7ffu, 0x7ffu << 11, 0x3ffu << 22};
+} // Anonymous namespace
+
+bool HasNonFiniteTexels(PixelFormat format, std::span<const u8> data) {
+    if (format != PixelFormat::B10G11R11_FLOAT) {
+        return false;
+    }
+    static constexpr size_t BLOCK_SIZE = 4096;
+    for (size_t block = 0; block < data.size(); block += BLOCK_SIZE) {
+        const size_t end = std::min(block + BLOCK_SIZE, data.size());
+        u32 found = 0;
+        for (size_t offset = block; offset + sizeof(u32) <= end; offset += sizeof(u32)) {
+            u32 texel;
+            std::memcpy(&texel, data.data() + offset, sizeof(texel));
+            for (const u32 exponent : B10G11R11_EXPONENTS) {
+                found |= static_cast<u32>((texel & exponent) == exponent);
+            }
+        }
+        if (found != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void ClearNonFiniteTexels(PixelFormat format, std::span<u8> data) {
+    if (format != PixelFormat::B10G11R11_FLOAT) {
+        return;
+    }
+    for (size_t offset = 0; offset + sizeof(u32) <= data.size(); offset += sizeof(u32)) {
+        u32 texel;
+        std::memcpy(&texel, data.data() + offset, sizeof(texel));
+        u32 result = texel;
+        for (size_t i = 0; i < B10G11R11_EXPONENTS.size(); ++i) {
+            if ((texel & B10G11R11_EXPONENTS[i]) == B10G11R11_EXPONENTS[i]) {
+                result &= ~B10G11R11_COMPONENTS[i];
+            }
+        }
+        if (result != texel) {
+            std::memcpy(data.data() + offset, &result, sizeof(result));
+        }
     }
 }
 
