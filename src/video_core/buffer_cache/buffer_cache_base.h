@@ -470,6 +470,9 @@ private:
 
     bool SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 size);
 
+    /// Uploads a uniform region and returns true when the draw has to read it from a stream buffer
+    [[nodiscard]] bool NeedsFreshUniformStream(Buffer& buffer, DAddr device_addr, u32 size);
+
     void UploadMemory(Buffer& buffer, u64 total_size_bytes, u64 largest_copy,
                       std::span<BufferCopy> copies);
 

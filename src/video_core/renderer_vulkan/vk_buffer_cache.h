@@ -61,6 +61,12 @@ public:
 
     void MarkUsage(u64 offset, u64 size) noexcept;
 
+    /// Notes a copy into the buffer that the GPU has not run yet
+    void MarkPendingCopy(u64 offset, u64 size) noexcept;
+
+    /// Returns true when a copy into the region may still be waiting to run on the GPU
+    [[nodiscard]] bool HasPendingCopy(u64 offset, u64 size) const noexcept;
+
     void ResetUsageTracking() noexcept {
         tracker.Reset();
     }
@@ -88,6 +94,9 @@ private:
     VideoCommon::UsageTracker tracker;
     VkDeviceAddress device_address{};
     u64 last_usage_tick{};
+    u64 pending_copy_tick{};
+    u64 pending_copy_begin{};
+    u64 pending_copy_end{};
     bool is_null{};
     bool sparse_compatible{};
 };
@@ -127,6 +136,12 @@ public:
     u32 GetUniformBufferAlignment() const;
 
     u32 GetStorageBufferAlignment() const;
+
+    /// Returns true when draws can read outdated uniform data from a buffer that was written
+    /// earlier in the same submission
+    [[nodiscard]] bool HasStaleUniformReads() const noexcept {
+        return has_stale_uniform_reads;
+    }
 
     [[nodiscard]] StagingBufferRef UploadStagingBuffer(size_t size);
 
@@ -270,6 +285,7 @@ private:
     VkDeviceSize multi_range_total{};
 
     bool limit_dynamic_storage_buffers = false;
+    bool has_stale_uniform_reads = false;
     u32 max_dynamic_storage_buffers = (std::numeric_limits<u32>::max)();
 };
 

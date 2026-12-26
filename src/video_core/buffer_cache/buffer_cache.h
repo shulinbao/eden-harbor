@@ -957,7 +957,8 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         || (has_host_buffer && !memory_tracker.IsRegionGpuModified(device_addr, size)
             && (size <= channel_state->uniform_buffer_skip_cache_size
                 || (size <= MAX_STREAMED_UNIFORM_BYTES
-                    && memory_tracker.IsRegionCpuModified(device_addr, size))));
+                    && memory_tracker.IsRegionCpuModified(device_addr, size))))
+        || (has_host_buffer && NeedsFreshUniformStream(buffer, device_addr, size));
     if (use_fast_buffer) {
         if constexpr (IS_OPENGL) {
             if (runtime.HasFastBufferSubData()) {
@@ -1202,7 +1203,8 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
             }
         }();
         if constexpr (!IS_OPENGL) {
-            if (needs_alignment_stream) {
+            if (needs_alignment_stream ||
+                (has_host_buffer && NeedsFreshUniformStream(buffer, binding.device_addr, size))) {
                 const std::span<u8> span =
                     runtime.BindMappedUniformBuffer(0, binding_index, size);
                 device_memory.ReadBlockUnsafe(binding.device_addr, span.data(), size);
@@ -1675,6 +1677,9 @@ void BufferCache<P>::JoinOverlap(BufferId new_buffer_id, BufferId overlap_id,
     });
     new_buffer.MarkUsage(copies[0].dst_offset, copies[0].size);
     runtime.CopyBuffer(new_buffer, overlap, copies, true);
+    if constexpr (!IS_OPENGL) {
+        new_buffer.MarkPendingCopy(copies[0].dst_offset, copies[0].size);
+    }
 #ifdef YUZU_LEGACY
     if (immediately_free)
         runtime.Finish();
@@ -1819,6 +1824,20 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
 }
 
 template <class P>
+bool BufferCache<P>::NeedsFreshUniformStream(Buffer& buffer, DAddr device_addr, u32 size) {
+    if constexpr (IS_OPENGL) {
+        return false;
+    } else {
+        if (!runtime.HasStaleUniformReads()) {
+            return false;
+        }
+        SynchronizeBuffer(buffer, device_addr, size);
+        return buffer.HasPendingCopy(buffer.Offset(device_addr), size) &&
+               !memory_tracker.IsRegionGpuModified(device_addr, size);
+    }
+}
+
+template <class P>
 void BufferCache<P>::UploadMemory(Buffer& buffer, u64 total_size_bytes, u64 largest_copy,
                                   std::span<BufferCopy> copies) {
     if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
@@ -1870,6 +1889,11 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
         }
         const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
         runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
+        if constexpr (!IS_OPENGL) {
+            for (const BufferCopy& copy : copies) {
+                buffer.MarkPendingCopy(copy.dst_offset, copy.size);
+            }
+        }
     }
 }
 

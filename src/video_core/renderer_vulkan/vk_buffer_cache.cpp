@@ -124,6 +124,22 @@ void Buffer::MarkUsage(u64 offset, u64 size) noexcept {
     last_usage_tick = scheduler->CurrentTick();
 }
 
+void Buffer::MarkPendingCopy(u64 offset, u64 size) noexcept {
+    if (scheduler->IsFree(pending_copy_tick)) {
+        pending_copy_begin = offset;
+        pending_copy_end = offset + size;
+    } else {
+        pending_copy_begin = (std::min)(pending_copy_begin, offset);
+        pending_copy_end = (std::max)(pending_copy_end, offset + size);
+    }
+    pending_copy_tick = scheduler->CurrentTick();
+}
+
+bool Buffer::HasPendingCopy(u64 offset, u64 size) const noexcept {
+    return offset < pending_copy_end && pending_copy_begin < offset + size &&
+           !scheduler->IsFree(pending_copy_tick);
+}
+
 VkBufferView Buffer::View(u32 offset, u32 size, VideoCore::Surface::PixelFormat format) {
     if (!device) {
         // Null buffer supported, return a null descriptor
@@ -364,6 +380,10 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
     if (limit_dynamic_storage_buffers) {
         max_dynamic_storage_buffers = device.GetMaxDescriptorSetStorageBuffersDynamic();
     }    
+    // Adreno draws can read the old contents of a uniform buffer that was filled earlier in the same
+    // submission, even with a barrier in between
+    has_stale_uniform_reads = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
+                              driver_id == VK_DRIVER_ID_MESA_TURNIP;
     if (device.SupportsUint8Indices()) {
         uint8_pass = std::make_unique<Uint8Pass>(device, scheduler, descriptor_pool, staging_pool,
                                                  compute_pass_descriptor_queue);
