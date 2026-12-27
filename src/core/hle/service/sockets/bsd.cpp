@@ -1116,41 +1116,56 @@ std::pair<s32, Errno> BSD_USA::PollImpl(std::vector<u8>& write_buffer, std::span
         return {-1, Errno::INVAL};
     }
 
-    for (PollFD& pollfd : fds) {
-        ASSERT(False(pollfd.revents));
-
-        if (pollfd.fd > static_cast<s32>(MAX_FD) || pollfd.fd < 0) {
-            LOG_ERROR(Service, "File descriptor handle={} is invalid", pollfd.fd);
-            pollfd.revents = PollEvents{};
-            return {0, Errno::SUCCESS};
+    // [OpenPak] Ported from Harbor upstream OpPoll semantics: clear the guest's revents first
+    // (Eden asserted on non-zero input, which ARMS tripped on a zero-timeout poll after a match),
+    // ignore negative fds, report POLLNVAL for dead/out-of-range fds while still evaluating the
+    // rest, and never report POLLHUP for a datagram socket (an ICMP unreachable is pending).
+    std::vector<Network::PollFD> host;
+    std::vector<size_t> host_index;
+    for (size_t i = 0; i < fds.size(); ++i) {
+        PollFD& entry = fds[i];
+        entry.revents = PollEvents{};
+        if (entry.fd < 0) {
+            continue;
         }
-
-        const std::optional<FileDescriptor>& descriptor = file_descriptors[pollfd.fd];
-        if (!descriptor) {
-            LOG_TRACE(Service, "File descriptor handle={} is not allocated", pollfd.fd);
-            pollfd.revents = PollEvents::Nval;
-            return {0, Errno::SUCCESS};
+        if (entry.fd >= static_cast<s32>(MAX_FD) || !file_descriptors[entry.fd] ||
+            !file_descriptors[entry.fd]->socket) {
+            LOG_TRACE(Service, "File descriptor handle={} is not allocated", entry.fd);
+            entry.revents = PollEvents::Nval;
+            continue;
         }
+        const auto& descriptor = *file_descriptors[entry.fd];
+        host.push_back(Network::PollFD{
+            .socket = descriptor.socket.get(),
+            .events = Translate(static_cast<PollEvents>(static_cast<u16>(entry.events) & 0x1ff)),
+            .revents = Network::PollEvents{},
+        });
+        host_index.push_back(i);
     }
 
-    std::vector<Network::PollFD> host_pollfds(fds.size());
-    std::transform(fds.begin(), fds.end(), host_pollfds.begin(), [](PollFD pollfd) {
-        Network::PollFD result;
-        result.socket = file_descriptors[pollfd.fd]->socket.get();
-        result.events = Translate(pollfd.events);
-        result.revents = Network::PollEvents{};
-        return result;
-    });
-
-    const auto result = Network::Poll(host_pollfds, timeout);
-
-    const size_t num = host_pollfds.size();
-    for (size_t i = 0; i < num; ++i) {
-        fds[i].revents = Translate(host_pollfds[i].revents);
+    s32 ready = 0;
+    if (!host.empty()) {
+        const auto result = Network::Poll(host, timeout);
+        if (result.first < 0) {
+            std::memcpy(write_buffer.data(), fds.data(), nfds * sizeof(PollFD));
+            return Translate(result);
+        }
+        for (size_t k = 0; k < host.size(); ++k) {
+            PollEvents r = Translate(host[k].revents);
+            const s32 fd = fds[host_index[k]].fd;
+            if (!(*file_descriptors[fd]).is_connection_based) {
+                r &= ~PollEvents::Hup;
+            }
+            fds[host_index[k]].revents = r;
+        }
+    }
+    for (const PollFD& entry : fds) {
+        if (static_cast<u16>(entry.revents) != 0) {
+            ++ready;
+        }
     }
     std::memcpy(write_buffer.data(), fds.data(), nfds * sizeof(PollFD));
-
-    return Translate(result);
+    return {ready, Errno::SUCCESS};
 }
 
 std::pair<s32, Errno> BSD_USA::SelectImpl(s32 nfds, s32 timeout, std::span<const u8> read_in,
