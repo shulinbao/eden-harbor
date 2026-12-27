@@ -771,17 +771,61 @@ public:
 
 class INotifier final : public ServiceFramework<INotifier> {
 public:
-    explicit INotifier(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "INotifier"} {
+    explicit INotifier(Core::System& system_, Common::UUID,
+                       std::shared_ptr<ProfileManager> state_change_profiles_ = nullptr)
+        : ServiceFramework{system_, "INotifier"}, service_context{system_, "INotifier"},
+          state_change_profiles{std::move(state_change_profiles_)} {
         // clang-format off
         static const FunctionInfo functions[] = {
-            {0, nullptr, "GetSystemEvent"},
+            {0, &INotifier::GetSystemEvent, "GetSystemEvent"},
         };
         // clang-format on
 
         RegisterHandlers(functions);
+        event = service_context.CreateEvent("INotifier:Event");
+        if (state_change_profiles) {
+            state_change_token = state_change_profiles->RegisterUserStateChangeCallback([this] {
+                if (event != nullptr && system.IsPoweredOn()) {
+                    event->Signal(system.Kernel());
+                }
+            });
+            // Direct-boot sessions open the active profile before the firmware's friends module
+            // obtains this notifier; signal once so it picks up the running application right away.
+            if (state_change_profiles->GetOpenUserCount() > 0) {
+                event->Signal(system.Kernel());
+            }
+        }
     }
+
+    ~INotifier() override {
+        if (state_change_profiles && state_change_token != 0) {
+            state_change_profiles->UnregisterUserStateChangeCallback(state_change_token);
+        }
+        service_context.CloseEvent(event);
+    }
+
+private:
+    void GetSystemEvent(HLERequestContext& ctx) {
+        IPC::ResponseBuilder rb{ctx, 2, 1};
+        rb.Push(ResultSuccess);
+        rb.PushCopyObjects(ctx, event->GetReadableEvent());
+    }
+
+    KernelHelpers::ServiceContext service_context;
+    Kernel::KEvent* event{};
+    std::shared_ptr<ProfileManager> state_change_profiles;
+    u64 state_change_token{};
 };
+
+// [OpenPak] Ported from Harbor (63957345e9): firmware friends waits on this notifier (GetSystemEvent)
+// and re-reads the open users when it signals; wiring it to ProfileManager's open-user changes lets
+// real-firmware friend presence track the running application (Splatoon 2/3 private battles).
+void Module::Interface::GetUserStateChangeNotifier(HLERequestContext& ctx) {
+    LOG_DEBUG(Service_ACC, "called");
+    IPC::ResponseBuilder rb{ctx, 2, 0, 1};
+    rb.Push(ResultSuccess);
+    rb.PushIpcInterface<INotifier>(ctx, system, Common::UUID{}, profile_manager);
+}
 
 class IProfileCommon : public ServiceFramework<IProfileCommon> {
 public:
@@ -1819,7 +1863,7 @@ public:
             {60, &ACC_SU::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"},
             {99, nullptr, "DebugActivateOpenContextRetention"},
             {100, nullptr, "GetUserRegistrationNotifier"},
-            {101, nullptr, "GetUserStateChangeNotifier"},
+            {101, &ACC_SU::GetUserStateChangeNotifier, "GetUserStateChangeNotifier"},
             {102, &ACC_SU::GetBaasAccountManagerForSystemService, "GetBaasAccountManagerForSystemService"},
             {103, nullptr, "GetBaasUserAvailabilityChangeNotifier"},
             {104, nullptr, "GetProfileUpdateNotifier"},
@@ -1934,7 +1978,7 @@ public:
             {60, &ACC_U1::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"},
             {99, nullptr, "DebugActivateOpenContextRetention"},
             {100, nullptr, "GetUserRegistrationNotifier"},
-            {101, nullptr, "GetUserStateChangeNotifier"},
+            {101, &ACC_U1::GetUserStateChangeNotifier, "GetUserStateChangeNotifier"},
             {102, &ACC_U1::GetBaasAccountManagerForSystemService, "GetBaasAccountManagerForSystemService"},
             {103, nullptr, "GetBaasUserAvailabilityChangeNotifier"},
             {104, nullptr, "GetProfileUpdateNotifier"},
@@ -2014,7 +2058,7 @@ public:
             { 52, nullptr, "TrySelectUserWithoutInteraction"},
             { 99, nullptr, "DebugActivateOpenContextRetention"},
             { 100, nullptr, "GetUserRegistrationNotifier"},
-            { 101, nullptr, "GetUserStateChangeNotifier"},
+            {101, &ACC_E::GetUserStateChangeNotifier, "GetUserStateChangeNotifier"},
             { 102, nullptr, "GetBaasAccountManagerForSystemService"},
             { 103, nullptr, "GetBaasUserAvailabilityChangeNotifier"},
             { 104, nullptr, "GetProfileUpdateNotifier"},
@@ -2102,7 +2146,7 @@ public:
             {51, nullptr, "TrySelectUserWithoutInteractionDeprecated"},
             {99, nullptr, "DebugActivateOpenContextRetention"},
             {100, nullptr, "GetUserRegistrationNotifier"},
-            {101, nullptr, "GetUserStateChangeNotifier"},
+            {101, &ACC_E_U1::GetUserStateChangeNotifier, "GetUserStateChangeNotifier"},
             {102, nullptr, "GetBaasAccountManagerForSystemService"},
             {103, nullptr, "GetBaasUserAvailabilityChangeNotifier"},
             {104, nullptr, "GetProfileUpdateNotifier"},
@@ -2146,7 +2190,7 @@ public:
             {52, nullptr, "TrySelectUserWithoutInteraction"},
             {99, nullptr, "DebugActivateOpenContextRetention"},
             {100, nullptr, "GetUserRegistrationNotifier"},
-            {101, nullptr, "GetUserStateChangeNotifier"},
+            {101, &ACC_E_U2::GetUserStateChangeNotifier, "GetUserStateChangeNotifier"},
             {102, nullptr, "GetBaasAccountManagerForSystemService"},
             {103, nullptr, "GetBaasUserAvailabilityChangeNotifier"},
             {104, nullptr, "GetProfileUpdateNotifier"},

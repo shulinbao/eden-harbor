@@ -7,6 +7,10 @@
 #pragma once
 
 #include <array>
+#include <functional>
+#include <mutex>
+#include <utility>
+#include <vector>
 #include <optional>
 
 #include "common/common_funcs.h"
@@ -93,6 +97,9 @@ public:
     bool UserExistsIndex(std::size_t index) const;
     void OpenUser(Common::UUID uuid);
     void CloseUser(Common::UUID uuid);
+    /// [OpenPak] Ported from Harbor (63957345e9): acc:e:u1 GetUserStateChangeNotifier listeners.
+    u64 RegisterUserStateChangeCallback(std::function<void()> callback);
+    void UnregisterUserStateChangeCallback(u64 token);
     UserIDArray GetOpenUsers() const;
     UserIDArray GetAllUsers() const;
     Common::UUID GetLastOpenedUser() const;
@@ -119,6 +126,7 @@ public:
     std::vector<std::string> FindOrphanedProfiles();
 
 private:
+    void NotifyUserStateChanged();
     void ParseUserSaveFile();
     std::optional<std::size_t> AddToProfiles(const ProfileInfo& profile);
     void RemoveAllProfiles();
@@ -128,6 +136,9 @@ private:
     std::array<ProfileInfo, MAX_USERS> stored_opened_profiles{};
     std::size_t user_count{};
     Common::UUID last_opened_user{};
+    mutable std::mutex state_change_mutex;
+    u64 next_state_change_token{1};
+    std::vector<std::pair<u64, std::function<void()>>> state_change_callbacks;
 };
 
 }; // namespace Service::Account

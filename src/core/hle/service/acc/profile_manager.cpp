@@ -257,8 +257,12 @@ void ProfileManager::OpenUser(UUID uuid) {
         return;
     }
 
+    const bool was_open = profiles[*idx].is_open;
     profiles[*idx].is_open = true;
     last_opened_user = uuid;
+    if (!was_open && profiles[*idx].is_open) {
+        NotifyUserStateChanged();
+    }
 }
 
 /// Closes a specific user
@@ -268,7 +272,40 @@ void ProfileManager::CloseUser(UUID uuid) {
         return;
     }
 
+    const bool was_open = profiles[*idx].is_open;
     profiles[*idx].is_open = false;
+    if (was_open && !profiles[*idx].is_open) {
+        NotifyUserStateChanged();
+    }
+}
+
+u64 ProfileManager::RegisterUserStateChangeCallback(std::function<void()> callback) {
+    std::scoped_lock lock{state_change_mutex};
+    const u64 token = next_state_change_token++;
+    state_change_callbacks.emplace_back(token, std::move(callback));
+    return token;
+}
+
+void ProfileManager::UnregisterUserStateChangeCallback(u64 token) {
+    std::scoped_lock lock{state_change_mutex};
+    std::erase_if(state_change_callbacks,
+                  [token](const auto& entry) { return entry.first == token; });
+}
+
+void ProfileManager::NotifyUserStateChanged() {
+    std::vector<std::function<void()>> callbacks;
+    {
+        std::scoped_lock lock{state_change_mutex};
+        callbacks.reserve(state_change_callbacks.size());
+        for (const auto& [token, cb] : state_change_callbacks) {
+            if (cb) {
+                callbacks.push_back(cb);
+            }
+        }
+    }
+    for (const auto& cb : callbacks) {
+        cb();
+    }
 }
 
 /// Gets all valid user ids on the system

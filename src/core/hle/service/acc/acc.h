@@ -57,6 +57,8 @@ public:
         void ListOpenContextStoredUsers(HLERequestContext& ctx);
         void StoreSaveDataThumbnailApplication(HLERequestContext& ctx);
         void GetBaasAccountManagerForSystemService(HLERequestContext& ctx);
+        /// [OpenPak] Ported from Harbor: the firmware's friends program waits on this notifier.
+        void GetUserStateChangeNotifier(HLERequestContext& ctx);
         void StoreSaveDataThumbnailSystem(HLERequestContext& ctx);
         void LoadSaveDataThumbnail(HLERequestContext& ctx);
         void GetPinCodeLength(HLERequestContext& ctx);
