@@ -35,7 +35,7 @@ It is a fork of Harbor so Harbor's upstream updates can be merged at any time; t
 | Super Mario Odyssey | `0100000000010000` |
 | Splatoon 3 | `0100C2500FC20000` |
 | Kirby's Dream Buffet | `0100A8E016236000` |
-| Sonic Superstars | `01008F701C074000` |
+| Mario Party Superstars | `01006FE013472000` |
 
 ## Not yet fixed upstream
 
