@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
+
 #include "common/string_util.h"
 #include "common/swap.h"
 #include "core/core.h"
@@ -35,7 +37,7 @@ SFDNSRES::SFDNSRES(Core::System& system_) : ServiceFramework{system_, "sfdnsres"
         {4, nullptr, "GetHostStringErrorRequest"},
         {5, &SFDNSRES::GetGaiStringErrorRequest, "GetGaiStringErrorRequest"},
         {6, &SFDNSRES::GetAddrInfoRequest, "GetAddrInfoRequest"},
-        {7, nullptr, "GetNameInfoRequest"},
+        {7, &SFDNSRES::GetNameInfoRequest, "GetNameInfoRequest"},
         {8, nullptr, "RequestCancelHandleRequest"},
         {9, nullptr, "CancelRequest"},
         {10, &SFDNSRES::GetHostByNameRequestWithOptions, "GetHostByNameRequestWithOptions"},
@@ -378,6 +380,56 @@ static std::vector<u8> SerializeAddrInfo(const std::vector<Network::AddrInfo>& v
     return data;
 }
 
+// [OpenPak] Ported from Harbor (66d46bad2b, openpak/prds#757): POSIX getaddrinfo(NULL, service,
+// &hints, &res). Unreal Engine 5's UIpNetDriver calls it with AI_PASSIVE to find its local bind
+// address before creating UDP sockets. Answer it locally instead of failing closed in DNS:
+// AI_PASSIVE yields 0.0.0.0 (INADDR_ANY), otherwise loopback 127.0.0.1. The Switch serialized
+// hints layout is [magic:be32=0xBEEFCAFE][ai_flags:be32][ai_family:be32][ai_socktype:be32]
+// [ai_protocol:be32]...
+static std::optional<LookupResult> EmptyHostAddrInfo(const std::string& host,
+                                                     const std::optional<std::string>& service,
+                                                     std::span<const u8> hints_buffer) {
+    if (!host.empty() || !service.has_value()) {
+        return std::nullopt;
+    }
+    constexpr u32 AI_PASSIVE_FLAG = 0x1;
+    bool passive = false;
+    Network::Type sock_type = Network::Type::Unspecified;
+    Network::Protocol protocol = Network::Protocol::IP;
+    if (hints_buffer.size() >= 20) {
+        const auto read_be32 = [&](std::size_t off) -> u32 {
+            return (static_cast<u32>(hints_buffer[off]) << 24) |
+                   (static_cast<u32>(hints_buffer[off + 1]) << 16) |
+                   (static_cast<u32>(hints_buffer[off + 2]) << 8) |
+                   static_cast<u32>(hints_buffer[off + 3]);
+        };
+        if (read_be32(0) == 0xBEEFCAFEu) {
+            passive = (read_be32(4) & AI_PASSIVE_FLAG) != 0;
+            const u32 st = read_be32(12);
+            const u32 pr = read_be32(16);
+            if (st == static_cast<u32>(Type::STREAM)) {
+                sock_type = Network::Type::STREAM;
+            } else if (st == static_cast<u32>(Type::DGRAM)) {
+                sock_type = Network::Type::DGRAM;
+            }
+            if (pr == static_cast<u32>(Protocol::TCP)) {
+                protocol = Network::Protocol::TCP;
+            } else if (pr == static_cast<u32>(Protocol::UDP)) {
+                protocol = Network::Protocol::UDP;
+            }
+        }
+    }
+    const char* addr = passive ? "0.0.0.0" : "127.0.0.1";
+    LOG_INFO(Service, "sfdnsres: empty host with service '{}' (passive={}) -> {} (local)",
+             *service, passive, addr);
+    auto res = RedirectAnswer(addr, host, service);
+    if (auto* vec = std::get_if<std::vector<Network::AddrInfo>>(&res); vec && !vec->empty()) {
+        vec->front().socket_type = sock_type;
+        vec->front().protocol = protocol;
+    }
+    return res;
+}
+
 static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext& ctx) {
     struct InputParameters {
         u8 use_nsd_resolve;
@@ -401,9 +453,20 @@ static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext
         }
     }
 
-    // Serialized hints are also passed in a buffer, but are ignored for now.
+    std::span<const u8> hints_buffer{};
+    if (ctx.CanReadBuffer(2)) {
+        hints_buffer = ctx.ReadBuffer(2);
+    }
 
-    auto res_v = ResolveName(host, service, (parameters.use_nsd_resolve & 1) != 0);
+    // [OpenPak] Ported from Harbor (66d46bad2b, openpak/prds#757): Unreal Engine 5 calls
+    // GetAddrInfo(nullptr, "0", AI_PASSIVE) to discover its local bind address before creating
+    // UDP sockets. Answer empty-host + service queries locally instead of failing closed in DNS.
+    auto res_v = [&]() -> LookupResult {
+        if (auto local = EmptyHostAddrInfo(host, service, hints_buffer)) {
+            return std::move(*local);
+        }
+        return ResolveName(host, service, (parameters.use_nsd_resolve & 1) != 0);
+    }();
     if (auto* res = std::get_if<std::vector<Network::AddrInfo>>(&res_v)) {
         const std::vector<u8> data = SerializeAddrInfo(*res, host);
         const u32 data_size = u32(data.size());
@@ -468,73 +531,119 @@ void SFDNSRES::GetAddrInfoRequestWithOptions(HLERequestContext& ctx) {
     });
 }
 
-void SFDNSRES::GetNameInfoRequestWithOptions(HLERequestContext& ctx) {
-    // getnameinfo: reverse a sockaddr into host + service strings. Answered numerically
-    // (NI_NUMERICHOST | NI_NUMERICSERV): host is the dotted-quad IPv4 and service the decimal port.
-    // A reverse PTR lookup would block on the host resolver and has no answer for OpenPak's
-    // console-server address, so the numeric form is deterministic and enough for a guest that only
-    // renders or logs the peer (Minecraft Dungeons II does this, and used to hit the
-    // unimplemented-function assert).
-    struct InputParameters {
-        u32 flags;
-        u32 cancel_handle;
-        u64 process_id;
-    };
-    static_assert(sizeof(InputParameters) == 0x10);
+// [OpenPak] Ported from Harbor (63328cdd29, 66d46bad2b): implement getnameinfo for both IPC
+// variants. Games using PlayFab Party / Unreal Engine call getnameinfo() when connecting to
+// online sessions; the plain cmd 7 previously tripped the unimplemented-function assert, and the
+// options variant only handled IPv4 in this tree. This answers numerically (NI_NUMERICHOST |
+// NI_NUMERICSERV) for AF_INET and AF_INET6 (including IPv4-mapped addresses) and checks the
+// caller's output buffer sizes.
+static GetAddrInfoError GetNameInfoRequestImpl(HLERequestContext& ctx) {
+    const auto addr_buf = ctx.ReadBuffer(0);
+    if (addr_buf.size() < 2) {
+        return GetAddrInfoError::FAMILY;
+    }
+    const u8 family = addr_buf[1];
+    std::string host_str;
+    std::string serv_str;
 
-    IPC::RequestParser rp{ctx};
-    rp.PopRaw<InputParameters>();
-
-    GetAddrInfoError gai_error = GetAddrInfoError::FAIL;
-    std::string host;
-    std::string service;
-
-    if (ctx.CanReadBuffer(0)) {
-        const std::span<const u8> sa = ctx.ReadBuffer(0);
-        // A BSD sockaddr_in: sin_len (1), sin_family (1, AF_INET=2), sin_port (2, network byte
-        // order), sin_addr (4, network byte order), sin_zero (8). Only IPv4 is supported.
-        if (sa.size() >= 8 && sa[1] == static_cast<u8>(Domain::INET)) {
-            const Network::IPv4Address ip{sa[4], sa[5], sa[6], sa[7]};
-            const u16 port = static_cast<u16>((sa[2] << 8) | sa[3]);
-            host = Network::IPv4AddressToString(ip);
-            service = std::to_string(port);
-            gai_error = GetAddrInfoError::SUCCESS;
+    if (family == static_cast<u8>(Domain::INET)) {
+        if (addr_buf.size() < 8) {
+            return GetAddrInfoError::FAMILY;
+        }
+        const u16 port = static_cast<u16>((static_cast<u16>(addr_buf[2]) << 8) | addr_buf[3]);
+        host_str = fmt::format("{}.{}.{}.{}", addr_buf[4], addr_buf[5], addr_buf[6], addr_buf[7]);
+        serv_str = fmt::format("{}", port);
+    } else if (family == 10 /* AF_INET6; Eden's Domain enum only names INET */) {
+        if (addr_buf.size() < 24) {
+            return GetAddrInfoError::FAMILY;
+        }
+        const u16 port = static_cast<u16>((static_cast<u16>(addr_buf[2]) << 8) | addr_buf[3]);
+        // Check for IPv4-mapped IPv6 address (::ffff:a.b.c.d)
+        bool v4_mapped = true;
+        for (std::size_t i = 0; i < 10; ++i) {
+            if (addr_buf[8 + i] != 0) {
+                v4_mapped = false;
+                break;
+            }
+        }
+        if (v4_mapped && addr_buf[18] == 0xff && addr_buf[19] == 0xff) {
+            host_str = fmt::format("::ffff:{}.{}.{}.{}", addr_buf[20], addr_buf[21], addr_buf[22],
+                                   addr_buf[23]);
         } else {
-            gai_error = GetAddrInfoError::FAMILY;
+            host_str = fmt::format(
+                "{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}",
+                (static_cast<u16>(addr_buf[8]) << 8) | addr_buf[9],
+                (static_cast<u16>(addr_buf[10]) << 8) | addr_buf[11],
+                (static_cast<u16>(addr_buf[12]) << 8) | addr_buf[13],
+                (static_cast<u16>(addr_buf[14]) << 8) | addr_buf[15],
+                (static_cast<u16>(addr_buf[16]) << 8) | addr_buf[17],
+                (static_cast<u16>(addr_buf[18]) << 8) | addr_buf[19],
+                (static_cast<u16>(addr_buf[20]) << 8) | addr_buf[21],
+                (static_cast<u16>(addr_buf[22]) << 8) | addr_buf[23]);
+        }
+        serv_str = fmt::format("{}", port);
+    } else {
+        return GetAddrInfoError::FAMILY;
+    }
+
+    if (ctx.CanWriteBuffer(0)) {
+        const std::size_t max_host = ctx.GetWriteBufferSize(0);
+        if (max_host > 0) {
+            if (host_str.size() + 1 > max_host) {
+                return GetAddrInfoError::OVERFLOW_;
+            }
+            std::vector<u8> out(host_str.begin(), host_str.end());
+            out.push_back(0);
+            ctx.WriteBuffer(out, 0);
         }
     }
-
-    if (gai_error == GetAddrInfoError::SUCCESS) {
-        LOG_INFO(Service, "[OpenPak] sfdnsres getnameinfo: host '{}', service '{}'", host,
-                 service);
-        // getnameinfo returns nul-terminated strings; WriteBuffer(std::string) writes only the
-        // string's own bytes, so include the terminator explicitly.
-        host.push_back('\0');
-        service.push_back('\0');
-        ctx.WriteBuffer(host, 0);
-        ctx.WriteBuffer(service, 1);
-    } else {
-        LOG_WARNING(Service,
-                    "[OpenPak] sfdnsres getnameinfo: malformed or missing sockaddr; answered EAI "
-                    "error {}",
-                    static_cast<u32>(gai_error));
+    if (ctx.CanWriteBuffer(1)) {
+        const std::size_t max_serv = ctx.GetWriteBufferSize(1);
+        if (max_serv > 0) {
+            if (serv_str.size() + 1 > max_serv) {
+                return GetAddrInfoError::OVERFLOW_;
+            }
+            std::vector<u8> out(serv_str.begin(), serv_str.end());
+            out.push_back(0);
+            ctx.WriteBuffer(out, 1);
+        }
     }
+    return GetAddrInfoError::SUCCESS;
+}
+
+void SFDNSRES::GetNameInfoRequest(HLERequestContext& ctx) {
+    const auto emu_gai_err = GetNameInfoRequestImpl(ctx);
 
     struct OutputParameters {
-        u32 data_size;
+        Errno bsd_errno;
+        GetAddrInfoError gai_error;
+    };
+    static_assert(sizeof(OutputParameters) == 0x8);
+
+    IPC::ResponseBuilder rb{ctx, 4};
+    rb.Push(ResultSuccess);
+    rb.PushRaw(OutputParameters{
+        .bsd_errno = GetAddrInfoErrorToErrno(emu_gai_err),
+        .gai_error = emu_gai_err,
+    });
+}
+
+void SFDNSRES::GetNameInfoRequestWithOptions(HLERequestContext& ctx) {
+    const auto emu_gai_err = GetNameInfoRequestImpl(ctx);
+
+    struct OutputParameters {
         GetAddrInfoError gai_error;
         NetDbError netdb_error;
         Errno bsd_errno;
     };
-    static_assert(sizeof(OutputParameters) == 0x10);
+    static_assert(sizeof(OutputParameters) == 0xc);
 
-    IPC::ResponseBuilder rb{ctx, 6};
+    IPC::ResponseBuilder rb{ctx, 5};
     rb.Push(ResultSuccess);
     rb.PushRaw(OutputParameters{
-        .data_size = 0,
-        .gai_error = gai_error,
-        .netdb_error = GetAddrInfoErrorToNetDbError(gai_error),
-        .bsd_errno = GetAddrInfoErrorToErrno(gai_error),
+        .gai_error = emu_gai_err,
+        .netdb_error = GetAddrInfoErrorToNetDbError(emu_gai_err),
+        .bsd_errno = GetAddrInfoErrorToErrno(emu_gai_err),
     });
 }
 
