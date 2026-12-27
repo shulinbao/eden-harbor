@@ -22,6 +22,7 @@
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/ips_layer.h"
+#include "core/file_sys/openpak_builtin_patches.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs.h"
@@ -32,6 +33,7 @@
 #include "core/hle/service/ns/language.h"
 #include "core/hle/service/set/settings_server.h"
 #include "core/loader/loader.h"
+#include "core/openpak/boot_connection.h"
 #include "core/loader/nso.h"
 #include "core/memory/cheat_parser.h"
 
@@ -747,6 +749,14 @@ std::vector<u8> PatchManager::PatchNSO(const std::vector<u8>& nso, const std::st
     const auto patches = CollectPatches(patch_dirs, build_id);
 
     auto out = nso;
+
+    // [OpenPak] Harbor parity: built-in IPS patches (CTR key, D2R trust, PvZ CA, MCD entitlements,
+    // S3 private-battle XP), applied before the user's mods while OpenPak is enabled.
+    if (OpenPak::Network::Enabled()) {
+        if (const auto* builtin = OpenPakBuiltinPatches::Find(build_id)) {
+            OpenPakBuiltinPatches::Apply(*builtin, out);
+        }
+    }
     for (const auto& patch_file : patches) {
         if (patch_file->GetExtension() == "ips") {
             LOG_INFO(Loader, "    - Applying IPS patch from mod \"{}\"",

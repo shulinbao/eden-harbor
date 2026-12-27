@@ -42,7 +42,7 @@ ARP_R::ARP_R(Core::System& system_, const ARPManager& manager_)
         {2, &ARP_R::GetApplicationControlProperty, "GetApplicationControlProperty"},
         {3, &ARP_R::GetApplicationControlPropertyWithApplicationId, "GetApplicationControlPropertyWithApplicationId"},
         {4, nullptr, "GetApplicationInstanceUnregistrationNotifier"},
-        {5, nullptr, "ListApplicationInstanceId"},
+        {5, &ARP_R::ListApplicationInstanceId, "ListApplicationInstanceId"},
         {6, nullptr, "GetMicroApplicationInstanceId"},
         {7, nullptr, "GetApplicationCertificate"},
         {9998, nullptr, "GetPreomiaApplicationLaunchProperty"},
@@ -54,6 +54,36 @@ ARP_R::ARP_R(Core::System& system_, const ARPManager& manager_)
 }
 
 ARP_R::~ARP_R() = default;
+
+void ARP_R::ListApplicationInstanceId(HLERequestContext& ctx) {
+    // [OpenPak] Ported from Harbor (63957345e9): the real-firmware friends module tracks the
+    // active game through arp:r cmd 5. Without it, presence was downgraded and friends could
+    // not see Harbor's rooms.
+    const std::size_t capacity =
+        ctx.CanWriteBuffer() ? ctx.GetWriteBufferSize() / sizeof(u64) : 0;
+
+    std::vector<u64> instance_ids;
+    if (capacity > 0) {
+        auto list = system.Kernel().GetProcessList();
+        for (auto& process : list) {
+            if (instance_ids.size() >= capacity) {
+                break;
+            }
+            ApplicationLaunchProperty launch{};
+            if (manager.GetLaunchProperty(&launch, process->GetProgramId()).IsSuccess()) {
+                instance_ids.push_back(process->GetProcessId());
+            }
+        }
+        if (!instance_ids.empty()) {
+            ctx.WriteBuffer(instance_ids);
+        }
+    }
+
+    LOG_DEBUG(Service_ARP, "called, count={}", instance_ids.size());
+    IPC::ResponseBuilder rb{ctx, 3};
+    rb.Push(ResultSuccess);
+    rb.Push<s32>(static_cast<s32>(instance_ids.size()));
+}
 
 void ARP_R::GetApplicationLaunchProperty(HLERequestContext& ctx) {
     IPC::RequestParser rp{ctx};

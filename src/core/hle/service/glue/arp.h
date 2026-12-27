@@ -23,6 +23,7 @@ private:
     void GetApplicationLaunchPropertyWithApplicationId(HLERequestContext& ctx);
     void GetApplicationControlProperty(HLERequestContext& ctx);
     void GetApplicationControlPropertyWithApplicationId(HLERequestContext& ctx);
+    void ListApplicationInstanceId(HLERequestContext& ctx);
 
     const ARPManager& manager;
 };
