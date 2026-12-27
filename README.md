@@ -33,16 +33,20 @@ It is a fork of Harbor so Harbor's upstream updates can be merged at any time; t
 | Mario Tennis Aces | `0100BDE00862A000` |
 | Super Mario 3D World + Bowser's Fury | `010028600EBDA000` |
 | Super Mario Odyssey | `0100000000010000` |
+| Splatoon 3 | `0100C2500FC20000` |
+| Kirby's Dream Buffet | `0100A8E016236000` |
+| Sonic Superstars | `01008F701C074000` |
 
-## Not yet adapted
+## Not yet fixed upstream
 
-These games fail online because the AI assistant was unable to complete the adaptation (known broken, not user error):
+These games fail online because of upstream OpenPak issues that are not yet fixed (known broken, not user error):
 
 | Game | Title ID | Error |
 |------|----------|-------|
 | Big Brain Academy: Brain vs. Brain | `0100620012D6E000` | `2306-0813` |
 | Mario Strikers: Battle League | `010019401051C000` | `a network error has occurred` |
 | Minecraft Dungeons II | `0100A7C01B792000` | `1-BC6TA-0005` / `2-BC6TA-0005` |
+| ARMS | `01009B500007C000` | `A-AABQA-1020`: the joining player disconnects after one online match (reproduced on Harbor v0.4.4 as well; upstream OpenPak / switch-nex) |
 
 ## Dual screen
 
