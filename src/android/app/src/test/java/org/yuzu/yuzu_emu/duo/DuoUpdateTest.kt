@@ -50,6 +50,8 @@ class DuoUpdateTest {
         assertTrue(DuoUpdate.compare("1.3.4", "1.3.5")!! < 0)
         assertTrue(DuoUpdate.compare("1.10.0", "1.9.9")!! > 0)
         assertTrue(DuoUpdate.compare("2.0", "1.99.99")!! > 0)
+        assertEquals(0, DuoUpdate.compare("0.4 alpha", "0.4-alpha"))
+        assertTrue(DuoUpdate.compare("0.4.0", "0.4 alpha")!! > 0)
         assertEquals(0, DuoUpdate.compare("1.3.4", "1.3.4"))
         assertEquals(0, DuoUpdate.compare("v1.3.4", "1.3.4"))
         assertEquals(0, DuoUpdate.compare("1.3.4", "1.3.4.0"))

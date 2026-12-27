@@ -8,7 +8,7 @@ import org.junit.Test
 
 class DualScreenModeResolverTest {
     @Test
-    fun noExplicitChoiceFollowsSecondScreenDetection() {
+    fun automaticFollowsSecondScreenDetection() {
         assertEquals(
             DualScreenMode.PHYSICAL,
             DualScreenModeResolver.resolveActive(
@@ -28,8 +28,8 @@ class DualScreenModeResolverTest {
     }
 
     @Test
-    fun noExplicitChoiceIgnoresCompanionAvailability() {
-        // The default rule makes no exception for a companion-less title.
+    fun automaticIgnoresCompanionAvailability() {
+        // Automatic makes no exception for a companion-less title.
         assertEquals(
             DualScreenMode.PHYSICAL,
             DualScreenModeResolver.resolveActive(

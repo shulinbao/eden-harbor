@@ -47,6 +47,9 @@ object DuoUpdate {
     // build was made, not that it is older than the release of the same version.
     private val buildTypeSuffix = Regex("""-(relWithDebInfo|debug)$""", RegexOption.IGNORE_CASE)
 
+    // A spaced channel name ("0.4 alpha") is the same version with a pre-release identifier.
+    private val spacedChannel = Regex("""\s+(?=[0-9A-Za-z])""")
+
     private val assetPattern = Regex("""^EdenDuo-[0-9A-Za-z.+-]+\.apk$""")
 
     /**
@@ -69,7 +72,9 @@ object DuoUpdate {
     }
 
     private fun parse(version: String): MatchResult? =
-        versionPattern.matchEntire(version.trim().replace(buildTypeSuffix, ""))
+        versionPattern.matchEntire(
+            version.trim().replace(buildTypeSuffix, "").replace(spacedChannel, "-")
+        )
 
     private fun comparePreRelease(left: String, right: String): Int {
         if (left == right) return 0

@@ -99,7 +99,7 @@
     <string name="dual_screen_filter_show_all">Show all games</string>
     <string name="dual_screen_filter_empty">No games match this filter. Try clearing search or turning off the dual screen filter.</string>
     <string name="game_filter_empty">No games match your search or filters.</string>
-    <string name="about_eden_duo" translatable="false">Eden Duo</string>
+    <string name="about_eden_duo" translatable="false">Eden Harbor</string>
     <string name="about_eden" translatable="false">Eden</string>
     <string name="about_discord" translatable="false">Discord</string>
     <string name="about_github" translatable="false">GitHub</string>

@@ -114,6 +114,24 @@ static u64 EffectiveNsaId(const std::string& uid, u64 fallback) {
     return nsa_id != 0 ? nsa_id : fallback;
 }
 
+// [Harbor] The Nintendo Account behind a linked user, under the account module's rule for
+// IAdministrator 250 and the user-resource commands 120/136: the active user, linked. This is
+// also the account whose country the game sends online for its player flag (MK8D, SMM2).
+static Result NintendoAccountOf(const Common::UUID& user,
+                                std::optional<OpenPakAccount::NintendoAccountInfo>& out) {
+    out.reset();
+    if (!OpenPakAccount::IsActiveLinked(user)) {
+        return ResultNetworkServiceAccountUnavailable;
+    }
+    out = OpenPakAccount::NintendoAccount(OpenPakAccount::UidString(user));
+    if (!out) {
+        return ResultNetworkServiceAccountUnavailable;
+    }
+    // A login reply with no links.nintendoAccount.id: firmware's answer for a linked
+    // registration holding id 0.
+    return out->id != 0 ? ResultSuccess : ResultNintendoAccountIdUnavailable;
+}
+
 static void PushResult(HLERequestContext& ctx, Result result) {
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(result);
@@ -171,11 +189,12 @@ private:
 
 class IManagerForSystemService final : public ServiceFramework<IManagerForSystemService> {
 public:
-    explicit IManagerForSystemService(Core::System& system_, Common::UUID uuid)
+    explicit IManagerForSystemService(Core::System& system_, Common::UUID uuid,
+                                      std::shared_ptr<OpenPak::AsyncWorker> worker_)
         : ServiceFramework{system_, "IManagerForSystemService"},
           ensure_token_id{std::make_shared<EnsureTokenIdCacheAsyncInterface>(system_,
                                                                             uuid.RawString())},
-          account_id{uuid} {
+          account_id{uuid}, worker{std::move(worker_)} {
         // clang-format off
         static const FunctionInfo functions[] = {
             {0, D<&IManagerForSystemService::CheckAvailability>, "CheckAvailability"},
@@ -192,12 +211,12 @@ public:
             {120, &IManagerForSystemService::GetNintendoAccountId, "GetNintendoAccountId"},
             {121, nullptr, "CalculateNintendoAccountAuthenticationFingerprint"}, // 9.0.0+
             {130, nullptr, "GetNintendoAccountUserResourceCache"},
-            {131, nullptr, "RefreshNintendoAccountUserResourceCacheAsync"},
+            {131, &IManagerForSystemService::RefreshUserResourceAsync, "RefreshNintendoAccountUserResourceCacheAsync"},
             {132, nullptr, "RefreshNintendoAccountUserResourceCacheAsyncIfSecondsElapsed"},
             {133, nullptr, "GetNintendoAccountVerificationUrlCache"}, // 9.0.0+
             {134, nullptr, "RefreshNintendoAccountVerificationUrlCache"}, // 9.0.0+
             {135, nullptr, "RefreshNintendoAccountVerificationUrlCacheAsyncIfSecondsElapsed"}, // 9.0.0+
-            {136, nullptr, "GetNintendoAccountUserResourceCache"}, // 19.0.0+
+            {136, &IManagerForSystemService::GetNintendoAccountUserResourceCache, "GetNintendoAccountUserResourceCache"}, // 19.0.0+
             {140, nullptr, "GetNetworkServiceLicenseCache"}, // 5.0.0+
             {141, nullptr, "RefreshNetworkServiceLicenseCacheAsync"}, // 5.0.0+
             {142, nullptr, "RefreshNetworkServiceLicenseCacheAsyncIfSecondsElapsed"}, // 5.0.0+
@@ -258,11 +277,78 @@ private:
     }
 
     void GetNintendoAccountId(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_ACC, "called");
-
+        std::optional<OpenPakAccount::NintendoAccountInfo> account;
+        const Result result = NintendoAccountOf(account_id, account);
+        LOG_DEBUG(Service_ACC, "called, linked={}", result.IsSuccess());
+        if (result.IsError()) {
+            PushResult(ctx, result);
+            return;
+        }
         IPC::ResponseBuilder rb{ctx, 4};
         rb.Push(ResultSuccess);
-        rb.PushRaw<u64>(EffectiveNsaId(account_id.RawString(), account_id.Hash()));
+        rb.Push(account->id);
+    }
+
+    // [Harbor] 131: refresh the cached Nintendo Account resource. Older links with no retained
+    // OAuth credential report the cache unavailable when the async context completes. 132 needs
+    // Harbor's unaligned domain-object offset support; until that IPC change is ported the command
+    // keeps Eden's existing nullptr handler (136 itself is synchronous and fully implemented).
+    void RefreshUserResourceAsync(HLERequestContext& ctx) {
+        IPC::ResponseBuilder rb{ctx, 2, 0, 1};
+        rb.Push(ResultSuccess);
+        rb.PushIpcInterface<OpenPakAsyncContext>(
+            ctx, system, worker,
+            [uid = OpenPakAccount::UidString(account_id)](std::stop_token stop,
+                                                          std::vector<u8>&) {
+                return OpenPakAccount::RefreshUserResource(uid, 0, stop);
+            });
+    }
+
+    // [Harbor] 136: the Nintendo Account id plus the module's users/me cache as a NasUserBase
+    // (0x270 bytes). The type-6 B buffer is the module's own work memory and must be at least
+    // 0x800 bytes; C is the NasUserBase. In particular the country at 0x204 is the value a game
+    // uses for the player flag.
+    void GetNintendoAccountUserResourceCache(HLERequestContext& ctx) {
+        const auto& b = ctx.BufferDescriptorB();
+        const auto& c = ctx.BufferDescriptorC();
+        constexpr std::size_t NasUserBaseSize = NintendoAccountOAuth::NasUserBaseSize;
+        if (b.empty() || b[0].Size() < 0x800 || c.empty() || c[0].Size() < NasUserBaseSize) {
+            LOG_WARNING(Service_ACC,
+                        "acc: GetNintendoAccountUserResourceCache buffers not as expected (map {}, "
+                        "pointer {})",
+                        b.size(), c.size());
+            PushResult(ctx, ResultInvalidBufferSize);
+            return;
+        }
+
+        std::optional<OpenPakAccount::NintendoAccountInfo> account;
+        if (const Result result = NintendoAccountOf(account_id, account); result.IsError()) {
+            LOG_DEBUG(Service_ACC, "called, not linked");
+            PushResult(ctx, result);
+            return;
+        }
+
+        // systemWeb splits the birthday at fixed offsets and asserts on a shorter one; without
+        // one the honest state is the module's "no users/me cache".
+        if (!NintendoAccountOAuth::IsUsableBirthday(account->birthday)) {
+            LOG_WARNING(Service_ACC,
+                        "acc: the login reply has no usable birthday; Nintendo Account cache "
+                        "reported missing");
+            PushResult(ctx, ResultNintendoAccountUserResourceCacheNotFound);
+            return;
+        }
+
+        const auto user =
+            NintendoAccountOAuth::NasUserBase(account->nickname, account->birthday, account->country,
+                                              account->names);
+        ctx.WriteBufferC(user.data(), user.size(), 0);
+
+        // The account's data stays out of the log: it ends up in crash reports.
+        LOG_DEBUG(Service_ACC, "called, linked account data written (birthday present, country {} chars)",
+                  account->country.size());
+        IPC::ResponseBuilder rb{ctx, 4};
+        rb.Push(ResultSuccess);
+        rb.Push(account->id);
     }
 
     Result GetNetworkServiceLicenseCacheEx(Out<u32> out_license, Out<s64> out_expiration) {
@@ -279,6 +365,7 @@ private:
 
     std::shared_ptr<EnsureTokenIdCacheAsyncInterface> ensure_token_id{};
     Common::UUID account_id;
+    std::shared_ptr<OpenPak::AsyncWorker> worker;
 };
 
 // 3.0.0+
@@ -1214,23 +1301,49 @@ private:
         const auto uuid = profile_manager->GetLastOpenedUser();
         const std::string uid = uuid.RawString();
 
-        // [OpenPak] Ported from DEN's [Nextendo] DEN_FLAG hook: NasUserBaseForApplication carries
-        // the player's birthday (offset 0x0) and country (two letters at 0x20), which a game reads
-        // and sends online (e.g. Mario Kart 8 Deluxe's flag). OpenPak takes both from the linked
-        // account; an empty/offline account leaves the fields zero, matching the old stub.
-        const auto nas_user_base = NintendoAccountOAuth::NasUserBaseForApplication(
-            OpenPak::Session::Birthday(uid), OpenPak::Session::Country(uid));
-        std::vector<u8> nas_user_base_for_application(nas_user_base.begin(), nas_user_base.end());
-        ctx.WriteBuffer(nas_user_base_for_application);
-
-        if (ctx.CanWriteBuffer(1)) {
-            std::vector<u8> unknown_out_buffer(ctx.GetWriteBufferSize(1));
-            ctx.WriteBuffer(unknown_out_buffer, 1);
+        // [Harbor] 130/136: (u64 Nintendo Account id, NasUserBaseForApplication 0x68, work buffer
+        // >= 0x800). The account module copies birthday, gender, language, country, region and
+        // timezone out of this cache; the country at 0x20 is what MK8D and SMM2 send as the
+        // player's flag. This is the real module contract, rather than a title-specific patch.
+        //
+        // The 0x68 out is an auto-select (0x1A) buffer, but MK8D sends it as a pointer (C) buffer.
+        // That leaves the work buffer as the only mapped (B) buffer. Auto-select'd, it comes
+        // first. Keep both layouts explicit: the old direct WriteBuffer() wrote the 0x68 bytes to
+        // the wrong place for the pointer-C form, so the guest read an all-zero country.
+        const bool pointer_out =
+            !ctx.BufferDescriptorC().empty() && ctx.BufferDescriptorC()[0].Size() != 0;
+        const std::size_t work_index = pointer_out ? 0 : 1;
+        const std::size_t work_size = ctx.BufferDescriptorB().size() > work_index
+                                          ? ctx.BufferDescriptorB()[work_index].Size()
+                                          : 0;
+        if (work_size < 0x800) {
+            PushResult(ctx, ResultInvalidBufferSize);
+            return;
         }
+
+        std::optional<OpenPakAccount::NintendoAccountInfo> account;
+        if (const Result result = NintendoAccountOf(uuid, account); result.IsError()) {
+            LOG_DEBUG(Service_ACC, "called, not linked");
+            PushResult(ctx, result);
+            return;
+        }
+
+        const auto for_application = NintendoAccountOAuth::NasUserBaseForApplication(
+            account->birthday, account->country, account->names);
+        if (pointer_out) {
+            ctx.WriteBufferC(for_application.data(), for_application.size());
+        } else {
+            ctx.WriteBufferB(for_application.data(), for_application.size());
+        }
+        std::vector<u8> work(work_size);
+        const auto base = NintendoAccountOAuth::NasUserBase(account->nickname, account->birthday,
+                                                            account->country, account->names);
+        std::memcpy(work.data(), base.data(), base.size());
+        ctx.WriteBufferB(work.data(), work.size(), work_index);
 
         IPC::ResponseBuilder rb{ctx, 4};
         rb.Push(ResultSuccess);
-        rb.PushRaw<u64>(EffectiveNsaId(uid, uuid.Hash()));
+        rb.Push(account->id);
     }
 
     void StoreOpenContext(HLERequestContext& ctx) {
@@ -1701,7 +1814,7 @@ void Module::Interface::GetBaasAccountManagerForSystemService(HLERequestContext&
 
     IPC::ResponseBuilder rb{ctx, 2, 0, 1};
     rb.Push(ResultSuccess);
-    rb.PushIpcInterface<IManagerForSystemService>(ctx, system, uuid);
+    rb.PushIpcInterface<IManagerForSystemService>(ctx, system, uuid, module->worker);
 }
 
 void Module::Interface::StoreSaveDataThumbnailSystem(HLERequestContext& ctx) {

@@ -336,6 +336,7 @@ public:
                 // selected the OpenPak virtual host, and its certificate is not one the console
                 // would trust.
                 SSL_set_verify(ssl, SSL_VERIFY_NONE, nullptr);
+                verification_skipped_for_redirect = true;
             }
             verification_applied = true;
 
@@ -374,13 +375,21 @@ public:
 
         const int ret = SSL_do_handshake(ssl);
 
-        if (ret == 1) {
+        if (ret == 1 && verification_skipped_for_redirect) {
+            LOG_DEBUG(Service_SSL,
+                      "Handshake completed for redirected {} (certificate verification skipped)",
+                      verify_name);
+        } else if (ret == 1) {
             LOG_DEBUG(Service_SSL, "Verified {}: the chain ends at {}", verify_name,
                       ChainEndsAtPinnedCa() ? "the pinned OpenPak CA" : "a host root");
         }
         if (ret <= 0) {
             const long verify_result = SSL_get_verify_result(ssl);
-            if (verify_result != X509_V_OK) {
+            // SSL_VERIFY_NONE only disables the handshake policy; OpenSSL still fills
+            // verify_result. A non-blocking WANT_READ must be retried, not treated as a
+            // rejected certificate: ACNH names its NEX secure server by IP, takes this
+            // redirected path, and aborting here makes room creation fail with 2306-0502.
+            if (!verification_skipped_for_redirect && verify_result != X509_V_OK) {
                 if (RefusedAsNotRedirected()) {
                     LOG_WARNING(Service_SSL, "OpenPak CA not trusted for {}: not redirected",
                                 verify_name);
@@ -586,6 +595,7 @@ public:
     BIO* bio = nullptr;
     bool got_read_eof = false;
     bool verification_applied = false;
+    bool verification_skipped_for_redirect = false;
     bool pinned_ca_allowed = false;
     std::string host_name;
     std::string verify_name;

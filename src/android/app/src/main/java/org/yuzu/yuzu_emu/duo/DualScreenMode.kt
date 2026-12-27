@@ -29,8 +29,9 @@ enum class DualScreenMode(val value: Int) {
  * absent meaning "inherit" (same shape as [org.yuzu.yuzu_emu.utils.NoCompanion] and
  * [org.yuzu.yuzu_emu.utils.ScreenSwap], stored in the same [SecondScreenPerGame] preferences
  * file: Mode must be known before the game window opens, same reason those two are there and not
- * in the native per-game config). `null` (no stored value, -1) at the global level means the
- * user made no explicit choice yet; [DualScreenModeResolver] then picks one. Once the user picks
+ * in the native per-game config). The app-level default is Off: an absent global value reads as
+ * [DualScreenMode.OFF]. An explicitly stored -1 (Automatic) reads as `null`, which lets
+ * [DualScreenModeResolver] pick Physical/Simulated from the detected displays. Once the user picks
  * any mode -- global or per-title -- the choice is explicit and kept.
  */
 object DualScreenModeSetting {
@@ -44,11 +45,13 @@ object DualScreenModeSetting {
 
     private val prefs get() = SecondScreenPerGame.prefs(YuzuApplication.appContext)
 
-    /** The saved global value, or null when the user made no explicit choice. */
-    fun global(): DualScreenMode? = DualScreenMode.fromValue(prefs.getInt(KEY, UNSET))
+    /** The saved global value; the app default (Off) when no global value is stored. */
+    fun global(): DualScreenMode? =
+        DualScreenMode.fromValue(prefs.getInt(KEY, DualScreenMode.OFF.value))
 
+    /** Store a global choice; `null` stores an explicit Automatic rather than restoring default. */
     fun setGlobal(mode: DualScreenMode?) =
-        prefs.edit { if (mode == null) remove(KEY) else putInt(KEY, mode.value) }
+        prefs.edit { putInt(KEY, mode?.value ?: UNSET) }
 
     /** [programId]'s own stored value: null when it has none (it uses the global one), [UNSET]
      *  when it explicitly picked Automatic, else the mode's value. */
@@ -59,8 +62,8 @@ object DualScreenModeSetting {
 
     /**
      * The requested mode for [programId]: its own choice if it has one, else the global value.
-     * Null means Automatic -- either picked explicitly (for this game or globally) or no
-     * explicit choice at either level.
+     * Null means an explicit Automatic (for this game or globally); the default Off is a real
+     * global value now, so an untouched install never passes null here.
      */
     fun requested(programId: String?): DualScreenMode? = requestedFrom(perGameStored(programId), global())
 
@@ -101,7 +104,7 @@ object DualScreenModeSetting {
                 }
             }
         override val isSaveable: Boolean = true
-        override val defaultValue: Int = UNSET
+        override val defaultValue: Int = DualScreenMode.OFF.value
 
         override fun getValueAsString(needsGlobal: Boolean): String = getInt(needsGlobal).toString()
 
@@ -124,7 +127,7 @@ object DualScreenModeSetting {
 
         override fun getValueAsString(needsGlobal: Boolean): String = getInt(needsGlobal).toString()
 
-        override fun reset() = setGlobal(null)
+        override fun reset() = prefs.edit { remove(KEY) }
     }
 }
 
@@ -137,8 +140,9 @@ object DualScreenModeSetting {
  *  - Physical is offered only when a second screen is detected: a requested Physical with none
  *    resolves to Simulated instead (the same "no display -> fall back" shape as the physical
  *    aux path's own), never to Off.
- *  - With no explicit choice (requested null), Physical wins when a second screen is detected,
- *    else Simulated.
+ *  - Automatic (requested null) picks Physical when a second screen is detected, else Simulated.
+ *    Automatic is now an explicit choice only: an untouched install reads the app-level default
+ *    [DualScreenMode.OFF] through [DualScreenModeSetting], not null.
  *  - An explicit choice, once made, is kept -- Off always stays Off; an explicit Simulated
  *    always stays Simulated even with a second screen attached (Physical/Simulated still switch
  *    live from Settings, see DualScreenEmulationController, but the resolver itself never
