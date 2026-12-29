@@ -133,7 +133,7 @@ BootResult Run(const std::filesystem::path& user_dir) {
     BootResult& out = boot.result;
     try {
         Platform::SetDirectories(user_dir / "openpak", user_dir / "cache" / "openpak");
-        Platform::SetClient("harbor", Common::g_build_version);
+        Platform::SetClient("eden-harbor", Common::g_build_version);
 
         // The site check: the saved site, else (an install that never connected) the default.
         const Saved saved = ReadServerJson();
