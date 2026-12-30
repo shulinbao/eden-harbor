@@ -6,6 +6,10 @@
 
 #pragma once
 
+#include <cstdint>
+#include <functional>
+#include <string>
+
 #include "core/hle/service/service.h"
 
 namespace Core {
@@ -31,6 +35,14 @@ public:
 };
 
 void LoopProcess(Core::System& system);
+
+/// [Eden Harbor] Android host notifier for a friend invitation that arrived through the OpenPak
+/// push: (sender nickname, game title id hex or empty, invitation id). Registered by the Android
+/// JNI layer; called on the OpenPak worker thread after the sender's picture prefetch.
+using InvitationNotifier =
+    std::function<void(const std::string& sender, const std::string& title_id,
+                       std::uint64_t invitation_id)>;
+void SetInvitationNotifier(InvitationNotifier notifier);
 
 // [Eden Harbor] Harbor parity: am tells the friends module when a title starts and exits so the
 // OpenPak presence knows which application (and NACP presence group) is running. Without it the

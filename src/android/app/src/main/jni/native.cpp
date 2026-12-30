@@ -90,6 +90,7 @@ extern "C" {
 #include "core/openpak/platform.h"
 #include "core/openpak/session.h"
 #include "core/hle/service/acc/profile_manager.h"
+#include "core/hle/service/friend/friend.h"
 #include "frontend_common/config.h"
 #include "frontend_common/firmware_manager.h"
 #ifdef ENABLE_UPDATE_CHECKER
@@ -1859,6 +1860,37 @@ jint Java_org_yuzu_yuzu_1emu_NativeLibrary_loadAmiibo(JNIEnv* env, jobject jobj,
     return static_cast<jint>(info);
 }
 
+namespace {
+/// [Eden Harbor] C++ -> Kotlin: an invitation arrived through the OpenPak push; let Android post
+/// its notification (tap -> the game). Called on the OpenPak worker thread.
+void InvitationNotifierJni(const std::string& sender, const std::string& title_id,
+                           std::uint64_t invitation_id) {
+    JNIEnv* env = Common::Android::GetEnvForThread();
+    if (env == nullptr) {
+        return;
+    }
+    jclass cls = env->FindClass("org/yuzu/yuzu_emu/harbor/InvitationNotifier");
+    if (cls == nullptr) {
+        env->ExceptionClear();
+        return;
+    }
+    jmethodID method = env->GetStaticMethodID(cls, "notifyInvitation",
+                                              "(Ljava/lang/String;Ljava/lang/String;J)V");
+    if (method != nullptr) {
+        jstring jtitle = env->NewStringUTF(title_id.c_str());
+        jstring jsender = env->NewStringUTF(sender.c_str());
+        env->CallStaticVoidMethod(cls, method, jtitle, jsender,
+                                  static_cast<jlong>(invitation_id));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(jtitle);
+        env->DeleteLocalRef(jsender);
+    }
+    env->DeleteLocalRef(cls);
+}
+} // namespace
+
 extern "C" JNIEXPORT void JNICALL
 Java_org_yuzu_yuzu_1emu_NativeLibrary_initJvm(JNIEnv *env, jclass clazz) {
     JavaVM *vm;
@@ -1869,6 +1901,7 @@ Java_org_yuzu_yuzu_1emu_NativeLibrary_initJvm(JNIEnv *env, jclass clazz) {
     Common::Android::Initialize(vm, env);
     Common::Android::SoftwareKeyboard::InitJNI(env);
     Common::Android::WebBrowser::InitJNI(env);
+    Service::Friend::SetInvitationNotifier(InvitationNotifierJni);
 }
 
 extern "C" void JNI_OnUnload(JavaVM* vm, [[maybe_unused]] void* reserved) {

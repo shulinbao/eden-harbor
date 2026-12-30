@@ -50,10 +50,19 @@ class YuzuApplication : Application() {
         noticeChannel.description = getString(R.string.notice_notification_channel_description)
         noticeChannel.setSound(null, null)
 
+        // [Eden Harbor] friend invitations: heads-up notification, tap opens the game.
+        val invitationChannel = NotificationChannel(
+            "friend_invitation_channel",
+            "\u597d\u53cb\u9080\u8bf7",
+            NotificationManager.IMPORTANCE_HIGH
+        )
+        invitationChannel.description = "\u597d\u53cb\u53d1\u6765\u7684\u6e38\u620f\u9080\u8bf7"
+
         // Register the channel with the system; you can't change the importance
         // or other notification behaviors after this
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.createNotificationChannel(noticeChannel)
+        notificationManager.createNotificationChannel(invitationChannel)
         notificationManager.createNotificationChannel(foregroundService)
     }
 

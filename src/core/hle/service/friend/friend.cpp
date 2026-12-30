@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <mutex>
 #include <fmt/format.h>
 #include <cstring>
 #include <optional>
@@ -1431,6 +1432,49 @@ void SendInvitationOverlay(const Common::UUID& user, u64 invitation_id, u64 grou
              agent.HasReceiver("overlay"));
 }
 
+std::mutex invitation_notifier_mutex;
+InvitationNotifier invitation_notifier;
+
+/// Android notification for a received invitation: sender nickname (cache, warm on miss) + the
+/// game the invitation is for. title_hint is the title id to open (0 when unknown).
+void NotifyInvitation(u64 sender_id, u64 title_hint, u64 invitation_id) {
+    InvitationNotifier notifier;
+    {
+        std::scoped_lock lock{invitation_notifier_mutex};
+        notifier = invitation_notifier;
+    }
+    if (!notifier) {
+        return;
+    }
+    std::string sender;
+    auto lookup_sender = [&] {
+        if (sender.empty()) {
+            if (const auto user = OpenPak::Baas::CachedUser(sender_id)) {
+                sender = user->nickname;
+            }
+        }
+        if (sender.empty()) {
+            if (const auto friend_ = OpenPak::Baas::FindFriend(sender_id)) {
+                sender = friend_->nickname;
+            }
+        }
+    };
+    lookup_sender();
+    if (sender.empty()) {
+        OpenPak::Baas::WarmUsers({sender_id});
+        lookup_sender();
+    }
+    if (sender.empty()) {
+        sender = fmt::format("{:016x}", sender_id);
+    }
+    const std::string title_id =
+        title_hint != 0 ? fmt::format("{:016x}", title_hint) : std::string{};
+    LOG_INFO(Service_Friend,
+             "friends: invitation notification: sender='{}' title={} invitation={}", sender,
+             title_id.empty() ? "(unknown)" : title_id, invitation_id);
+    notifier(sender, title_id, invitation_id);
+}
+
 void OnFriendsPush(const std::string& kind, const std::string& body) {
     if (kind != "friend_invitation_received") {
         return;
@@ -1461,6 +1505,22 @@ void OnFriendsPush(const std::string& kind, const std::string& body) {
     const u64 group_id = group->get<u64>();
     const s64 created_at = created->get<s64>();
 
+    // The game the invitation is for. MyPage passes qlaunch as `application_id` when it invites
+    // for a running title (the sender side's SendFriendInvitationV2 showed 0100000000001000), so
+    // prefer `application_group_id` (the game's presence group, which is the title id for the
+    // titles seen); then a real application_id; then the sender's own current game presence.
+    u64 application_group_id = 0;
+    JsonHex(*invitation, "application_group_id", application_group_id);
+    constexpr u64 QLaunchId = 0x0100000000001000ull;
+    u64 title_hint = 0;
+    if (application_group_id != 0 && application_group_id != QLaunchId) {
+        title_hint = application_group_id;
+    } else if (application_id != 0 && application_id != QLaunchId) {
+        title_hint = application_id;
+    } else if (const auto sender = OpenPak::Baas::FindFriend(sender_id)) {
+        title_hint = sender->application_id;
+    }
+
     const std::string profile = OpenPak::Platform::ProfileId();
     if (profile.empty()) {
         return;
@@ -1474,14 +1534,20 @@ void OnFriendsPush(const std::string& kind, const std::string& body) {
              "friends: invitation push id={} group={} sender={:016x} app={:016x} created={}",
              invitation_id, group_id, sender_id, application_id, created_at);
     OpenPak::Baas::RunInBackground(
-        [user, invitation_id, group_id, sender_id, application_id, created_at] {
+        [user, invitation_id, group_id, sender_id, application_id, created_at, title_hint] {
             PrefetchFriendPicture(sender_id);
             SendInvitationOverlay(user, invitation_id, group_id, sender_id, application_id,
                                   created_at);
+            NotifyInvitation(sender_id, title_hint, invitation_id);
         });
 }
 
 } // namespace
+
+void SetInvitationNotifier(InvitationNotifier notifier) {
+    std::scoped_lock lock{invitation_notifier_mutex};
+    invitation_notifier = std::move(notifier);
+}
 
 void LoopProcess(Core::System& system) {
     auto server_manager = std::make_unique<ServerManager>(system);
