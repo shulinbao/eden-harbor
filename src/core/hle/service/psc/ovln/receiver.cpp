@@ -51,7 +51,7 @@ Result IReceiver::RemoveSource(SourceName source_name) {
 }
 
 Result IReceiver::GetReceiveEventHandle(OutCopyHandle<Kernel::KReadableEvent> out_event) {
-    LOG_DEBUG(Service_PSC, "called");
+    LOG_INFO(Service_PSC, "called");
     *out_event = &receive_event->GetReadableEvent();
     R_SUCCEED();
 }
@@ -65,8 +65,10 @@ Result IReceiver::ReceiveWithTick(Out<OverlayNotification> out_notification, Out
     // An empty receive is 2025-0012; overlayDisp aborts on any other empty result.
     const auto status = GetOvlnAgent().Receive(*state, *out_notification, *out_tick);
     if (status == OvlnStatus::Success) {
-        LOG_DEBUG(Service_PSC, "received tag={} size={:#x}", GetNotificationTag(*out_notification),
-                  GetNotificationPayloadSize(*out_notification));
+        LOG_INFO(Service_PSC, "received tag={} size={:#x}", GetNotificationTag(*out_notification),
+                 GetNotificationPayloadSize(*out_notification));
+    } else {
+        LOG_DEBUG(Service_PSC, "receive -> no message");
     }
     R_RETURN(ToResult(status));
 }

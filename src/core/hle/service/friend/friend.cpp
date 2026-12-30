@@ -1418,13 +1418,17 @@ void SendInvitationOverlay(const Common::UUID& user, u64 invitation_id, u64 grou
     constexpr std::string_view source = "overlay";
     std::copy(source.begin(), source.end(), name.name.begin());
 
+    // Diagnostics for the receiver side: is overlayDisp still attached to the source?
+    const bool attached_before = agent.HasReceiver("overlay");
     std::shared_ptr<Service::PSC::OvlnAgent::SenderState> sender;
     Service::PSC::OvlnStatus status = agent.OpenSender(name, kOverlayQueueLength, sender);
     if (status == Service::PSC::OvlnStatus::Success) {
         status = agent.Send(*sender, kOverlaySendOption, message, 0);
     }
-    LOG_INFO(Service_Friend, "friends: overlay notification 7004 sent (invitation) -> {}",
-             status == Service::PSC::OvlnStatus::Success ? "ok" : "failed");
+    LOG_INFO(Service_Friend,
+             "friends: overlay notification 7004 sent (invitation) -> {} (receiver attached: {} -> {})",
+             status == Service::PSC::OvlnStatus::Success ? "ok" : "failed", attached_before,
+             agent.HasReceiver("overlay"));
 }
 
 void OnFriendsPush(const std::string& kind, const std::string& body) {

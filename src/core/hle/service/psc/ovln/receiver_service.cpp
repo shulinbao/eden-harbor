@@ -21,13 +21,14 @@ IReceiverService::IReceiverService(Core::System& system_) : ServiceFramework{sys
     RegisterHandlers(functions);
 
     // A new session: nothing is open yet, so whatever an earlier one left is dropped.
+    LOG_INFO(Service_PSC, "new ovln:rcv session: agent reset (drops earlier receivers/senders)");
     GetOvlnAgent().Reset();
 }
 
 IReceiverService::~IReceiverService() = default;
 
 Result IReceiverService::OpenReceiver(Out<SharedPointer<IReceiver>> out_receiver) {
-    LOG_DEBUG(Service_PSC, "called");
+    LOG_INFO(Service_PSC, "OpenReceiver called");
     *out_receiver = std::make_shared<IReceiver>(system);
     R_SUCCEED();
 }

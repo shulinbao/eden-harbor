@@ -20,6 +20,7 @@ ISenderService::ISenderService(Core::System& system_) : ServiceFramework{system_
     RegisterHandlers(functions);
 
     // A new session: nothing is open yet, so whatever an earlier one left is dropped.
+    LOG_INFO(Service_PSC, "new ovln:snd session: agent reset (drops earlier receivers/senders)");
     GetOvlnAgent().Reset();
 }
 
@@ -31,8 +32,8 @@ Result ISenderService::OpenSender(Out<SharedPointer<ISender>> out_sender, Source
     std::shared_ptr<OvlnAgent::SenderState> state;
     R_TRY(ToResult(GetOvlnAgent().OpenSender(source_name, static_cast<u32>(queue_attribute), state)));
 
-    LOG_DEBUG(Service_PSC, "sender opened on \"{}\", queue {}", source_name.GetString(),
-              static_cast<u32>(queue_attribute));
+    LOG_INFO(Service_PSC, "sender opened on \"{}\", queue {}", source_name.GetString(),
+             static_cast<u32>(queue_attribute));
     *out_sender = std::make_shared<ISender>(system, std::move(state));
     R_SUCCEED();
 }
