@@ -76,9 +76,19 @@ class GamesFragment : Fragment() {
     // (GET https://openpak.org/api/v1/status -> {"titles":[{"title_id":"...","players":N},...]}).
     private val onlineCountsHandler = Handler(Looper.getMainLooper())
     @Volatile private var onlineCountsPolling = false
+    // [Eden Harbor] Online-support/version badges are checked only after the game library has
+    // loaded (updates and DLC included). Before that the version is unknown and the list still
+    // only holds the cached entries, so the checks produced wrong badges/errors.
+    @Volatile private var openPakChecksReady = false
 
     private val onlineCountsPoll = object : Runnable {
         override fun run() {
+            if (!openPakChecksReady || gamesViewModel.isReloading.value) {
+                if (onlineCountsPolling) {
+                    onlineCountsHandler.postDelayed(this, 500L)
+                }
+                return
+            }
             Thread {
                 try {
                     val counts = fetchOpenPakOnlineCounts()
@@ -343,6 +353,9 @@ class GamesFragment : Fragment() {
         gamesViewModel.isReloading.collect(viewLifecycleOwner) {
             (binding.swipeRefresh as? SwipeRefreshLayout)?.isRefreshing = it
             filterAndSearch()
+            if (!it && gamesViewModel.games.value.isNotEmpty()) {
+                markOpenPakChecksReady()
+            }
         }
         gamesViewModel.games.collect(viewLifecycleOwner) {
             setAdapter(it)
@@ -466,6 +479,21 @@ class GamesFragment : Fragment() {
 
     private fun setAdapter(games: List<Game>) {
         filterAndSearch(games)
+        if (games.isNotEmpty() && !gamesViewModel.isReloading.value) {
+            markOpenPakChecksReady()
+        }
+    }
+
+    private fun markOpenPakChecksReady() {
+        if (openPakChecksReady) return
+        openPakChecksReady = true
+        if (::gameAdapter.isInitialized) {
+            gameAdapter.setLibraryReady(true)
+        }
+        if (onlineCountsPolling) {
+            onlineCountsHandler.removeCallbacks(onlineCountsPoll)
+            onlineCountsHandler.post(onlineCountsPoll)
+        }
     }
 
     private fun submitGameList(games: List<Game>) {

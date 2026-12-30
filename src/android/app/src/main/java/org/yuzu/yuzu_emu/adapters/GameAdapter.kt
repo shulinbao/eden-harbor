@@ -53,6 +53,18 @@ class GameAdapter(private val activity: AppCompatActivity) :
 
     private var viewType = 0
 
+    // [Eden Harbor] OpenPak badges and version checks wait until the game library (with its
+    // updates/DLC) has finished loading: before that the installed version is not known yet,
+    // which made the card show a wrong "update required" / "unsupported online" badge.
+    @Volatile private var libraryReady = false
+
+    fun setLibraryReady(ready: Boolean) {
+        if (ready != libraryReady) {
+            libraryReady = ready
+            notifyDataSetChanged()
+        }
+    }
+
     // [OpenPak] lowercase 16-digit hex title id -> players currently online, refreshed from
     // openpak.org/api/v1/status (see GamesFragment.fetchOpenPakOnlineCounts).
     private var onlineCounts: Map<String, Int> = emptyMap()
@@ -207,6 +219,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
 
         private fun displayTitle(model: Game): CharSequence {
             val base = model.title.replace("[\\t\\n\\r]+".toRegex(), " ")
+            if (!libraryReady) return base
             val id = (model.programId.toLongOrNull() ?: 0L).toString(16).padStart(16, '0')
 
             // Not in the OpenPak Switch catalog: show only the "unsupported" yellow badge.
@@ -270,6 +283,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
         /// background thread the first time. Never blocks; an unchecked game returns
         /// [NativeLibrary.OPENPAK_VERSION_OK] so no yellow badge shows until the answer lands.
         private fun resolveVersionState(model: Game, id: String): Int {
+            if (!libraryReady) return NativeLibrary.OPENPAK_VERSION_OK
             val cnmt = GameMetadata.getTitleVersion(model.path)
             // A CNMT version of 0 is a real "base game with no update" case (e.g. Big Brain
             // Academy v0) that aauth answers 0111 for — so do NOT skip it. Only skip when the
