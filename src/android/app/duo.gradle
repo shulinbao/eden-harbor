@@ -19,7 +19,7 @@ android {
         // Eden Duo release version (shown to users); versionCode stays upstream's time-based
         // value so every new build installs as an update.
         // Eden Harbor release version; v0.4 is the first OpenPak release (0.4 alpha).
-        versionName = '0.4 alpha'
+        versionName = '0.5 alpha'
 
         externalNativeBuild {
             cmake {

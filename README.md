@@ -48,6 +48,12 @@ These games fail online because of upstream OpenPak issues that are not yet fixe
 | Minecraft Dungeons II | `0100A7C01B792000` | `1-BC6TA-0005` / `2-BC6TA-0005` |
 | ARMS | `01009B500007C000` | `A-AABQA-1020`: the joining player disconnects after one online match (reproduced on Harbor v0.4.4 as well; upstream OpenPak / switch-nex) |
 
+## Friend invitations
+
+- MyPage friend lists, friend profile images and sending invitations work (verified with Mario Party Superstars).
+- A friend invitation that arrives through the OpenPak push becomes an Android notification with the sender and the game. Tap it to open the invited game; a game that is already running is ended first.
+- Notifications need Eden Harbor running with its OpenPak connection up (a game booted or the game library loaded). Invitations that arrive while the app is closed stay in the console's invitation inbox and can still be accepted later from MyPage.
+
 ## Dual screen
 
 Eden Duo's dual-screen companion feature is included: the game runs on the main screen, and a touch companion (maps, menus, status) shows on a second display or next to the game on a single screen. Companions are separate installable `.dsmod.zip` packages — see [Eden Duo Companions](https://github.com/shulinbao/eden-duo-companions).
