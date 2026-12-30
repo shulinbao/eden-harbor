@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <fmt/format.h>
 #include <cstring>
 #include <optional>
 #include <queue>
@@ -147,12 +148,12 @@ public:
             {11001, nullptr, "GetProfileImageUrlV2"}, // 18.0.0+
             {20100, &IFriendService::GetFriendCount, "GetFriendCount"},
             {20101, &IFriendService::GetNewlyFriendCount, "GetNewlyFriendCount"},
-            {20102, nullptr, "GetFriendDetailedInfo"},
+            {20102, &IFriendService::GetFriendDetailedInfo, "GetFriendDetailedInfo"},
             {20103, nullptr, "SyncFriendList"},
             {20104, &IFriendService::RequestSyncFriendList, "RequestSyncFriendList"},
             {20105, &IFriendService::GetFriendListForViewer, "GetFriendListForViewerV1"},
             {20106, &IFriendService::UpdateFriendInfoForViewer, "UpdateFriendInfoForViewerV1"},
-            {20107, nullptr, "GetFriendDetailedInfoV2"}, // 20.0.0+
+            {20107, &IFriendService::GetFriendDetailedInfo, "GetFriendDetailedInfoV2"}, // 20.0.0+
             {20108, &IFriendService::GetFriendListForViewerV2, "GetFriendListForViewerV2"}, // 22.0.0+
             {20109, &IFriendService::UpdateFriendInfoForViewerV2, "UpdateFriendInfoForViewerV2"}, // 22.0.0+
             {20110, nullptr, "LoadFriendSettingV1"},
@@ -225,8 +226,8 @@ public:
             {30812, nullptr, "ChangePlayLogPermission"},
             {30820, nullptr, "IssueFriendCode"},
             {30830, nullptr, "ClearPlayLog"},
-            {30900, nullptr, "SendFriendInvitationV1"},
-            {30901, nullptr, "SendFriendInvitationV2"}, // 19.0.0+
+            {30900, &IFriendService::SendFriendInvitation, "SendFriendInvitationV1"},
+            {30901, &IFriendService::SendFriendInvitationV2, "SendFriendInvitationV2"}, // 19.0.0+
             {30910, nullptr, "ReadFriendInvitation"},
             {30911, nullptr, "ReadAllFriendInvitations"},
             {31000, nullptr, "OpenUser"}, // 19.0.0+
@@ -449,6 +450,117 @@ private:
 
         LOG_INFO(Service_Friend, "[OpenPak] UpdateFriendInfo uuid=0x{} requested={} -> {} resolved",
                  uuid.RawString(), requested_ids.size(), resolved);
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    // [Eden Harbor] 30900 / 30901 SendFriendInvitation / V2 — the MyPage invite page's "send".
+    // Both were nullptr, so the invite failed with 2121-0007. Ported from Harbor upstream: the
+    // in-buffers are one pointer (X) and two map-alias (A) descriptors, so the raw argument block
+    // is parsed directly (sorted by alignment: bool at +0, Uid at +8, ApplicationInfo(V2) at +0x18).
+    void SendFriendInvitation(HLERequestContext& ctx) {
+        SendFriendInvitationImpl(ctx, false);
+    }
+
+    void SendFriendInvitationV2(HLERequestContext& ctx) {
+        SendFriendInvitationImpl(ctx, true);
+    }
+
+    void SendFriendInvitationImpl(HLERequestContext& ctx, bool v2) {
+        const u8* raw =
+            reinterpret_cast<const u8*>(ctx.CommandBuffer() + ctx.GetDataPayloadOffset() + 2);
+        Common::UUID uuid{};
+        std::memcpy(&uuid, raw + 0x08, sizeof(uuid));
+        u64 application_id = 0;
+        u64 presence_group_id = 0;
+        u8 acd_index = 0;
+        if (v2) {
+            OpenPak::Friends::ApplicationInfoV2 info{};
+            std::memcpy(&info, raw + 0x18, sizeof(info));
+            application_id = info.application_id;
+            presence_group_id = info.presence_group_id;
+            acd_index = info.acd_index;
+        } else {
+            OpenPak::Friends::ApplicationInfo info{};
+            std::memcpy(&info, raw + 0x18, sizeof(info));
+            application_id = info.application_id;
+            presence_group_id = info.presence_group_id;
+        }
+        const bool application_id_match = raw[0] != 0;
+
+        std::vector<u64> friend_ids;
+        if (!ctx.BufferDescriptorX().empty()) {
+            const auto ids = ctx.ReadBufferX(0);
+            friend_ids.resize(ids.size() / sizeof(u64));
+            std::memcpy(friend_ids.data(), ids.data(), friend_ids.size() * sizeof(u64));
+        }
+        OpenPak::Friends::FriendInvitationGameModeDescription description{};
+        std::span<const u8> description_bytes;
+        std::span<const u8> application_data;
+        if (ctx.BufferDescriptorA().size() >= 2) {
+            description_bytes = ctx.ReadBufferA(0);
+            application_data = ctx.ReadBufferA(1);
+        }
+        std::memcpy(&description, description_bytes.data(),
+                    (std::min)(description_bytes.size(), sizeof(description)));
+
+        LOG_INFO(Service_Friend,
+                 "[OpenPak] SendFriendInvitation{} user=0x{} receivers={} app={:016X} acd={} "
+                 "group={:016X} match={}",
+                 v2 ? "V2" : "V1", uuid.RawString(), friend_ids.size(), application_id,
+                 acd_index, presence_group_id, application_id_match);
+
+        if (friend_ids.empty() || friend_ids.size() > OpenPak::Friends::kMaxReceivers ||
+            application_data.size() > OpenPak::Friends::kApplicationDataSize) {
+            LOG_WARNING(Service_Friend,
+                        "[OpenPak] SendFriendInvitation refused locally: invalid receivers/data");
+        } else if (OpenPak::Session::Enabled()) {
+            std::vector<std::string> receivers;
+            receivers.reserve(friend_ids.size());
+            for (const u64 id : friend_ids) {
+                receivers.push_back(fmt::format("{:016x}", id));
+            }
+            // Fire and forget: the POST is a network call and this is the game's thread.
+            OpenPak::Baas::RunInBackground(
+                [receivers = std::move(receivers), application_id, acd_index,
+                 presence_group_id,
+                 data = std::vector<u8>(application_data.begin(), application_data.end()),
+                 messages = OpenPak::Friends::InvitationMessages(description),
+                 application_id_match] {
+                    const int status = OpenPak::Baas::SendInvitation(
+                        receivers, application_id, acd_index, presence_group_id, data, messages,
+                        application_id_match);
+                    LOG_INFO(Service_Friend, "[OpenPak] SendFriendInvitation POST -> {}", status);
+                });
+        }
+
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    // [Eden Harbor] 20102 / 20107 GetFriendDetailedInfo — the invite page reads a friend's
+    // detailed info (play log, thumbnail URL, ...). Was nullptr. Built from the same cached
+    // friend record (Harbor upstream's ToDetailedInfoImpl).
+    void GetFriendDetailedInfo(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+        const auto friend_id = rp.Pop<u64>();
+        OpenPak::Friends::FriendDetailedInfoImpl info{};
+        bool found = false;
+        if (OpenPak::Session::Enabled()) {
+            const auto friends = OpenPak::Baas::Friends();
+            const auto it = std::find_if(friends->begin(), friends->end(),
+                                         [friend_id](const OpenPak::Baas::Friend& friend_) {
+                                             return friend_.id == friend_id;
+                                         });
+            if (it != friends->end()) {
+                info = OpenPak::Friends::ToDetailedInfoImpl(*it, ToOpenPakUid(uuid));
+                found = true;
+            }
+        }
+        ctx.WriteBuffer(info);
+        LOG_INFO(Service_Friend, "[OpenPak] GetFriendDetailedInfo uuid=0x{} friend={} -> {}",
+                 uuid.RawString(), friend_id, found ? "found" : "missing");
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
     }
