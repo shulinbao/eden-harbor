@@ -25,9 +25,14 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/server_manager.h"
+#include "core/hle/service/friend/friend_pictures.h"
+#include "core/hle/service/psc/ovln/ovln_agent.h"
+#include "core/hle/service/psc/ovln/ovln_types.h"
 #include "core/openpak/async_worker.h"
 #include "core/openpak/baas.h"
+#include "core/openpak/platform.h"
 #include "core/openpak/presence_state.h"
+#include "core/openpak/push.h"
 #include "core/openpak/session.h"
 
 namespace Service::Friend {
@@ -684,19 +689,39 @@ private:
         rb.PushRaw<OpenPak::Friends::Url>(out);
     }
 
+    // [Eden Harbor] 10110 GetFriendProfileImage: the friend's JPEG, from Harbor's picture cache
+    // (friend_pictures). The overlayDisp pop-ups need it: an invitation notification (ovln 7004)
+    // is dropped when this answers nothing ("no picture, no pop-up"). Answered from the cache
+    // only; a miss starts the fetch for the next call (the push consumer prefetches it first).
     void GetFriendProfileImage(HLERequestContext& ctx) {
         IPC::RequestParser rp{ctx};
         [[maybe_unused]] const auto uuid = rp.PopRaw<Common::UUID>();
-        [[maybe_unused]] const auto friend_id = rp.Pop<u64>();
+        const auto friend_id = rp.Pop<u64>();
 
-        // The populated friend cache (Baas::Friend) carries only a thumbnail URL, not the JPEG
-        // bytes this command returns; the OpenPak cache that would hold them
-        // (FriendsCache::Entry::image) is never populated in this port. Answer cleanly with none.
-        LOG_DEBUG(Service_Friend, "called -> 0 bytes (no friend image cache)");
+        u32 size = 0;
+        if (OpenPak::Session::Enabled() && ctx.CanWriteBuffer()) {
+            const std::string url = Service::Friend::Pictures::UrlOf(friend_id);
+            if (url.empty()) {
+                LOG_DEBUG(Service_Friend, "no picture for that friend");
+            } else {
+                const auto image = Service::Friend::Pictures::Cached(url);
+                if (!image) {
+                    Service::Friend::Pictures::FetchInBackground(url);
+                    LOG_DEBUG(Service_Friend, "picture not fetched yet");
+                } else if (image->size() > ctx.GetWriteBufferSize()) {
+                    LOG_WARNING(Service_Friend, "a picture of 0x{:x} bytes does not fit 0x{:x}",
+                                image->size(), ctx.GetWriteBufferSize());
+                } else {
+                    ctx.WriteBuffer(image->data(), image->size());
+                    size = static_cast<u32>(image->size());
+                }
+            }
+        }
 
+        LOG_DEBUG(Service_Friend, "called -> {} bytes", size);
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
-        rb.Push<u32>(0);
+        rb.Push<u32>(size);
     }
 
     void GetFriendProfileImageWithImageSize(HLERequestContext& ctx) {
@@ -1346,6 +1371,114 @@ public:
     }
 };
 
+// ------------------------------------------------------------------------------------------------
+// [Eden Harbor] Friends push consumer -> ovln overlay notifications (Harbor's FriendsPush +
+// FriendsSession::SendOverlay). Without this a `friend_invitation_received` push only refreshed
+// caches and the receiver saw nothing: Harbor's overlayDisp shows the 7004 pop-up.
+// ------------------------------------------------------------------------------------------------
+namespace {
+
+constexpr u32 kOverlayTagFriendInvitation = 7004;
+// Harbor's friends sender: queue 16, option 1 (append).
+constexpr u32 kOverlayQueueLength = 16;
+constexpr u64 kOverlaySendOption = 1;
+
+bool JsonHex(const OpenPak::Baas::Json& object, const char* key, u64& out) {
+    const auto it = object.find(key);
+    return it != object.end() && OpenPak::Baas::TryHex(*it, out);
+}
+
+/// Blocking, on the OpenPak worker: the picture 10110 will be asked for, looked up first when
+/// nobody has the user cached. overlayDisp drops the pop-up when friend:v 10110 has none.
+void PrefetchFriendPicture(u64 id) {
+    std::string url = Service::Friend::Pictures::UrlOf(id);
+    if (url.empty()) {
+        OpenPak::Baas::WarmUsers({id});
+        url = Service::Friend::Pictures::UrlOf(id);
+    }
+    if (url.empty() || !Service::Friend::Pictures::Fetch(url)) {
+        LOG_DEBUG(Service_Friend, "friends: no picture for an overlay notification");
+    }
+}
+
+/// 7004: Uid, u64 invitation id, u64 group id, u64 sender id, u64 application id, s64 created_at.
+void SendInvitationOverlay(const Common::UUID& user, u64 invitation_id, u64 group_id,
+                           u64 sender_id, u64 application_id, s64 created_at) {
+    std::array<u8, 0x38> payload{};
+    std::memcpy(payload.data(), user.uuid.data(), user.uuid.size());
+    std::memcpy(payload.data() + 0x10, &invitation_id, sizeof(invitation_id));
+    std::memcpy(payload.data() + 0x18, &group_id, sizeof(group_id));
+    std::memcpy(payload.data() + 0x20, &sender_id, sizeof(sender_id));
+    std::memcpy(payload.data() + 0x28, &application_id, sizeof(application_id));
+    std::memcpy(payload.data() + 0x30, &created_at, sizeof(created_at));
+
+    const auto message = Service::PSC::MakeNotification(kOverlayTagFriendInvitation, payload);
+    auto& agent = Service::PSC::GetOvlnAgent();
+    Service::PSC::SourceName name{};
+    constexpr std::string_view source = "overlay";
+    std::copy(source.begin(), source.end(), name.name.begin());
+
+    std::shared_ptr<Service::PSC::OvlnAgent::SenderState> sender;
+    Service::PSC::OvlnStatus status = agent.OpenSender(name, kOverlayQueueLength, sender);
+    if (status == Service::PSC::OvlnStatus::Success) {
+        status = agent.Send(*sender, kOverlaySendOption, message, 0);
+    }
+    LOG_INFO(Service_Friend, "friends: overlay notification 7004 sent (invitation) -> {}",
+             status == Service::PSC::OvlnStatus::Success ? "ok" : "failed");
+}
+
+void OnFriendsPush(const std::string& kind, const std::string& body) {
+    if (kind != "friend_invitation_received") {
+        return;
+    }
+    const auto root = OpenPak::Baas::Json::parse(body, nullptr, false);
+    if (!root.is_object()) {
+        LOG_DEBUG(Service_Friend, "friends: invitation push dropped (not JSON)");
+        return;
+    }
+    const auto invitation = root.find("invitation");
+    if (invitation == root.end() || !invitation->is_object()) {
+        LOG_DEBUG(Service_Friend, "friends: invitation push dropped (no invitation)");
+        return;
+    }
+    const auto id = invitation->find("id");
+    const auto group = invitation->find("invitation_group_id");
+    const auto created = root.find("created_at");
+    u64 sender_id = 0;
+    u64 application_id = 0;
+    if (id == invitation->end() || !id->is_number_unsigned() || group == invitation->end() ||
+        !group->is_number_unsigned() || created == root.end() || !created->is_number_integer() ||
+        !JsonHex(*invitation, "sender_id", sender_id) ||
+        !JsonHex(*invitation, "application_id", application_id)) {
+        LOG_WARNING(Service_Friend, "friends: invitation push dropped (a field is missing)");
+        return;
+    }
+    const u64 invitation_id = id->get<u64>();
+    const u64 group_id = group->get<u64>();
+    const s64 created_at = created->get<s64>();
+
+    const std::string profile = OpenPak::Platform::ProfileId();
+    if (profile.empty()) {
+        return;
+    }
+    const Common::UUID user{profile};
+    if (user.IsInvalid()) {
+        return;
+    }
+
+    LOG_INFO(Service_Friend,
+             "friends: invitation push id={} group={} sender={:016x} app={:016x} created={}",
+             invitation_id, group_id, sender_id, application_id, created_at);
+    OpenPak::Baas::RunInBackground(
+        [user, invitation_id, group_id, sender_id, application_id, created_at] {
+            PrefetchFriendPicture(sender_id);
+            SendInvitationOverlay(user, invitation_id, group_id, sender_id, application_id,
+                                  created_at);
+        });
+}
+
+} // namespace
+
 void LoopProcess(Core::System& system) {
     auto server_manager = std::make_unique<ServerManager>(system);
     auto module = std::make_shared<Module>();
@@ -1359,6 +1492,7 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("friend:u", std::make_shared<Friend>(module, system, "friend:u"));
     server_manager->RegisterNamedService("friend:v", std::make_shared<Friend>(module, system, "friend:v"));
 
+    OpenPak::Push::SetHook("friends", OnFriendsPush);
     ServerManager::RunServer(std::move(server_manager));
 }
 
