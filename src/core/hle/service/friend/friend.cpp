@@ -286,9 +286,12 @@ private:
     }
 
     void Cancel(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_Friend, "(STUBBED) called.");
+        LOG_DEBUG(Service_Friend, "called");
 
-        // TODO (jarrodnorwell)
+        // [Eden Harbor] Harbor upstream: a sync already in flight cannot be stopped, but a guest
+        // that cancels must not be left waiting on the completion event for work it gave up on.
+        // (Was an empty stub that left the event alone.)
+        completion_event->GetReadableEvent().Signal(system.Kernel());
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -509,6 +512,26 @@ private:
                  "group={:016X} match={}",
                  v2 ? "V2" : "V1", uuid.RawString(), friend_ids.size(), application_id,
                  acd_index, presence_group_id, application_id_match);
+        // [Eden Harbor] diagnostic: what the guest really passed (receiver ids, buffer sizes, raw
+        // inline data payload up to 0x40 bytes; more if ApplicationInfo sits elsewhere).
+        {
+            std::string ids;
+            for (const u64 id : friend_ids) {
+                ids += fmt::format("{:016x} ", id);
+            }
+            std::string raw_hex;
+            for (size_t i = 0; i < 0x40; ++i) {
+                raw_hex += fmt::format("{:02x}", raw[i]);
+                if (i % 8 == 7) {
+                    raw_hex += ' ';
+                }
+            }
+            LOG_INFO(Service_Friend,
+                     "[OpenPak] SendFriendInvitation{} raw: ids=[{}] desc_bytes={} data_bytes={} "
+                     "raw0x40={}",
+                     v2 ? "V2" : "V1", ids, description_bytes.size(), application_data.size(),
+                     raw_hex);
+        }
 
         if (friend_ids.empty() || friend_ids.size() > OpenPak::Friends::kMaxReceivers ||
             application_data.size() > OpenPak::Friends::kApplicationDataSize) {
