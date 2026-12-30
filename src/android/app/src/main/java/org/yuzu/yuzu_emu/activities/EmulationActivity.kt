@@ -861,6 +861,9 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         @Volatile
         private var processSessionGame: Game? = null
 
+        /** [Eden Harbor] The game of the running emulation session, if any (invite notifier). */
+        fun currentSessionGame(): Game? = processSessionGame
+
         fun stopForegroundService(activity: Activity) {
             val startIntent = Intent(activity, ForegroundService::class.java)
             startIntent.action = ForegroundService.ACTION_STOP

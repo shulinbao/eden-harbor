@@ -265,9 +265,10 @@ void AppletManager::SetWindowSystem(WindowSystem* window_system) {
 
     m_cv.wait(lk, [&] { return m_pending_process != nullptr; });
 
-    // [Eden Harbor] Harbor starts the firmware overlayDisp applet for the HOME session even
-    // with enable_overlay=false: it is what shows friends' pop-ups (ovln 7004 invitations).
-    if (m_window_system->GetOverlayDisplayApplet() == nullptr) {
+    // [Eden Harbor] Back to the upstream gate: invitations now go to an Android notification,
+    // so the always-on firmware overlay applet is no longer needed (and it coincided with a
+    // SIGSEGV in AM WindowSystem::Update -> KProcess::SetActivity when MyPage exited).
+    if (Settings::values.enable_overlay && m_window_system->GetOverlayDisplayApplet() == nullptr) {
         if (auto overlay_process = CreateProcess(m_system, static_cast<u64>(AppletProgramId::OverlayDisplay), 0, 0)) {
             auto overlay_applet = std::make_shared<Applet>(m_system, std::move(overlay_process), false);
             overlay_applet->program_id = static_cast<u64>(AppletProgramId::OverlayDisplay);
