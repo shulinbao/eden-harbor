@@ -25,6 +25,7 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/server_manager.h"
+#include "core/openpak/async_worker.h"
 #include "core/openpak/baas.h"
 #include "core/openpak/presence_state.h"
 #include "core/openpak/session.h"
@@ -240,9 +241,24 @@ public:
         RegisterHandlers(functions);
 
         completion_event = service_context.CreateEvent("IFriendService:CompletionEvent");
+
+        // [Eden Harbor] Harbor parity (FriendService::FriendService, friend_service.cpp): the
+        // friends module creates this event NOT signalled. The guest's nn::friends AsyncContext
+        // asks "has my call finished" by polling this event and nothing else, while the call runs
+        // on a worker thread it has only just started. An event that is already signalled answers
+        // yes before that thread has run, and the applet reads AsyncContextInternal::m_Result's
+        // initial value 0xe79 = 2121-0007 (invite "send" showed exactly that 9 ms after the call,
+        // 1.7 s before the POST finished). Work that ends on a worker thread raises it through the
+        // session's signalling thread. (Was: GetCompletionEvent signalled the event on every call.)
+        worker = std::make_shared<OpenPak::AsyncWorker>(system, "friend:OpenPak");
+        completion = worker->MakeHostEvent(completion_event);
     }
 
     ~IFriendService() override {
+        // Harbor: the module signals the event as the session goes, which is what completes a
+        // call that needed no work; a sync still running finds the event detached.
+        completion->Detach();
+        completion_event->Signal(system.Kernel());
         service_context.CloseEvent(completion_event);
     }
 
@@ -280,8 +296,11 @@ private:
 
         auto& readable_event = completion_event->GetReadableEvent();
 
+        // [Eden Harbor] Do NOT signal here: the event starts unsignalled (see ctor) and is
+        // signalled by the work that finishes (SendFriendInvitation raises it from the OpenPak
+        // worker; Cancel/Done and ~IFriendService signal it too).
         IPC::ResponseBuilder rb{ctx, 2, 1};
-        rb.Push(readable_event.Signal(system.Kernel()));
+        rb.Push(ResultSuccess);
         rb.PushCopyObjects(ctx, readable_event);
     }
 
@@ -543,17 +562,22 @@ private:
             for (const u64 id : friend_ids) {
                 receivers.push_back(fmt::format("{:016x}", id));
             }
+            // [Eden Harbor] Harbor's Await(): clear the completion event while the work runs and
+            // raise it when it ends. The guest's nn::friends AsyncContext polls this event to
+            // learn that the call is done (and only then reads the result).
+            completion_event->Clear(system.Kernel());
             // Fire and forget: the POST is a network call and this is the game's thread.
             OpenPak::Baas::RunInBackground(
                 [receivers = std::move(receivers), application_id, acd_index,
                  presence_group_id,
                  data = std::vector<u8>(application_data.begin(), application_data.end()),
                  messages = OpenPak::Friends::InvitationMessages(description),
-                 application_id_match] {
+                 application_id_match, done = completion] {
                     const int status = OpenPak::Baas::SendInvitation(
                         receivers, application_id, acd_index, presence_group_id, data, messages,
                         application_id_match);
                     LOG_INFO(Service_Friend, "[OpenPak] SendFriendInvitation POST -> {}", status);
+                    done->Raise();
                 });
         }
 
@@ -982,6 +1006,8 @@ private:
     KernelHelpers::ServiceContext service_context;
 
     Kernel::KEvent* completion_event;
+    std::shared_ptr<OpenPak::AsyncWorker> worker;
+    std::shared_ptr<OpenPak::HostEvent> completion;
 };
 
 class INotificationService final : public ServiceFramework<INotificationService> {
