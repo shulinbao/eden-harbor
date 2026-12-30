@@ -9,6 +9,7 @@
 #include <optional>
 #include <queue>
 #include <string>
+#include <type_traits>
 #include <vector>
 #include "common/logging.h"
 #include "common/nextendo_nat.h"
@@ -150,10 +151,10 @@ public:
             {20103, nullptr, "SyncFriendList"},
             {20104, &IFriendService::RequestSyncFriendList, "RequestSyncFriendList"},
             {20105, &IFriendService::GetFriendListForViewer, "GetFriendListForViewerV1"},
-            {20106, nullptr, "UpdateFriendInfoForViewerV1"},
+            {20106, &IFriendService::UpdateFriendInfoForViewer, "UpdateFriendInfoForViewerV1"},
             {20107, nullptr, "GetFriendDetailedInfoV2"}, // 20.0.0+
-            {20108, &IFriendService::GetFriendListForViewer, "GetFriendListForViewerV2"}, // 22.0.0+
-            {20109, nullptr, "UpdateFriendInfoForViewerV2"}, // 22.0.0+
+            {20108, &IFriendService::GetFriendListForViewerV2, "GetFriendListForViewerV2"}, // 22.0.0+
+            {20109, &IFriendService::UpdateFriendInfoForViewerV2, "UpdateFriendInfoForViewerV2"}, // 22.0.0+
             {20110, nullptr, "LoadFriendSettingV1"},
             {20111, nullptr, "LoadFriendSettingV2"}, // 22.0.0+
             {20200, &IFriendService::GetReceivedFriendRequestCount, "GetReceivedFriendRequestCount"},
@@ -626,12 +627,125 @@ private:
         rb.Push(ResultSuccess);
     }
 
-    void GetFriendListForViewer(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_Friend, "(STUBBED) called");
+    // [Eden Harbor] The MyPage invite / friend-list applet reads the friend list through cmd 20105
+    // (V1, FriendForViewerImpl) and 20108 (V2, FriendForViewerImplV2). Both used to be a stub that
+    // answered 0 entries, so the invite page opened (after the IDisplayController fix) but showed
+    // nobody. Build the viewer records from the same server friend cache GetFriendList reads.
+    template <typename Record>
+    void GetFriendListForViewerImpl(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto offset = rp.Pop<s32>();
+        rp.Skip(1, false);
+        const auto uuid = rp.PopRaw<Common::UUID>();
+        const auto filter = rp.PopRaw<OpenPak::Friends::SizedFriendFilter>();
 
+        u32 count = 0;
+        if (OpenPak::Session::Enabled() && ctx.CanWriteBuffer()) {
+            const auto friends = OpenPak::Baas::Friends();
+            const u64 own_group =
+                OpenPak::Friends::PresenceState::Instance().OwnPresenceGroupId();
+            const auto matched = OpenPak::Friends::Filtered(
+                *friends, filter, static_cast<int>(offset), own_group);
+            const OpenPak::Friends::Uid user_id = ToOpenPakUid(uuid);
+            const std::size_t capacity = ctx.GetWriteBufferNumElements<Record>();
+            std::vector<Record> list;
+            list.reserve((std::min)(matched.size(), capacity));
+            for (const auto& friend_ : matched) {
+                if (list.size() >= capacity) {
+                    break;
+                }
+                if constexpr (std::is_same_v<Record, OpenPak::Friends::FriendForViewerImplV2>) {
+                    list.push_back(
+                        OpenPak::Friends::ToFriendForViewerImplV2(friend_, user_id, own_group));
+                } else {
+                    list.push_back(
+                        OpenPak::Friends::ToFriendForViewerImpl(friend_, user_id, own_group));
+                }
+            }
+            if (!list.empty()) {
+                ctx.WriteBuffer(list);
+            }
+            count = static_cast<u32>(list.size());
+        }
+
+        LOG_INFO(Service_Friend,
+                 "[OpenPak] GetFriendListForViewer offset={} uuid=0x{} -> {} entries", offset,
+                 uuid.RawString(), count);
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
-        rb.Push<u32>(0);
+        rb.Push<u32>(count);
+    }
+
+    // [Eden Harbor] UpdateFriendInfoForViewer V1 (20106) / V2 (20109): resolve the friend ids the
+    // viewer page asks about into FriendForViewerImpl(V2) records from the same cache. Mirrors
+    // UpdateFriendInfo, but leaves a missing id as a zero (is_valid=0) record.
+    template <typename Record>
+    void UpdateFriendInfoForViewerImpl(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+        constexpr std::size_t MaxRequestedIds = 300;
+        std::vector<u64> requested_ids;
+        if (ctx.CanReadBuffer(0)) {
+            const auto raw = ctx.ReadBuffer(0);
+            const auto id_count = std::min(raw.size() / sizeof(u64), MaxRequestedIds);
+            requested_ids.resize(id_count);
+            if (id_count > 0) {
+                std::memcpy(requested_ids.data(), raw.data(), id_count * sizeof(u64));
+            }
+        }
+
+        std::size_t resolved = 0;
+        if (OpenPak::Session::Enabled() && ctx.CanWriteBuffer()) {
+            const auto friends = OpenPak::Baas::Friends();
+            const OpenPak::Friends::Uid user_id = ToOpenPakUid(uuid);
+            const u64 own_group =
+                OpenPak::Friends::PresenceState::Instance().OwnPresenceGroupId();
+            const auto capacity = std::min(ctx.GetWriteBufferNumElements<Record>(), MaxRequestedIds);
+            const auto out_count = std::min(requested_ids.size(), capacity);
+            std::vector<Record> info(out_count);
+            for (std::size_t i = 0; i < out_count; ++i) {
+                const auto wanted = requested_ids[i];
+                const auto it = std::find_if(friends->begin(), friends->end(),
+                                             [wanted](const OpenPak::Baas::Friend& friend_) {
+                                                 return friend_.id == wanted;
+                                             });
+                if (it != friends->end()) {
+                    if constexpr (std::is_same_v<Record, OpenPak::Friends::FriendForViewerImplV2>) {
+                        info[i] = OpenPak::Friends::ToFriendForViewerImplV2(*it, user_id, own_group);
+                    } else {
+                        info[i] = OpenPak::Friends::ToFriendForViewerImpl(*it, user_id, own_group);
+                    }
+                    ++resolved;
+                } else {
+                    info[i] = Record{};
+                }
+            }
+            if (!info.empty()) {
+                ctx.WriteBuffer(info);
+            }
+        }
+
+        LOG_INFO(Service_Friend,
+                 "[OpenPak] UpdateFriendInfoForViewer uuid=0x{} requested={} -> {} resolved",
+                 uuid.RawString(), requested_ids.size(), resolved);
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void UpdateFriendInfoForViewer(HLERequestContext& ctx) {
+        UpdateFriendInfoForViewerImpl<OpenPak::Friends::FriendForViewerImpl>(ctx);
+    }
+
+    void UpdateFriendInfoForViewerV2(HLERequestContext& ctx) {
+        UpdateFriendInfoForViewerImpl<OpenPak::Friends::FriendForViewerImplV2>(ctx);
+    }
+
+    void GetFriendListForViewer(HLERequestContext& ctx) {
+        GetFriendListForViewerImpl<OpenPak::Friends::FriendForViewerImpl>(ctx);
+    }
+
+    void GetFriendListForViewerV2(HLERequestContext& ctx) {
+        GetFriendListForViewerImpl<OpenPak::Friends::FriendForViewerImplV2>(ctx);
     }
 
     void GetReceivedFriendRequestCount(HLERequestContext& ctx) {
