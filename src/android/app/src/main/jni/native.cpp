@@ -1861,33 +1861,56 @@ jint Java_org_yuzu_yuzu_1emu_NativeLibrary_loadAmiibo(JNIEnv* env, jobject jobj,
 }
 
 namespace {
+jclass g_invitation_notifier_class = nullptr;
+jmethodID g_invitation_notifier_method = nullptr;
+
+/// Cache the Kotlin notifier from the Java thread that runs initJvm: FindClass on a native worker
+/// thread would use the system class loader and never see the app's own classes.
+void InitInvitationNotifierJni(JNIEnv* env) {
+    jclass local = env->FindClass("org/yuzu/yuzu_emu/harbor/InvitationNotifier");
+    if (local == nullptr) {
+        env->ExceptionClear();
+        LOG_WARNING(Frontend, "[Eden Harbor] InvitationNotifier class not found");
+        return;
+    }
+    g_invitation_notifier_class = static_cast<jclass>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    g_invitation_notifier_method = env->GetStaticMethodID(
+        g_invitation_notifier_class, "notifyInvitation",
+        "(Ljava/lang/String;Ljava/lang/String;J)V");
+    if (g_invitation_notifier_method == nullptr) {
+        env->ExceptionClear();
+        LOG_WARNING(Frontend, "[Eden Harbor] InvitationNotifier.notifyInvitation not found");
+    } else {
+        LOG_INFO(Frontend, "[Eden Harbor] InvitationNotifier ready");
+    }
+}
+
 /// [Eden Harbor] C++ -> Kotlin: an invitation arrived through the OpenPak push; let Android post
 /// its notification (tap -> the game). Called on the OpenPak worker thread.
 void InvitationNotifierJni(const std::string& sender, const std::string& title_id,
                            std::uint64_t invitation_id) {
+    if (g_invitation_notifier_class == nullptr || g_invitation_notifier_method == nullptr) {
+        LOG_WARNING(Frontend,
+                    "[Eden Harbor] invitation notifier not initialised; notification skipped");
+        return;
+    }
     JNIEnv* env = Common::Android::GetEnvForThread();
     if (env == nullptr) {
+        LOG_WARNING(Frontend, "[Eden Harbor] invitation notifier: no JNIEnv for thread");
         return;
     }
-    jclass cls = env->FindClass("org/yuzu/yuzu_emu/harbor/InvitationNotifier");
-    if (cls == nullptr) {
+    jstring jtitle = env->NewStringUTF(title_id.c_str());
+    jstring jsender = env->NewStringUTF(sender.c_str());
+    env->CallStaticVoidMethod(g_invitation_notifier_class, g_invitation_notifier_method, jtitle,
+                              jsender, static_cast<jlong>(invitation_id));
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
         env->ExceptionClear();
-        return;
+        LOG_WARNING(Frontend, "[Eden Harbor] invitation notifier threw (see logcat)");
     }
-    jmethodID method = env->GetStaticMethodID(cls, "notifyInvitation",
-                                              "(Ljava/lang/String;Ljava/lang/String;J)V");
-    if (method != nullptr) {
-        jstring jtitle = env->NewStringUTF(title_id.c_str());
-        jstring jsender = env->NewStringUTF(sender.c_str());
-        env->CallStaticVoidMethod(cls, method, jtitle, jsender,
-                                  static_cast<jlong>(invitation_id));
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-        }
-        env->DeleteLocalRef(jtitle);
-        env->DeleteLocalRef(jsender);
-    }
-    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(jtitle);
+    env->DeleteLocalRef(jsender);
 }
 } // namespace
 
@@ -1901,6 +1924,7 @@ Java_org_yuzu_yuzu_1emu_NativeLibrary_initJvm(JNIEnv *env, jclass clazz) {
     Common::Android::Initialize(vm, env);
     Common::Android::SoftwareKeyboard::InitJNI(env);
     Common::Android::WebBrowser::InitJNI(env);
+    InitInvitationNotifierJni(env);
     Service::Friend::SetInvitationNotifier(InvitationNotifierJni);
 }
 
@@ -1910,6 +1934,11 @@ extern "C" void JNI_OnUnload(JavaVM* vm, [[maybe_unused]] void* reserved) {
         return;
     }
 
+    if (g_invitation_notifier_class != nullptr) {
+        env->DeleteGlobalRef(g_invitation_notifier_class);
+        g_invitation_notifier_class = nullptr;
+        g_invitation_notifier_method = nullptr;
+    }
     Common::Android::Shutdown(env);
     Common::Android::SoftwareKeyboard::CleanupJNI(env);
     Common::Android::WebBrowser::CleanupJNI(env);
