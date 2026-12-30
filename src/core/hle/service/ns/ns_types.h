@@ -26,6 +26,22 @@ enum class ApplicationControlSource : u8 {
     StorageOnly = 2,
 };
 
+/// The input of IReadOnlyApplicationControlDataInterface 20 (unknown contract, 21.0.0+): the
+/// input of 19 (source, two flags, an option, the application id) and a trailing u32. Same
+/// layout as Harbor upstream (ns_types.h).
+struct GetApplicationControlData4Input {
+    ApplicationControlSource control_source;
+    u8 flag1;
+    u8 flag2;
+    INSERT_PADDING_BYTES_NOINIT(1);
+    u32 option;
+    u64 application_id;
+    u32 extra;
+    INSERT_PADDING_BYTES_NOINIT(4);
+};
+static_assert(sizeof(GetApplicationControlData4Input) == 0x18,
+              "GetApplicationControlData4Input has incorrect size.");
+
 enum class BackgroundNetworkUpdateState : u8 {
     None,
     InProgress,

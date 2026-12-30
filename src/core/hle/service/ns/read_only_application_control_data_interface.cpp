@@ -142,6 +142,7 @@ IReadOnlyApplicationControlDataInterface::IReadOnlyApplicationControlDataInterfa
         {10, &IReadOnlyApplicationControlDataInterface::ListApplicationIcon, "ListApplicationIcon"},
         {13, &IReadOnlyApplicationControlDataInterface::ListApplicationTitle, "ListApplicationTitle"},
         {19, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>, "GetApplicationControlData"},
+        {20, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData4>, "GetApplicationControlData4"}, // 21.0.0+
         {23, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>, "GetApplicationControlData"}, //23.0.0+
     };
     // clang-format on
@@ -380,6 +381,23 @@ void IReadOnlyApplicationControlDataInterface::ListApplicationTitle(HLERequestCo
     rb.Push(ResultSuccess);
     rb.PushCopyObjects(ctx, async_value->ReadableEvent());
     rb.PushIpcInterface(ctx, std::move(async_value));
+}
+
+Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData4(
+    OutBuffer<BufferAttr_HipcMapAlias> out_buffer, Out<u32> out_flags_a, Out<u32> out_flags_b,
+    Out<u32> out_actual_size, GetApplicationControlData4Input input) {
+    // [Eden Harbor] Ported from Harbor upstream: unnamed command (21.0.0+), called by MyPage /
+    // overlayDisp with the input of 19 plus a trailing u32 (seen as 1). Answered as 19. Without
+    // this handler MyPage asserted here (unimplemented cmd 20), then fell back to
+    // IApplicationManagerInterface 412 and the invitation send ended with 2121-0007.
+    LOG_WARNING(Service_NS,
+                "unknown contract: IReadOnlyApplicationControlDataInterface 20 for {:016X} "
+                "(source {}, flags {}/{}, extra {:#x}); answered as 19",
+                input.application_id, static_cast<int>(input.control_source), input.flag1,
+                input.flag2, input.extra);
+    R_RETURN(GetApplicationControlData3(out_buffer, out_flags_a, out_flags_b, out_actual_size,
+                                        input.control_source, input.flag1, input.flag2,
+                                        input.application_id));
 }
 
 Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData3(OutBuffer<BufferAttr_HipcMapAlias> out_buffer, Out<u32> out_flags_a, Out<u32> out_flags_b, Out<u32> out_actual_size, ApplicationControlSource application_control_source, u8 flag1, u8 flag2, u64 application_id) {
