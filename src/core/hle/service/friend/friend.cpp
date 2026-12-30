@@ -144,7 +144,7 @@ public:
             {10700, &IFriendService::GetPlayHistoryRegistrationKey, "GetPlayHistoryRegistrationKey"},
             {10701, nullptr, "GetPlayHistoryRegistrationKeyWithNetworkServiceAccountId"},
             {10702, &IFriendService::AddPlayHistory, "AddPlayHistory"},
-            {11000, nullptr, "GetProfileImageUrl"},
+            {11000, &IFriendService::GetProfileImageUrl, "GetProfileImageUrl"},
             {11001, nullptr, "GetProfileImageUrlV2"}, // 18.0.0+
             {20100, &IFriendService::GetFriendCount, "GetFriendCount"},
             {20101, &IFriendService::GetNewlyFriendCount, "GetNewlyFriendCount"},
@@ -563,6 +563,30 @@ private:
                  uuid.RawString(), friend_id, found ? "found" : "missing");
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
+    }
+
+    // [Eden Harbor] 11000 GetProfileImageUrl — MyPage asks for the sized URL of a friend's
+    // thumbnail (it also asks for 128 in the friend-code search dialog; a 256 URL on /1/ or /2/
+    // is the URL as it is, anything else gets ?width=N&height=N). Was nullptr, which asserted on
+    // every friend page open; ported from Harbor upstream (ProfileImageUrl helper).
+    void GetProfileImageUrl(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto url = rp.PopRaw<OpenPak::Friends::Url>();
+        const auto size = rp.Pop<s32>();
+
+        OpenPak::Friends::Url out{};
+        const std::string in(url.path, ::strnlen(url.path, sizeof(url.path)));
+        const std::string sized = OpenPak::Friends::ProfileImageUrl(in, size);
+        if (sized.size() < sizeof(out.path)) {
+            std::memcpy(out.path, sized.data(), sized.size());
+        } else {
+            out = url;
+        }
+        LOG_DEBUG(Service_Friend, "[OpenPak] GetProfileImageUrl size={} in='{}' -> '{}'", size,
+                  in, std::string(out.path, ::strnlen(out.path, sizeof(out.path))));
+        IPC::ResponseBuilder rb{ctx, 42};
+        rb.Push(ResultSuccess);
+        rb.PushRaw<OpenPak::Friends::Url>(out);
     }
 
     void GetFriendProfileImage(HLERequestContext& ctx) {
