@@ -184,10 +184,10 @@ public:
             {20802, &IFriendService::LoadUserSetting, "LoadUserSettingV2"}, // 19.0.0+
             {20900, &IFriendService::RequestListSummaryOverlayNotification, "RequestListSummaryOverlayNotification"},
             {21000, nullptr, "GetExternalApplicationCatalog"},
-            {22000, nullptr, "GetReceivedFriendInvitationListV1"},
-            {22001, nullptr, "GetReceivedFriendInvitationDetailedInfoV1"},
-            {22002, nullptr, "GetReceivedFriendInvitationListV2"}, // 19.0.0+
-            {22003, nullptr, "GetReceivedFriendInvitationDetailedInfoV2"}, // 19.0.0+
+            {22000, &IFriendService::GetReceivedFriendInvitationList, "GetReceivedFriendInvitationListV1"},
+            {22001, &IFriendService::GetReceivedFriendInvitationDetailedInfo, "GetReceivedFriendInvitationDetailedInfoV1"},
+            {22002, &IFriendService::GetReceivedFriendInvitationListV2, "GetReceivedFriendInvitationListV2"}, // 19.0.0+
+            {22003, &IFriendService::GetReceivedFriendInvitationDetailedInfoV2, "GetReceivedFriendInvitationDetailedInfoV2"}, // 19.0.0+
             {22010, &IFriendService::GetReceivedFriendInvitationCountCache, "GetReceivedFriendInvitationCountCache"},
             {30100, nullptr, "DropFriendNewlyFlags"},
             {30101, nullptr, "DeleteFriend"},
@@ -229,8 +229,8 @@ public:
             {30830, nullptr, "ClearPlayLog"},
             {30900, &IFriendService::SendFriendInvitation, "SendFriendInvitationV1"},
             {30901, &IFriendService::SendFriendInvitationV2, "SendFriendInvitationV2"}, // 19.0.0+
-            {30910, nullptr, "ReadFriendInvitation"},
-            {30911, nullptr, "ReadAllFriendInvitations"},
+            {30910, &IFriendService::ReadFriendInvitation, "ReadFriendInvitation"},
+            {30911, &IFriendService::ReadAllFriendInvitations, "ReadAllFriendInvitations"},
             {31000, nullptr, "OpenUser"}, // 19.0.0+
             {40100, nullptr, "DeleteFriendListCache"},
             {40400, nullptr, "DeleteBlockedUserListCache"},
@@ -579,6 +579,54 @@ private:
                     LOG_INFO(Service_Friend, "[OpenPak] SendFriendInvitation POST -> {}", status);
                     done->Raise();
                 });
+        }
+
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    // [Eden Harbor] 30910 / 30911 ReadFriendInvitation / ReadAllFriendInvitations: mark the
+    // given Five inbox invitations (or all, for an empty list) read. Fire and forget: the PATCH
+    // is a network call on the guest's thread; the inbox is re-read afterwards so 22010 counts
+    // the remaining unread ones.
+    void ReadFriendInvitation(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+
+        std::vector<u64> ids;
+        if (ctx.CanReadBuffer(0)) {
+            const auto raw = ctx.ReadBuffer(0);
+            const std::size_t count = std::min(raw.size() / sizeof(u64), std::size_t{100});
+            ids.resize(count);
+            if (count > 0) {
+                std::memcpy(ids.data(), raw.data(), count * sizeof(u64));
+            }
+        }
+        LOG_DEBUG(Service_Friend, "called, uuid=0x{}, ids={}", uuid.RawString(), ids.size());
+
+        if (OpenPak::Session::Enabled()) {
+            OpenPak::Baas::RunInBackground([ids] {
+                const int status = OpenPak::Baas::ReadInvitations(ids);
+                LOG_INFO(Service_Friend, "[OpenPak] ReadFriendInvitation -> {}", status);
+                OpenPak::Baas::SyncInvitations();
+            });
+        }
+
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
+    }
+
+    void ReadAllFriendInvitations(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+        LOG_DEBUG(Service_Friend, "called, uuid=0x{}", uuid.RawString());
+
+        if (OpenPak::Session::Enabled()) {
+            OpenPak::Baas::RunInBackground([] {
+                const int status = OpenPak::Baas::ReadInvitations({});
+                LOG_INFO(Service_Friend, "[OpenPak] ReadAllFriendInvitations -> {}", status);
+                OpenPak::Baas::SyncInvitations();
+            });
         }
 
         IPC::ResponseBuilder rb{ctx, 2};
@@ -995,12 +1043,114 @@ private:
         rb.Push(ResultSuccess);
     }
 
-    void GetReceivedFriendInvitationCountCache(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_Friend, "(STUBBED) called, check in out");
+    // [Eden Harbor] 22000 / 22002 GetReceivedFriendInvitationList(V2) + 22001 / 22003
+    // GetReceivedFriendInvitationDetailedInfo(V2) + 22010 GetReceivedFriendInvitationCountCache.
+    // All four were nullptr / a stub returning 0, so a console that had been invited saw an
+    // empty invitation inbox (the sender's POST was fine: the receiver never exposed it).
+    // Ported from Harbor upstream: the waiting invitations are the Five inbox cache
+    // (OpenPak::Baas::Invitations(), read and unread both), the per-invitation group data is
+    // Baas::CachedInvitationGroup(). Read (30910/30911) marks them read on the server and
+    // re-reads the inbox so the badge count drops.
+    template <typename Record>
+    void GetReceivedFriendInvitationListImpl(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
 
+        u32 count = 0;
+        if (OpenPak::Session::Enabled() && ctx.CanWriteBuffer()) {
+            const auto invitations = OpenPak::Baas::Invitations();
+            const std::size_t capacity = ctx.GetWriteBufferNumElements<Record>();
+            std::vector<Record> list;
+            list.reserve((std::min)(invitations->size(), capacity));
+            for (const auto& invitation : *invitations) {
+                if (list.size() >= capacity) {
+                    break;
+                }
+                if constexpr (std::is_same_v<Record,
+                                             OpenPak::Friends::FriendInvitationForViewerImplV2>) {
+                    list.push_back(OpenPak::Friends::ToInvitationImplV2(invitation));
+                } else {
+                    list.push_back(OpenPak::Friends::ToInvitationImpl(invitation));
+                }
+            }
+            if (!list.empty()) {
+                ctx.WriteBuffer(list);
+            }
+            count = static_cast<u32>(list.size());
+        }
+
+        LOG_INFO(Service_Friend,
+                 "[OpenPak] GetReceivedFriendInvitationList uuid=0x{} -> {} entries",
+                 uuid.RawString(), count);
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
-        rb.Push(0);
+        rb.Push<u32>(count);
+    }
+
+    void GetReceivedFriendInvitationList(HLERequestContext& ctx) {
+        GetReceivedFriendInvitationListImpl<OpenPak::Friends::FriendInvitationForViewerImpl>(ctx);
+    }
+
+    void GetReceivedFriendInvitationListV2(HLERequestContext& ctx) {
+        GetReceivedFriendInvitationListImpl<OpenPak::Friends::FriendInvitationForViewerImplV2>(ctx);
+    }
+
+    template <typename Group>
+    void GetReceivedFriendInvitationDetailedInfoImpl(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+        const auto group_id = rp.Pop<u64>();
+
+        Group group{};
+        bool found = false;
+        if (OpenPak::Session::Enabled()) {
+            const auto cached = OpenPak::Baas::CachedInvitationGroup(group_id);
+            if (cached.has_value()) {
+                if constexpr (std::is_same_v<Group,
+                                             OpenPak::Friends::FriendInvitationGroupImplV2>) {
+                    group = OpenPak::Friends::ToInvitationGroupImplV2(*cached);
+                } else {
+                    group = OpenPak::Friends::ToInvitationGroupImpl(*cached);
+                }
+                found = true;
+            }
+        }
+        ctx.WriteBuffer(group);
+
+        LOG_INFO(Service_Friend,
+                 "[OpenPak] GetReceivedFriendInvitationDetailedInfo uuid=0x{} group={} -> {}",
+                 uuid.RawString(), group_id, found ? "found" : "not in cache");
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(found ? ResultSuccess : Result{ErrorModule::Friends, 2});
+    }
+
+    void GetReceivedFriendInvitationDetailedInfo(HLERequestContext& ctx) {
+        GetReceivedFriendInvitationDetailedInfoImpl<OpenPak::Friends::FriendInvitationGroupImpl>(
+            ctx);
+    }
+
+    void GetReceivedFriendInvitationDetailedInfoV2(HLERequestContext& ctx) {
+        GetReceivedFriendInvitationDetailedInfoImpl<OpenPak::Friends::FriendInvitationGroupImplV2>(
+            ctx);
+    }
+
+    void GetReceivedFriendInvitationCountCache(HLERequestContext& ctx) {
+        IPC::RequestParser rp{ctx};
+        const auto uuid = rp.PopRaw<Common::UUID>();
+
+        u32 count = 0;
+        if (OpenPak::Session::Enabled()) {
+            const auto invitations = OpenPak::Baas::Invitations();
+            count = static_cast<u32>(std::count_if(
+                invitations->begin(), invitations->end(),
+                [](const OpenPak::Baas::Invitation& one) { return !one.read; }));
+        }
+        LOG_DEBUG(Service_Friend,
+                  "[OpenPak] GetReceivedFriendInvitationCountCache uuid=0x{} -> {}",
+                  uuid.RawString(), count);
+        IPC::ResponseBuilder rb{ctx, 3};
+        rb.Push(ResultSuccess);
+        rb.Push<u32>(count);
     }
 
     KernelHelpers::ServiceContext service_context;
