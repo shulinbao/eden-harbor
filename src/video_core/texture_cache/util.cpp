@@ -722,6 +722,11 @@ u32 CalculateLevelStrideAlignment(const ImageInfo& info, u32 level) {
 }
 
 PixelFormat PixelFormatFromTIC(const TICEntry& config) noexcept {
+    if (static_cast<u32>(config.format.Value()) == 0) {
+        LOG_INFO(Common, "Invalid TIC (ImageViewInfo/PixelFormatFromTIC): format=0 addr={:#x} "
+                 "size={}x{} srgb={}",
+                 config.Address(), config.Width(), config.Height(), config.srgb_conversion);
+    }
     return PixelFormatFromTextureInfo(config.format, config.r_type, config.g_type, config.b_type,
                                       config.a_type, config.srgb_conversion);
 }

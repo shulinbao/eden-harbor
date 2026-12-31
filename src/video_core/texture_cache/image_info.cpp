@@ -29,6 +29,12 @@ constexpr u32 RescaleHeightThreshold = 288;
 constexpr u32 DownscaleHeightThreshold = 512;
 
 ImageInfo::ImageInfo(const TICEntry& config) noexcept {
+    // [Eden Harbor] Name the path that saw a zeroed (format=0) TIC so the log can tell the shader
+    // environment lookup apart from the texture cache's ImageInfo.
+    if (static_cast<u32>(config.format.Value()) == 0) {
+        LOG_INFO(Common, "Invalid TIC (ImageInfo): format=0 addr={:#x} size={}x{} srgb={}",
+                 config.Address(), config.Width(), config.Height(), config.srgb_conversion);
+    }
     forced_flushed = config.IsPitchLinear() && !Settings::values.use_reactive_flushing.GetValue();
     dma_downloaded = forced_flushed;
     format = PixelFormatFromTextureInfo(config.format, config.r_type, config.g_type, config.b_type,

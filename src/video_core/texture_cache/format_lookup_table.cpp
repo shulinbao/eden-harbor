@@ -277,8 +277,10 @@ PixelFormat PixelFormatFromTextureInfo(TextureFormat format, ComponentType red, 
     // plain RGBA8 (what this path already returned) and report it at info level instead of
     // asserting Critical once per occurrence.
     if (static_cast<u32>(format) == 0) {
-        LOG_INFO(Common, "Invalid TIC: texture format=0 (zeroed/unmapped descriptor) srgb={} "
-                  "components={{{} {} {} {}}}; using A8B8G8R8_UNORM",
+        // The callers log which path saw the zeroed TIC (with its address) at info level; this
+        // shared lookup only leaves a debug breadcrumb because it has no context to report.
+        LOG_DEBUG(Common, "Invalid TIC: texture format=0 srgb={} components={{{} {} {} {}}}; using "
+                  "A8B8G8R8_UNORM",
                   is_srgb, static_cast<int>(red), static_cast<int>(green), static_cast<int>(blue),
                   static_cast<int>(alpha));
         return PixelFormat::A8B8G8R8_UNORM;
