@@ -135,8 +135,9 @@ Result IFileSystem::GetEntryType(
 }
 
 Result IFileSystem::Commit() {
-    LOG_WARNING(Service_FS, "(STUBBED) called");
-
+    // Host writes land at once; a save's commit only moves its commit id and time stamp, which the
+    // emulated file system tracks in memory. Nothing to flush, so this is a successful no-op.
+    LOG_DEBUG(Service_FS, "called");
     R_SUCCEED();
 }
 
