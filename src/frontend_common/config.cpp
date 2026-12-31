@@ -275,7 +275,15 @@ void Config::ReadDataStorageValues() {
     using namespace Common::FS;
 
     const auto setPath = [this](const EdenPath& path, const char* setting) {
-        SetEdenPath(path, ReadStringSetting(std::string(setting)));
+        const auto configured_path = ReadStringSetting(std::string(setting));
+        // [Eden Harbor] Harbor parity: TAS is optional and Android setup does not create its
+        // directory. Materialize the configured output directory before validating it; an
+        // existing non-directory or an inaccessible location still reports an error.
+        if (path == EdenPath::TASDir && !configured_path.empty() &&
+            !Common::FS::Exists(configured_path)) {
+            void(CreateDirs(configured_path));
+        }
+        SetEdenPath(path, configured_path);
     };
 
     setPath(EdenPath::NANDDir, "nand_directory");
