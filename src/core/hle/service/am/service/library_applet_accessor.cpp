@@ -131,6 +131,10 @@ Result ILibraryAppletAccessor::RequestExit() {
 
 Result ILibraryAppletAccessor::Terminate() {
     LOG_DEBUG(Service_AM, "called");
+    {
+        std::scoped_lock lk{m_applet->lock};
+        m_applet->process_exiting = true;
+    }
     m_applet->process->Terminate();
     FrontendRequestExit();
     R_SUCCEED();

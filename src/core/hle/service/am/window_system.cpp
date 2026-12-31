@@ -408,6 +408,7 @@ bool WindowSystem::RestartAppletProcessLocked(Applet* applet) {
     applet->aruid.pid = applet->process->GetProcessId();
     applet->is_process_running = false;
     applet->is_completed = false;
+    applet->process_exiting = false;
 
     applet->hid_registration.RegisterCurrentProcess();
 
@@ -451,6 +452,7 @@ void WindowSystem::TerminateChildAppletsLocked(Applet* applet) {
     applet->lock.unlock();
     for (const auto& child_applet : child_applets) {
         std::scoped_lock lk{child_applet->lock};
+        child_applet->process_exiting = true;
         child_applet->process->Terminate();
         child_applet->terminate_result = AM::ResultLibraryAppletTerminated;
     }

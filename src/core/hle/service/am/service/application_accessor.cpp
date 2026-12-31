@@ -72,6 +72,7 @@ Result IApplicationAccessor::RequestExit() {
         m_applet->lifecycle_manager.RequestExit(system.Kernel());
         m_applet->UpdateSuspensionStateLocked(true);
     } else {
+        m_applet->process_exiting = true;
         m_applet->process->Terminate();
     }
 
@@ -80,6 +81,10 @@ Result IApplicationAccessor::RequestExit() {
 
 Result IApplicationAccessor::Terminate() {
     LOG_INFO(Service_AM, "called");
+    {
+        std::scoped_lock lk{m_applet->lock};
+        m_applet->process_exiting = true;
+    }
     m_applet->process->Terminate();
     R_SUCCEED();
 }

@@ -91,6 +91,10 @@ ISelfController::~ISelfController() {
 Result ISelfController::Exit() {
     LOG_DEBUG(Service_AM, "called");
 
+    {
+        std::scoped_lock lk{m_applet->lock};
+        m_applet->process_exiting = true;
+    }
     m_applet->process->Terminate();
 
     R_SUCCEED();
@@ -103,6 +107,7 @@ Result ISelfController::LockExit() {
 
     if (m_applet->lifecycle_manager.GetExitRequested()) {
         // With exit already requested, ignore and terminate immediately.
+        m_applet->process_exiting = true;
         m_applet->process->Terminate();
     } else {
         // Otherwise, set exit lock state.
@@ -122,6 +127,7 @@ Result ISelfController::UnlockExit() {
     system.SetExitLocked(false);
 
     if (m_applet->lifecycle_manager.GetExitRequested()) {
+        m_applet->process_exiting = true;
         m_applet->process->Terminate();
     }
 

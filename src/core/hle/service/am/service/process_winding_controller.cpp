@@ -130,6 +130,10 @@ Result IProcessWindingController::WindAndDoReserved() {
         LOG_WARNING(Service_AM, "called without a reserved applet to start");
     }
 
+    {
+        std::scoped_lock lk{m_applet->lock};
+        m_applet->process_exiting = true;
+    }
     m_applet->process->Terminate();
 
     R_SUCCEED();

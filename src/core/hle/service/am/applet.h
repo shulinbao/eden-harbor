@@ -45,6 +45,10 @@ struct Applet {
     std::unique_ptr<Process> process;
     std::optional<ProcessHolder> process_holder;
     bool is_process_running{};
+    // [Eden Harbor] Set under `lock` before the process is terminated (Harbor parity), so the
+    // window system never suspends/resumes a process the kernel is tearing down: KProcess::
+    // SetActivity on a dying process raced the kernel and crashed in KThread::EndWait (SIGSEGV).
+    bool process_exiting{};
 
     // Creation state
     AppletId applet_id{};
