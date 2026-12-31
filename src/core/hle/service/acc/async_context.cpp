@@ -27,7 +27,14 @@ IAsyncContext::IAsyncContext(Core::System& system_)
 }
 
 IAsyncContext::~IAsyncContext() {
-    service_context.CloseEvent(completion_event);
+    // [Eden Harbor] A context awaited by a worker (the OpenPak sign-in behind
+    // EnsureIdTokenCacheAsync) can be destroyed after the emulation was shut down. The kernel and
+    // its object list container are gone by then, so closing the event would lock a destroyed
+    // mutex (FORTIFY abort, seen as a SIGABRT on the core thread). Kernel shutdown already
+    // released the event; only close it while the system is still powered on.
+    if (system.IsPoweredOn()) {
+        service_context.CloseEvent(completion_event);
+    }
 }
 
 void IAsyncContext::GetSystemEvent(HLERequestContext& ctx) {
@@ -67,7 +74,11 @@ void IAsyncContext::GetResult(HLERequestContext& ctx) {
 
 void IAsyncContext::MarkComplete() {
     is_complete.store(true);
-    completion_event->Signal(system.Kernel());
+    // [Eden Harbor] A late sign-in callback can reach this after the emulation stopped; the kernel
+    // event is gone then, so do not signal it.
+    if (system.IsPoweredOn() && completion_event != nullptr) {
+        completion_event->Signal(system.Kernel());
+    }
 }
 
 } // namespace Service::Account

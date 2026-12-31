@@ -150,14 +150,22 @@ public:
     }
     ~EnsureTokenIdCacheAsyncInterface() override = default;
 
-    // Kick off the sign-in exactly once. The completion callback holds the object alive until
-    // Ensure ends, so a game that drops the context early cannot leave a dangling callback.
+    // Kick off the sign-in exactly once. The completion callback only keeps a weak reference: the
+    // sign-in can finish long after the emulation was stopped, and a strong reference would keep
+    // this context (and its kernel event) alive past kernel teardown - closing the event then
+    // locked a destroyed mutex and aborted the app. Without the strong reference the context dies
+    // with the old session and a late callback is simply a no-op.
     void Start() {
         if (is_complete.load() || started.exchange(true)) {
             return;
         }
-        auto self = std::static_pointer_cast<EnsureTokenIdCacheAsyncInterface>(shared_from_this());
-        OpenPak::Session::EnsureAsync(uid, [self](bool /*ok*/) { self->MarkComplete(); });
+        std::weak_ptr<EnsureTokenIdCacheAsyncInterface> self =
+            std::static_pointer_cast<EnsureTokenIdCacheAsyncInterface>(shared_from_this());
+        OpenPak::Session::EnsureAsync(uid, [self](bool /*ok*/) {
+            if (auto context = self.lock()) {
+                context->MarkComplete();
+            }
+        });
     }
 
     void LoadIdTokenCache(HLERequestContext& ctx) {
