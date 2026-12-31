@@ -269,8 +269,24 @@ public:
         requires std::is_trivially_copyable_v<T>
     [[nodiscard]] size_t ReadSpan(std::span<T> data) const {
         if (IsMappedFile()) {
-            std::memcpy(data.data(), mmap_base + mmap_offset, sizeof(T) * data.size());
-            return data.size();
+            // [Eden Harbor] A mapped read must behave like fread at end-of-file: never touch a
+            // page outside the mapping. A file whose metadata points past its own end (a
+            // truncated/inconsistent XCI scanned on the SD card: NCA header offset 0xB1C3F000 in a
+            // 2.16 GiB file) used to read mmap_base + mmap_offset blindly and die with SIGSEGV
+            // (SEGV_MAPERR) on the game-list scan; a short read lets the container parser see the
+            // bad header and skip the file instead.
+            if (mmap_offset < 0 || static_cast<u64>(mmap_offset) >= mmap_size) {
+                return 0;
+            }
+            const u64 available{mmap_size - static_cast<u64>(mmap_offset)};
+            const u64 requested{static_cast<u64>(sizeof(T)) * data.size()};
+            const u64 bytes{requested < available ? requested : available};
+            if (bytes != 0) {
+                std::memcpy(data.data(), mmap_base + mmap_offset, bytes);
+            }
+            const size_t count{static_cast<size_t>(bytes / sizeof(T))};
+            mmap_offset += static_cast<s64>(count * sizeof(T));
+            return count;
         }
         return IsOpen() ? std::fread(data.data(), sizeof(T), data.size(), file) : 0;
     }
@@ -294,8 +310,19 @@ public:
     [[nodiscard]] size_t WriteSpan(std::span<const T> data) const {
         static_assert(std::is_trivially_copyable_v<T>, "Data type must be trivially copyable.");
         if (IsMappedFile()) {
-            std::memcpy(mmap_base + mmap_offset, data.data(), sizeof(T) * data.size());
-            return data.size();
+            // [Eden Harbor] Same bounds as ReadSpan; mapped files are read-only in practice.
+            if (mmap_offset < 0 || static_cast<u64>(mmap_offset) >= mmap_size) {
+                return 0;
+            }
+            const u64 available{mmap_size - static_cast<u64>(mmap_offset)};
+            const u64 requested{static_cast<u64>(sizeof(T)) * data.size()};
+            const u64 bytes{requested < available ? requested : available};
+            if (bytes != 0) {
+                std::memcpy(mmap_base + mmap_offset, data.data(), bytes);
+            }
+            const size_t count{static_cast<size_t>(bytes / sizeof(T))};
+            mmap_offset += static_cast<s64>(count * sizeof(T));
+            return count;
         }
         return IsOpen() ? std::fwrite(data.data(), sizeof(T), data.size(), file) : 0;
     }
@@ -321,12 +348,15 @@ public:
         static_assert(std::is_trivially_copyable_v<T>, "Data type must be trivially copyable.");
         static_assert(!std::is_pointer_v<T>, "T must not be a pointer to an object.");
         if (IsMappedFile()) {
+            // [Eden Harbor] See ReadSpan: a read at or past the end of the mapping fails instead
+            // of faulting.
+            if (mmap_offset < 0 || static_cast<u64>(mmap_offset) > mmap_size ||
+                mmap_size - static_cast<u64>(mmap_offset) < sizeof(T)) {
+                return false;
+            }
             std::memcpy(&object, mmap_base + mmap_offset, sizeof(T));
-#ifdef _WIN32
-            return bool(sizeof(T));
-#else
-            return sizeof(T);
-#endif
+            mmap_offset += static_cast<s64>(sizeof(T));
+            return true;
         }
         return IsOpen() ? std::fread(&object, sizeof(T), 1, file) == 1 : false;
     }
@@ -351,12 +381,15 @@ public:
         static_assert(std::is_trivially_copyable_v<T>, "Data type must be trivially copyable.");
         static_assert(!std::is_pointer_v<T>, "T must not be a pointer to an object.");
         if (IsMappedFile()) {
+            // [Eden Harbor] See ReadSpan: mapped files are read-only in practice; keep writes
+            // inside the mapping too.
+            if (mmap_offset < 0 || static_cast<u64>(mmap_offset) > mmap_size ||
+                mmap_size - static_cast<u64>(mmap_offset) < sizeof(T)) {
+                return false;
+            }
             std::memcpy(mmap_base + mmap_offset, &object, sizeof(T));
-#ifdef _WIN32
-            return sizeof(T) != 0;
-#else
-            return sizeof(T);
-#endif
+            mmap_offset += static_cast<s64>(sizeof(T));
+            return true;
         }
         return IsOpen() ? std::fwrite(&object, sizeof(T), 1, file) == 1 : false;
     }

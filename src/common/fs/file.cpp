@@ -577,17 +577,24 @@ u64 IOFile::GetSize() const {
 bool IOFile::Seek(s64 offset, SeekOrigin origin) const {
     if (IsMappedFile()) {
         // fuck you to whoever made this method const
+        // [Eden Harbor] Seeks past the end are allowed (like fseeko; the following read comes up
+        // short), but a negative position fails the seek as it does for a stdio file.
+        s64 new_offset{};
         switch (origin) {
         case SeekOrigin::SetOrigin:
-            mmap_offset = s64(offset);
+            new_offset = s64(offset);
             break;
         case SeekOrigin::CurrentPosition:
-            mmap_offset += s64(offset);
+            new_offset = mmap_offset + s64(offset);
             break;
         case SeekOrigin::End:
-            mmap_offset = s64(mmap_size) + s64(offset);
+            new_offset = s64(mmap_size) + s64(offset);
             break;
         }
+        if (new_offset < 0) {
+            return false;
+        }
+        mmap_offset = new_offset;
         return true;
     }
     if (file) {
