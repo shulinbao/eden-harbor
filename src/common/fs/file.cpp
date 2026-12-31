@@ -253,8 +253,20 @@ FileType IOFile::GetType() const {
 
 #if defined(__unix__)
 static int PlatformMapReadOnly(IOFile& io, const char* path) {
+#ifdef __ANDROID__
+    if (Android::IsContentUri(path)) {
+        // [Eden Harbor] A content URI is not a filesystem path: open() on the URI string always
+        // fails, so the "map read-only content URIs" attempt never mapped anything (and logged
+        // "Error mmap'ing file" for every NSP/XCI). Take the provider's read fd and map that;
+        // PlatformUnmap closes it. A provider that cannot be mapped still falls back to stdio.
+        io.mmap_fd = Android::OpenContentUri(path, Android::OpenMode::Read);
+    } else {
+        io.mmap_fd = open(path, O_RDONLY);
+    }
+#else
     io.mmap_fd = open(path, O_RDONLY);
-    if (io.mmap_fd > 0) {
+#endif
+    if (io.mmap_fd >= 0) {
         struct stat st;
         fstat(io.mmap_fd, &st);
         io.mmap_size = st.st_size;
@@ -380,7 +392,9 @@ void IOFile::Open(const fs::path& path, FileAccessMode mode, FileType type, File
         if (mode == FileAccessMode::Read) {
             // Upstream: read-only content URIs are mapped (VM page faults); fall back to a read fd.
             if (PlatformMapReadOnly(*this, path.c_str()) == -1) {
-                LOG_ERROR(Common_Filesystem, "Error mmap'ing file: {}", path.c_str());
+                // The provider's fd could not be opened or mapped; read through a descriptor.
+                LOG_DEBUG(Common_Filesystem, "Content URI not mappable, reading through a file descriptor: {}",
+                          path.c_str());
                 int const fd = Android::OpenContentUri(path, Android::OpenMode::Read);
                 if (fd != -1) {
                     file = fdopen(fd, "r");
