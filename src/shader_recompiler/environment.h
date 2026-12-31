@@ -82,6 +82,11 @@ class Environment {
 public:
     virtual ~Environment() = default;
 
+    /// [Eden Harbor] Set by the translator when the program contains the driver-generated VTG cull
+    /// epilogue (VOTE.VTG + EXIT FCSM_TR); position stores then emulate the hardware primitive
+    /// cull. Ported from Eden Extended (atlonxp/edenex 01668d17e7).
+    bool vtg_cull_epilogue{false};
+
     [[nodiscard]] virtual u64 ReadInstruction(u32 address) = 0;
 
     [[nodiscard]] virtual u32 ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) = 0;
