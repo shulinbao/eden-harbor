@@ -76,6 +76,10 @@ public:
     std::string GetName() const override;
     VirtualDir GetParentDirectory() const override;
 
+    /// [Eden Harbor] True when the NCA header was decoded (reader holds its body storage). False
+    /// for an NCA whose Initialize() failed; the getters return safe defaults in that case.
+    [[nodiscard]] bool HasReadableHeader() const;
+
     NCAContentType GetType() const;
     u64 GetTitleId() const;
     RightsId GetRightsId() const;

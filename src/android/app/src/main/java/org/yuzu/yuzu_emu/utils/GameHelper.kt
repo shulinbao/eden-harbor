@@ -353,6 +353,15 @@ object GameHelper {
         // literal "file:///..." string.
         val filePath = if (uri.scheme == "file") (uri.path ?: uri.toString()) else uri.toString()
         if (!GameMetadata.getIsValid(filePath)) {
+            // [Eden Harbor] Say which content URI was rejected (and its extension, the other test
+            // the intent launch makes): an unresolved launcher shortcut used to fail silently
+            // here and only "No game found in arguments or intent" showed up later.
+            if (uri.scheme == "content") {
+                Log.warning(
+                    "[GameHelper] getGame: content URI is not a valid game " +
+                        "(ext=${FileUtil.getExtension(uri)}): $filePath"
+                )
+            }
             return null
         }
 

@@ -285,6 +285,13 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         intentGame = null
         isCustomSettingsIntent = false
 
+        if (intentUri != null) {
+            // [Eden Harbor] Diagnostic for launcher/front-end VIEW launches (SMM2 shortcut from the
+            // Retroid launcher, 22:02:54): the full data URI and the extension the branch below
+            // tests. Without this an unresolved intent left no trace besides "No game found".
+            Log.info("[EmulationFragment] Intent data: $intentUri (extension=${FileUtil.getExtension(intentUri)})")
+        }
+
         if (intent.action == CustomSettingsHandler.CUSTOM_CONFIG_ACTION) {
             handleEmuReadyIntent(intent)
             return
@@ -328,6 +335,11 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                 return@launch
             }
 
+            if (resolvedGame != null) {
+                Log.info("[EmulationFragment] Intent game resolved: ${resolvedGame.title} (${resolvedGame.programId})")
+            } else {
+                Log.error("[EmulationFragment] Intent game could not be resolved: $uri")
+            }
             intentGame = resolvedGame
             continueGameSetupAfterIntentResolved()
         }.also { job ->
@@ -356,6 +368,16 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
         finishGameSetup()
 
+        // [Eden Harbor] finishGameSetup() found no game (args.game and intentGame both null: the
+        // intent URI did not resolve) and has already toasted and finished the activity. There is
+        // no `game` and no EmulationState, so stop here: falling through to completeViewSetup()
+        // below posted the surface catch-up, which called emulationState.newSurface() on the
+        // uninitialised lateinit and crashed with "lateinit property emulationState has not been
+        // initialized" (SMM2 shortcut from the Retroid launcher, 2026-12-31 22:02:54).
+        if (game == null) {
+            return
+        }
+
         // Eden Duo: an intent launch's `game` was unknown while onStart may already have shown
         // the second-screen window on the second-panel default; close it now if No Companion
         // actually hides it for this game (see DualScreenEmulationController.onGameResolved).
@@ -382,7 +404,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     private fun completeViewSetupCatchUpSurface() {
         val root = _binding?.root ?: return
         root.post {
-            if (emulationStarted) {
+            if (emulationStarted || game == null || !this::emulationState.isInitialized) {
                 return@post
             }
             _binding?.surfaceEmulation?.holder?.surface?.takeIf { it.isValid }?.let { surface ->
@@ -2256,6 +2278,15 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
      * calls this directly instead of waiting for a callback that will now never fire.
      */
     private fun startEmulationForNewlyValidSurface(surface: Surface) {
+        // [Eden Harbor] A surface can turn valid after game setup failed (the intent URI did not
+        // resolve to a game, the activity is already finishing): there is no EmulationState to
+        // hand it to, and newSurface() below would crash on the uninitialised lateinit (SMM2
+        // shortcut from the Retroid launcher, 22:02:54). Ignore the surface; emulationStarted
+        // stays false so a launch that does initialise the state can still start.
+        if (!this::emulationState.isInitialized) {
+            Log.warning("[EmulationFragment] Surface is valid but the emulation state is not initialised; ignoring it")
+            return
+        }
         emulationStarted = true
 
         // For intent launches, wait for driver initialization to complete

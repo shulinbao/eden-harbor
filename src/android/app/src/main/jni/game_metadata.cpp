@@ -157,18 +157,46 @@ static RomMetadata GetRomMetadata(const std::string& path, bool reload = false) 
 extern "C" {
 
 jboolean Java_org_yuzu_yuzu_1emu_utils_GameMetadata_getIsValid(JNIEnv* env, jobject obj, jstring jpath) {
-    if (auto const file = EmulationSession::GetInstance().System().GetFilesystem()->OpenFile(Common::Android::GetJString(env, jpath), FileSys::OpenMode::Read); file) {
+    // [Eden Harbor] A content URI that fails this check used to be rejected with no trace: a
+    // launcher shortcut then ended in "No game found in arguments or intent". Log the step that
+    // rejected it (that URI only, so an ordinary folder scan stays quiet).
+    const std::string path = Common::Android::GetJString(env, jpath);
+    const bool is_content_uri = path.starts_with("content://");
+    if (auto const file = EmulationSession::GetInstance().System().GetFilesystem()->OpenFile(path, FileSys::OpenMode::Read); file) {
         if (auto loader = Loader::GetLoader(EmulationSession::GetInstance().System(), file); loader) {
             auto const file_type = loader->GetFileType();
-            if (file_type == Loader::FileType::Unknown || file_type == Loader::FileType::Error)
+            if (file_type == Loader::FileType::Unknown || file_type == Loader::FileType::Error) {
+                if (is_content_uri) {
+                    LOG_WARNING(Loader, "GameMetadata: {} is not a recognised game file (type {})", path,
+                                Loader::GetFileTypeString(file_type));
+                }
                 return false;
+            }
             if ((file_type == Loader::FileType::NSP || file_type == Loader::FileType::XCI ||
                  file_type == Loader::FileType::NSZ || file_type == Loader::FileType::XCZ) &&
-                !Loader::IsBootableGameContainer(file, file_type))
+                !Loader::IsBootableGameContainer(file, file_type)) {
+                if (is_content_uri) {
+                    LOG_WARNING(Loader, "GameMetadata: {} is a {} container without a bootable program", path,
+                                Loader::GetFileTypeString(file_type));
+                }
                 return false;
+            }
             u64 program_id = 0;
-            return loader->ReadProgramId(program_id) == Loader::ResultStatus::Success;
+            if (loader->ReadProgramId(program_id) != Loader::ResultStatus::Success) {
+                if (is_content_uri) {
+                    LOG_WARNING(Loader, "GameMetadata: cannot read the program id of {}", path);
+                }
+                return false;
+            }
+            return true;
         }
+        if (is_content_uri) {
+            LOG_WARNING(Loader, "GameMetadata: no loader for {}", path);
+        }
+        return false;
+    }
+    if (is_content_uri) {
+        LOG_WARNING(Loader, "GameMetadata: cannot open {}", path);
     }
     return false;
 }

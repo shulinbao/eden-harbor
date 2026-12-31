@@ -157,15 +157,27 @@ VirtualDir NCA::GetParentDirectory() const {
 // m_body_storage != nullptr. NCA::GetStatus() is the documented way to check an NCA; these getters
 // must be safe to call on a failed one and return "unknown" instead of tripping that assert
 // (Splatoon 3: NSP::ReadNCAs asked a failed content-meta NCA for its title id 26 times).
+//
+// Gate on the reader's storage, NOT on status: an update NCA that needs its base ROMFS has a
+// perfectly decoded header (reader->GetStorage() != nullptr) and status
+// ErrorMissingBKTRBaseRomFS - its type and title id must still be read from the header. Treating
+// that status as failed made GetTitleId() return 0, so NSP::ReadNCAs filed the update NCA under
+// title id 0; NSP::GetProgramTitleID() then picked 0 as the smallest program id, found no program
+// NCA for it, and XCI containers with a packed update (Super Mario Maker 2 "1G+1U") stopped
+// resolving from the game list and from launcher shortcuts (getIsValid -> ReadProgramId failed).
+bool NCA::HasReadableHeader() const {
+    return reader != nullptr && reader->GetStorage() != nullptr;
+}
+
 NCAContentType NCA::GetType() const {
-    if (status != Loader::ResultStatus::Success || reader == nullptr) {
+    if (!HasReadableHeader()) {
         return NCAContentType::Program;
     }
     return static_cast<NCAContentType>(reader->GetContentType());
 }
 
 u64 NCA::GetTitleId() const {
-    if (status != Loader::ResultStatus::Success || reader == nullptr) {
+    if (!HasReadableHeader()) {
         return 0;
     }
     if (is_update) {
@@ -176,21 +188,21 @@ u64 NCA::GetTitleId() const {
 
 RightsId NCA::GetRightsId() const {
     RightsId result{};
-    if (status == Loader::ResultStatus::Success && reader != nullptr) {
+    if (HasReadableHeader()) {
         reader->GetRightsId(result.data(), result.size());
     }
     return result;
 }
 
 u32 NCA::GetSDKVersion() const {
-    if (status != Loader::ResultStatus::Success || reader == nullptr) {
+    if (!HasReadableHeader()) {
         return 0;
     }
     return reader->GetSdkAddonVersion();
 }
 
 u8 NCA::GetKeyGeneration() const {
-    if (status != Loader::ResultStatus::Success || reader == nullptr) {
+    if (!HasReadableHeader()) {
         return 0;
     }
     return reader->GetKeyGeneration();
