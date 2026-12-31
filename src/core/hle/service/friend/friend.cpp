@@ -5,8 +5,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <mutex>
 #include <fmt/format.h>
+#include <cstddef>
 #include <cstring>
 #include <optional>
 #include <queue>
@@ -840,8 +842,37 @@ private:
         rp.Skip(1, false);
         const auto uuid = rp.PopRaw<Common::UUID>();
 
-        LOG_WARNING(Service_Friend, "(STUBBED) called, local_play={}, uuid=0x{}", local_play,
-                    uuid.RawString());
+        // [Eden Harbor] Harbor parity (FriendService::GetPlayHistoryRegistrationKey): the console
+        // keeps a per-user Uuid in its save data and signs the key with one of eight HMAC keys.
+        // Play history is not served, so a random Uuid and a blank hash do.
+        struct PlayHistoryRegistrationKey {
+            u16 type;
+            u8 key_index;
+            u8 user_id_bool;
+            u8 unknown_bool;
+            u8 reserved[11];
+            std::array<u8, 16> uuid;
+            u8 hmac_hash[32];
+        };
+        static_assert(sizeof(PlayHistoryRegistrationKey) == 0x40);
+        static_assert(offsetof(PlayHistoryRegistrationKey, uuid) == 0x10);
+        static_assert(offsetof(PlayHistoryRegistrationKey, hmac_hash) == 0x20);
+
+        const Common::UUID random = Common::UUID::MakeRandom();
+        PlayHistoryRegistrationKey key{};
+        key.type = 0x101;
+        key.key_index = static_cast<u8>(random.uuid[0] & 7);
+        key.user_id_bool = 0;
+        key.unknown_bool = local_play ? 1 : 0;
+        std::memcpy(key.uuid.data(), random.uuid.data(), key.uuid.size());
+
+        // The key is an output (write) buffer; answer success even if the caller passed none.
+        if (ctx.CanWriteBuffer()) {
+            ctx.WriteBuffer(key);
+        }
+
+        LOG_DEBUG(Service_Friend, "called, local_play={}, uuid=0x{}", local_play,
+                  uuid.RawString());
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
