@@ -882,10 +882,11 @@ u64 System::ResolveCallerProgramId(u64 process_id) const {
         return program_id;
     }
 
+    // [Eden Harbor] Callers may pass a placeholder 0 or a process id that no longer exists (a
+    // closed applet): the application is the intended fallback, so this is not a warning.
     const auto fallback = this->GetApplicationProcessProgramID();
-    LOG_WARNING(Core,
-                "Could not resolve caller process_id={}, falling back to application {:016X}",
-                process_id, fallback);
+    LOG_DEBUG(Core, "Could not resolve caller process_id={}, falling back to application {:016X}",
+              process_id, fallback);
     return fallback;
 }
 
