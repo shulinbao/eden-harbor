@@ -264,7 +264,11 @@ static U1 GetFlowTest(IREmitter& ir, FlowTest flow_test) {
     case FlowTest::RGT:
         return ir.LogicalAnd(ir.LogicalNot(ir.GetSFlag()), ir.LogicalNot(ir.GetZFlag()));
     case FlowTest::FCSM_TR:
-        LOG_WARNING(Shader, "(STUBBED) FCSM_TR");
+        // [Eden Harbor] FCSM_TR is the flow test of the driver-generated VTG cull epilogue
+        // (VOTE.VTG, EXIT FCSM_TR). Its state cannot be evaluated on the host, so "never cull"
+        // here; VtgCullPass emulates the hardware cull at the position stores instead (a vertex
+        // with w <= 0 or NaN gets a position that clipping discards). Not a stub: nothing else
+        // reads this flow test.
         return ir.Imm1(false);
     case FlowTest::CSM_TA:
     case FlowTest::CSM_TR:
