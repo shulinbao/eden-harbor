@@ -8,23 +8,28 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import java.math.BigInteger
 
 /**
- * Eden Duo: the pure part of the in-app update (DuoUpdater does the network, prompt and
- * install). Eden Duo's own releases are read from GitHub; upstream's update checker stays off
+ * Eden Harbor: the pure part of the in-app update (DuoUpdater does the network, prompt and
+ * install). Eden Harbor's own releases are read from GitHub; upstream's update checker stays off
  * (duo.gradle) because it reads upstream Eden's feed.
+ *
+ * Release tags look like "v0.5-alpha" (name "Eden Harbor 0.5 alpha") and carry one APK named
+ * app-mainline-release.apk; the installed versionName is "0.5 alpha" (duo.gradle), which
+ * [compare] parses as the same version as the tag.
  */
 object DuoUpdate {
-    const val REPOSITORY = "shulinbao/eden-duo"
+    const val REPOSITORY = "shulinbao/eden-harbor"
     const val LATEST_URL = "https://api.github.com/repos/$REPOSITORY/releases/latest"
+    const val RELEASES_URL = "https://github.com/$REPOSITORY/releases"
     private const val DOWNLOAD_PREFIX = "https://github.com/$REPOSITORY/releases/download/"
 
-    /** The automatic check runs at most once in this many milliseconds. */
-    const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+    /** The one APK a release ships; the asset name is the same in every Eden Harbor release. */
+    const val ASSET_NAME = "app-mainline-release.apk"
 
     /** The longest release notes the prompt shows; longer notes are cut at a word. */
     const val NOTES_MAX_CHARS = 700
 
     data class Release(
-        /** The release version without the tag's "v", e.g. "1.3.4" or "1.3.2.2". */
+        /** The release version without the tag's "v", e.g. "0.5-alpha" (tag "v0.5-alpha"). */
         val version: String,
         val tag: String,
         val notes: String,
@@ -38,8 +43,8 @@ object DuoUpdate {
 
     private val mapper = jacksonObjectMapper()
 
-    // Up to four numeric parts (Eden Duo hotfixes have four: 1.3.2.2), then an optional
-    // SemVer pre-release ("-beta.1") and build metadata ("+...").
+    // Up to four numeric parts, then an optional SemVer pre-release (Eden Harbor's tags carry
+    // its channel: "v0.5-alpha" -> 0.5-alpha) and build metadata ("+...").
     private val versionPattern =
         Regex("""^[vV]?(\d+(?:\.\d+){0,3})(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$""")
 
@@ -47,16 +52,18 @@ object DuoUpdate {
     // build was made, not that it is older than the release of the same version.
     private val buildTypeSuffix = Regex("""-(relWithDebInfo|debug)$""", RegexOption.IGNORE_CASE)
 
-    // A spaced channel name ("0.4 alpha") is the same version with a pre-release identifier.
+    // The installed versionName has a spaced channel name ("0.5 alpha", duo.gradle); it is the
+    // same version as the release tag's pre-release identifier ("v0.5-alpha" -> "0.5-alpha").
     private val spacedChannel = Regex("""\s+(?=[0-9A-Za-z])""")
 
-    private val assetPattern = Regex("""^EdenDuo-[0-9A-Za-z.+-]+\.apk$""")
+    private val assetPattern = Regex("""^app-mainline-release\.apk$""")
 
     /**
-     * Orders two Eden Duo versions: negative when [left] is older, 0 when equal, positive when
+     * Orders two Eden Harbor versions: negative when [left] is older, 0 when equal, positive when
      * newer; null when either is not a version (an unknown build is never offered anything).
-     * Missing numeric parts count as 0 ("1.3.4" == "1.3.4.0"); a pre-release is older than the
-     * release of the same version and pre-releases compare by SemVer identifiers.
+     * Missing numeric parts count as 0 ("0.5" == "0.5.0"); a pre-release is older than the
+     * release of the same version and pre-releases compare by SemVer identifiers, so
+     * "v0.5-alpha" == "0.5 alpha" and "0.4 alpha" < "0.5 alpha".
      */
     fun compare(left: String, right: String): Int? {
         val a = parse(left) ?: return null
@@ -107,12 +114,9 @@ object DuoUpdate {
         release != null && isNewer(release.version, current) &&
             (skipped == null || compare(release.version, skipped) != 0)
 
-    fun isDue(lastCheckMs: Long, nowMs: Long): Boolean =
-        lastCheckMs <= 0 || nowMs < lastCheckMs || nowMs - lastCheckMs >= CHECK_INTERVAL_MS
-
     /**
      * The release in GitHub's releases/latest answer ([json]), or null when it is a draft or a
-     * pre-release, its tag is not a version, or it has no Eden Duo APK from this repository.
+     * pre-release, its tag is not a version, or it has no Eden Harbor APK from this repository.
      */
     fun parseLatest(json: String): Release? {
         val release = runCatching { mapper.readTree(json) }.getOrNull() ?: return null
@@ -127,8 +131,8 @@ object DuoUpdate {
             assetPattern.matches(asset.path("name").asText("")) &&
                 asset.path("browser_download_url").asText("").startsWith(DOWNLOAD_PREFIX)
         }
-        // Prefer the asset named after the release (EdenDuo-1.3.4.apk) should there be several.
-        val asset = assets.firstOrNull { it.path("name").asText() == "EdenDuo-$version.apk" }
+        // Prefer the release APK by name should a release ever carry more than one asset.
+        val asset = assets.firstOrNull { it.path("name").asText() == ASSET_NAME }
             ?: assets.firstOrNull() ?: return null
         val digest = asset.path("digest").asText("")
         val sha256 = digest.removePrefix("sha256:").lowercase()
@@ -139,7 +143,7 @@ object DuoUpdate {
             notes = release.path("body").asText(""),
             pageUrl = release.path("html_url").asText("")
                 .takeIf { it.startsWith("https://github.com/$REPOSITORY/") }
-                ?: "https://github.com/$REPOSITORY/releases/tag/$tag",
+                ?: "$RELEASES_URL/tag/$tag",
             assetName = asset.path("name").asText(),
             downloadUrl = asset.path("browser_download_url").asText(),
             size = asset.path("size").asLong(0),

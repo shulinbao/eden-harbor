@@ -104,7 +104,7 @@
     <string name="about_discord" translatable="false">Discord</string>
     <string name="about_github" translatable="false">GitHub</string>
     <string name="eden_duo_discord_link" translatable="false">https://discord.gg/r6vBWKAqCK</string>
-    <string name="eden_duo_github_link" translatable="false">https://github.com/shulinbao/eden-duo</string>
+    <string name="eden_duo_github_link" translatable="false">https://github.com/shulinbao/eden-harbor</string>
     <string name="dual_screen_mod_fetch_source">Eden Duo companions for %1$s</string>
     <string name="dual_screen_mod_fetch_loading">Fetching published companion releases…</string>
     <string name="dual_screen_mod_fetch_empty">No published companion releases for this game yet.</string>
@@ -156,31 +156,45 @@
     <string name="duo_save_import_error_description">The zip could not be read, so your current saves were kept.\n\nDetails: %1$s</string>
     <string name="duo_save_import_failed_description">The saves in the zip could not be copied to %1$s.</string>
     <string name="duo_save_import_profile">Saves are imported into the profile %1$s.</string>
-    <!-- Eden Duo: in-app update (App Settings) -->
-    <string name="duo_update_checks">Check for Eden Duo updates</string>
-    <string name="duo_update_checks_description">Once a day at start, looks for a new Eden Duo release on GitHub and offers to install it. Games, settings and companions are kept.</string>
+    <!-- Eden Harbor: in-app update (App Settings, About) -->
+    <string name="duo_update_checks">Check for Eden Harbor updates</string>
+    <string name="duo_update_checks_description">On every app start, looks for a new Eden Harbor release on GitHub and offers to install it. Games, settings and companions are kept. A version you skip is not offered again automatically.</string>
     <string name="duo_update_check_now">Check now</string>
-    <string name="duo_update_check_now_description">Installed: Eden Duo %1$s</string>
-    <string name="duo_update_up_to_date">Eden Duo is up to date</string>
-    <string name="duo_update_check_failed">Could not check for Eden Duo updates</string>
+    <string name="duo_update_check_now_description">Installed: Eden Harbor %1$s</string>
+    <string name="duo_update_up_to_date">Eden Harbor is up to date</string>
+    <string name="duo_update_check_failed">Could not check for Eden Harbor updates</string>
     <string name="duo_update_check_busy">GitHub is busy. Try again later.</string>
-    <string name="duo_update_available">Eden Duo %1$s is available</string>
-    <string name="duo_update_available_no_notes">It installs over your current Eden Duo (%1$s). Games, settings and companions are kept.</string>
+    <string name="duo_update_game_running">Close the running game, then check for updates again.</string>
+    <string name="duo_update_available">Eden Harbor %1$s is available</string>
+    <string name="duo_update_available_no_notes">It installs over your current Eden Harbor (%1$s). Games, settings and companions are kept.</string>
     <string name="duo_update_install">Update</string>
     <string name="duo_update_view">View release</string>
     <string name="duo_update_later">Later</string>
     <string name="duo_update_skip">Skip this version</string>
-    <string name="duo_update_downloading">Downloading Eden Duo %1$s</string>
-    <string name="duo_update_failed">The Eden Duo update could not be downloaded</string>
-    <string name="duo_update_unknown_sources">To update, allow Eden Duo to install unknown apps, then tap Update again.</string>
+    <string name="duo_update_downloading">Downloading Eden Harbor %1$s</string>
+    <string name="duo_update_failed">The Eden Harbor update could not be downloaded</string>
+    <string name="duo_update_unknown_sources">To update, allow Eden Harbor to install unknown apps, then tap Update again.</string>
     <string name="duo_update_install_not_started">The update was downloaded, but the Android installer could not start. Try again later.</string>
-    <string name="duo_update_installed">Eden Duo was updated</string>
+    <string name="duo_update_installed">Eden Harbor was updated</string>
     <string name="duo_update_install_cancelled">Update cancelled</string>
-    <string name="duo_update_install_downgrade">Not installed: the Eden Duo on this device is newer than this update.</string>
-    <string name="duo_update_install_conflict">Not installed: this update does not match the installed Eden Duo (different signature).</string>
+    <string name="duo_update_install_downgrade">Not installed: the Eden Harbor on this device is newer than this update.</string>
+    <string name="duo_update_install_conflict">Not installed: this update does not match the installed Eden Harbor (different signature).</string>
     <string name="duo_update_install_invalid">Not installed: Android could not read the downloaded update.</string>
     <string name="duo_update_install_incompatible">Not installed: this update is not compatible with this device.</string>
     <string name="duo_update_install_storage">Not installed: there is not enough free storage.</string>
     <string name="duo_update_install_blocked">Not installed: Android blocked the update.</string>
     <string name="duo_update_install_failed">The update was downloaded, but Android did not install it.</string>
+    <!-- Eden Harbor: About page -->
+    <string name="about_check_updates">Check for updates</string>
+    <string name="about_check_updates_description">Installed: Eden Harbor %1$s — tap to check GitHub for a newer release</string>
+    <string name="about_releases">GitHub releases</string>
+    <string name="eden_harbor_releases_link" translatable="false">https://github.com/shulinbao/eden-harbor/releases</string>
+    <!-- Eden Harbor: OpenPak account card in Settings (HomeSettingsFragment) -->
+    <string name="openpak_account">OpenPak account</string>
+    <string name="openpak_account_description">Sign in to link your Nintendo account</string>
+    <string name="openpak_account_status_signed_out">Not signed in — tap to sign in</string>
+    <string name="openpak_account_status_signed_in">Signed in</string>
+    <string name="openpak_account_status_signed_in_as">Signed in as %1$s</string>
+    <string name="openpak_account_status_signed_in_as_unverified">Signed in as %1$s (email not verified)</string>
+    <string name="openpak_account_status_offline">Signed in — account details could not be loaded</string>
 </resources>

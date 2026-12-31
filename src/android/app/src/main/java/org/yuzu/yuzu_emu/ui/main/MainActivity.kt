@@ -166,7 +166,8 @@ class MainActivity : AppCompatActivity(), ThemeProvider {
         if (!firstTimeSetup && NativeLibrary.isUpdateCheckerEnabled() && BooleanSetting.ENABLE_UPDATE_CHECKS.getBoolean()) {
              checkForUpdates()
         }
-        if (!firstTimeSetup) org.yuzu.yuzu_emu.duo.DuoUpdater.checkOnStart(this) // Eden Duo
+        // Eden Harbor: checks for a newer release on every app start (a skipped version stays skipped).
+        if (!firstTimeSetup) org.yuzu.yuzu_emu.duo.DuoUpdater.checkOnStart(this)
         setInsets()
         applyFullscreenPreference()
     }

@@ -49,18 +49,23 @@ object OpenPakAccountDialog {
     fun linkResultMessage(result: String): String =
         if (result.isEmpty()) "Linked your Nintendo account." else result
 
-    fun show(activity: FragmentActivity) {
+    /**
+     * [onAccountChanged] is called on the UI thread whenever the signed-in account may have
+     * changed (sign in, sign out, a profile read or a link), so a caller's status line can follow
+     * the dialog without it having to be reopened.
+     */
+    fun show(activity: FragmentActivity, onAccountChanged: (() -> Unit)? = null) {
         if (NativeLibrary.openPakHasAccount()) {
-            showAccount(activity)
+            showAccount(activity, onAccountChanged)
         } else {
-            showSignIn(activity)
+            showSignIn(activity, onAccountChanged)
         }
     }
 
     private fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()
 
-    private fun showAccount(activity: FragmentActivity) {
+    private fun showAccount(activity: FragmentActivity, onAccountChanged: (() -> Unit)? = null) {
         val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle("OpenPak account")
             .setMessage("Loading\u2026")
@@ -81,6 +86,7 @@ object OpenPakAccountDialog {
                                 Toast.LENGTH_LONG
                             ).show()
                         }
+                        onAccountChanged?.invoke()
                     }
                 }
             }
@@ -91,6 +97,7 @@ object OpenPakAccountDialog {
                         if (!activity.isFinishing && !activity.isDestroyed) {
                             Toast.makeText(activity, "Signed out.", Toast.LENGTH_SHORT).show()
                         }
+                        onAccountChanged?.invoke()
                     }
                 }
                 dialog.dismiss()
@@ -116,11 +123,12 @@ object OpenPakAccountDialog {
                     statusMessage(status)
                 }
                 dialog.setMessage(message)
+                onAccountChanged?.invoke()
             }
         }
     }
 
-    private fun showSignIn(activity: FragmentActivity) {
+    private fun showSignIn(activity: FragmentActivity, onAccountChanged: (() -> Unit)? = null) {
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(activity, 24), dp(activity, 8), dp(activity, 24), 0)
@@ -207,13 +215,15 @@ object OpenPakAccountDialog {
                                 "Account created. Check your email to verify it.",
                                 Toast.LENGTH_LONG
                             ).show()
+                            onAccountChanged?.invoke()
                         } else {
                             Toast.makeText(
                                 activity,
                                 linkResultMessage(linkResult ?: "Link failed."),
                                 Toast.LENGTH_LONG
                             ).show()
-                            showAccount(activity)
+                            onAccountChanged?.invoke()
+                            showAccount(activity, onAccountChanged)
                         }
                     } else {
                         errorText.text = statusMessage(status)

@@ -25,6 +25,7 @@ import org.yuzu.yuzu_emu.HomeNavigationDirections
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.BuildConfig
 import org.yuzu.yuzu_emu.databinding.FragmentAboutBinding
+import org.yuzu.yuzu_emu.duo.DuoUpdater
 import org.yuzu.yuzu_emu.features.settings.ui.SettingsSubscreen
 import org.yuzu.yuzu_emu.model.HomeViewModel
 import org.yuzu.yuzu_emu.utils.ViewUtils.updateMargins
@@ -99,6 +100,19 @@ class AboutFragment : Fragment() {
                     Toast.LENGTH_SHORT
                 ).show()
             }
+        }
+
+        // Eden Harbor: the update check lives on the About page too, next to the installed
+        // version (same BuildConfig.VERSION_NAME the updater compares against the release tag).
+        binding.textCheckUpdatesDescription.text = getString(
+            R.string.about_check_updates_description,
+            BuildConfig.VERSION_NAME
+        )
+        binding.buttonCheckUpdates.setOnClickListener {
+            DuoUpdater.checkNow(requireActivity())
+        }
+        binding.buttonDuoReleases.setOnClickListener {
+            openLink(getString(R.string.eden_harbor_releases_link))
         }
 
         binding.buttonDuoDiscord.setOnClickListener {

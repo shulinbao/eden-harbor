@@ -23,16 +23,22 @@ import androidx.core.view.updatePadding
 import androidx.documentfile.provider.DocumentFile
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.findNavController
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.transition.MaterialSharedAxis
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.yuzu.yuzu_emu.HomeNavigationDirections
 import org.yuzu.yuzu_emu.NativeLibrary
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.YuzuApplication
 import org.yuzu.yuzu_emu.adapters.HomeSettingAdapter
 import org.yuzu.yuzu_emu.databinding.FragmentHomeSettingsBinding
+import org.yuzu.yuzu_emu.dialogs.OpenPakAccountDialog
 import org.yuzu.yuzu_emu.features.DocumentProvider
 import org.yuzu.yuzu_emu.features.fetcher.SpacingItemDecoration
 import org.yuzu.yuzu_emu.features.settings.model.Settings
@@ -50,6 +56,9 @@ import org.yuzu.yuzu_emu.utils.ViewUtils.updateMargins
 class HomeSettingsFragment : Fragment() {
     private var _binding: FragmentHomeSettingsBinding? = null
     private val binding get() = _binding!!
+
+    /** Eden Harbor: the OpenPak account card's status line ("Not signed in" / "Signed in as ..."). */
+    private val openPakStatus = MutableStateFlow("")
 
     private lateinit var mainActivity: MainActivity
 
@@ -106,6 +115,22 @@ class HomeSettingsFragment : Fragment() {
                         )
                         binding.root.findNavController().navigate(action)
                     }
+                )
+            )
+            // Eden Harbor: OpenPak account (moved here from Advanced settings), with its sign-in
+            // state on the card. The dialog reports account changes through the callback so the
+            // card follows a sign in / sign out without leaving the screen.
+            add(
+                HomeSetting(
+                    titleId = R.string.openpak_account,
+                    descriptionId = R.string.openpak_account_description,
+                    iconId = R.drawable.ic_account_circle,
+                    onClick = {
+                        activity?.let {
+                            OpenPakAccountDialog.show(it) { refreshOpenPakStatus() }
+                        }
+                    },
+                    details = openPakStatus
                 )
             )
             add(
@@ -371,6 +396,43 @@ class HomeSettingsFragment : Fragment() {
         super.onResume()
         driverViewModel.updateDriverNameForGame(null)
         LosslessScalingHelper.refreshStatus()
+        refreshOpenPakStatus()
+    }
+
+    /**
+     * Eden Harbor: refresh the OpenPak account card's status line. HasAccount() is local; Me() asks
+     * the website, so it runs off the main thread and only enriches the signed-in line with the
+     * display name / verification state.
+     */
+    private fun refreshOpenPakStatus() {
+        val context = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val hasAccount = withContext(Dispatchers.IO) { NativeLibrary.openPakHasAccount() }
+            if (!hasAccount) {
+                openPakStatus.value = context.getString(R.string.openpak_account_status_signed_out)
+                return@launch
+            }
+            openPakStatus.value = context.getString(R.string.openpak_account_status_signed_in)
+            val profile = withContext(Dispatchers.IO) { NativeLibrary.openPakMe() }
+            val status = profile?.status ?: OpenPakAccountDialog.STATUS_SIGNED_OUT
+            openPakStatus.value = when {
+                profile == null -> context.getString(R.string.openpak_account_status_offline)
+                status == OpenPakAccountDialog.STATUS_SIGNED_OUT ->
+                    context.getString(R.string.openpak_account_status_signed_out)
+                status != OpenPakAccountDialog.STATUS_OK ->
+                    context.getString(R.string.openpak_account_status_offline)
+                profile.displayName.isEmpty() ->
+                    context.getString(R.string.openpak_account_status_signed_in)
+                profile.emailVerified -> context.getString(
+                    R.string.openpak_account_status_signed_in_as,
+                    profile.displayName
+                )
+                else -> context.getString(
+                    R.string.openpak_account_status_signed_in_as_unverified,
+                    profile.displayName
+                )
+            }
+        }
     }
 
     override fun onDestroyView() {

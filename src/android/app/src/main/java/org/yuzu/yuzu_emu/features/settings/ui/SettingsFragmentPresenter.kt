@@ -10,7 +10,6 @@ import org.yuzu.yuzu_emu.NativeLibrary
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.YuzuApplication
 import org.yuzu.yuzu_emu.activities.EmulationActivity
-import org.yuzu.yuzu_emu.dialogs.OpenPakAccountDialog
 import org.yuzu.yuzu_emu.features.input.NativeInput
 import org.yuzu.yuzu_emu.features.input.model.AnalogDirection
 import org.yuzu.yuzu_emu.features.input.model.NativeAnalog
@@ -485,15 +484,8 @@ class SettingsFragmentPresenter(
                     )
                 )
             }
-            add(
-                RunnableSetting(
-                    titleString = "OpenPak account",
-                    descriptionString = "Sign in to link your Nintendo account",
-                    isRunnable = true
-                ) {
-                    activity?.let { OpenPakAccountDialog.show(it) }
-                }
-            )
+            // Eden Harbor: the OpenPak account entry moved to the Settings card list
+            // (HomeSettingsFragment), where the account status is shown on the card.
             add(
                 RunnableSetting(
                     titleId = R.string.reset_to_default,

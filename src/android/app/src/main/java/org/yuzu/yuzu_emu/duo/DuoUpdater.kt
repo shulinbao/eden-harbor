@@ -47,10 +47,12 @@ import org.yuzu.yuzu_emu.utils.Log
 import org.yuzu.yuzu_emu.utils.SecondScreenPerGame
 
 /**
- * Eden Duo: in-app update from Eden Duo's GitHub releases (DuoUpdate holds the rules). At most
- * once a day, after first-time setup and never while a game runs, MainActivity asks for the
+ * Eden Harbor: in-app update from Eden Harbor's GitHub releases (DuoUpdate holds the rules). On
+ * every app start, after first-time setup and never while a game runs, MainActivity asks for the
  * latest release; when it is newer than this build the user can update (download, check, then
  * the system installer installs it over this app, keeping its data), wait, or skip that version.
+ * A skipped version is not offered again by the automatic check; "Check for updates" (Settings >
+ * App Settings, or the About page) asks again and ignores the skip.
  */
 object DuoUpdater {
     private const val TAG = "[DuoUpdater]"
@@ -61,7 +63,7 @@ object DuoUpdater {
     private const val MAX_APK_BYTES = 256L * 1024 * 1024
 
     /** The published app id; dev builds (.dev) cannot install a release over themselves. */
-    private const val RELEASE_PACKAGE = "dev.shulinbao.edenduo"
+    private const val RELEASE_PACKAGE = "dev.shulinbao.edenharbor"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -80,7 +82,7 @@ object DuoUpdater {
 
     fun isEnabled(): Boolean = prefs.getBoolean(KEY_ENABLED, true)
 
-    /** "Check for Eden Duo updates" in App Settings; stored in Eden Duo's preferences. */
+    /** "Check for Eden Harbor updates" in App Settings; stored in Eden Harbor's preferences. */
     val setting: AbstractBooleanSetting = object : AbstractBooleanSetting {
         override fun getBoolean(needsGlobal: Boolean): Boolean = isEnabled()
         override fun setBoolean(value: Boolean) = prefs.edit { putBoolean(KEY_ENABLED, value) }
@@ -116,13 +118,21 @@ object DuoUpdater {
         )
     }
 
-    /** MainActivity start: the daily check, when it is on and due, in a release build. */
+    /**
+     * MainActivity start: check on every app launch (no 24 h interval), when the switch is on and
+     * this is a release build. A version the user chose to skip is not offered again here; the
+     * manual "Check for updates" ignores the skip.
+     */
     fun checkOnStart(activity: FragmentActivity) {
         if (!isEnabled() || activity.packageName != RELEASE_PACKAGE || NativeLibrary.isRunning()) {
             return
         }
-        if (!DuoUpdate.isDue(prefs.getLong(KEY_LAST_CHECK, 0), System.currentTimeMillis())) return
         check(activity, manual = false)
+    }
+
+    /** "Check for updates" from the About page: asks GitHub now and always reports the outcome. */
+    fun checkNow(activity: FragmentActivity) {
+        check(activity, manual = true)
     }
 
     private sealed class Answer {
@@ -132,7 +142,10 @@ object DuoUpdater {
     }
 
     private fun check(activity: FragmentActivity, manual: Boolean) {
-        if (!busy.compareAndSet(false, true)) return
+        if (!busy.compareAndSet(false, true)) {
+            if (manual) toast(activity, R.string.duo_update_check_busy)
+            return
+        }
         activity.lifecycleScope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
@@ -154,7 +167,7 @@ object DuoUpdater {
         val request = Request.Builder()
             .url(DuoUpdate.LATEST_URL)
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "EdenDuo/$currentVersion")
+            .header("User-Agent", "EdenHarbor/$currentVersion")
             .build()
         client.newCall(request).execute().use { response ->
             when (response.code) {
@@ -191,9 +204,12 @@ object DuoUpdater {
                     return
                 }
                 // A game may have started meanwhile, or the screen gone: ask on a later start.
-                if (NativeLibrary.isRunning() ||
-                    !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-                ) {
+                // A manual check says so instead of doing nothing.
+                if (NativeLibrary.isRunning()) {
+                    if (manual) toast(activity, R.string.duo_update_game_running)
+                    return
+                }
+                if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     return
                 }
                 log("offering ${release.version} (installed $currentVersion)")
@@ -299,7 +315,7 @@ object DuoUpdater {
         try {
             val request = Request.Builder()
                 .url(release.downloadUrl)
-                .header("User-Agent", "EdenDuo/$currentVersion")
+                .header("User-Agent", "EdenHarbor/$currentVersion")
                 .build()
             downloadClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
@@ -499,13 +515,13 @@ object DuoUpdater {
     private fun log(line: String) = Log.info("$TAG $line")
 }
 
-/** Eden Duo: receives the in-app update's PackageInstaller session status (DuoUpdater). */
+/** Eden Harbor: receives the in-app update's PackageInstaller session status (DuoUpdater). */
 class DuoInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == ACTION) DuoUpdater.onInstallStatus(context, intent)
     }
 
     companion object {
-        const val ACTION = "dev.shulinbao.edenduo.UPDATE_INSTALL_STATUS"
+        const val ACTION = "dev.shulinbao.edenharbor.UPDATE_INSTALL_STATUS"
     }
 }

@@ -14,31 +14,35 @@ import org.yuzu.yuzu_emu.duo.DuoUpdate.InstallOutcome
 class DuoUpdateTest {
     private val sha = "e356526f90546ede25b7893bc8d69ac488388aa64ed8005550768a04f200b56e"
 
-    /** GitHub's releases/latest answer for v1.3.4, trimmed to the fields that matter. */
+    /** GitHub's releases/latest answer for v0.5-alpha, trimmed to the fields that matter. */
     private fun latestJson(
-        tag: String = "v1.3.4",
+        tag: String = "v0.5-alpha",
         prerelease: Boolean = false,
         draft: Boolean = false,
-        assets: String = asset("EdenDuo-1.3.4.apk", tag)
+        assets: String = asset("app-mainline-release.apk", tag)
     ) = """
         {
-          "html_url": "https://github.com/shulinbao/eden-duo/releases/tag/$tag",
+          "html_url": "https://github.com/shulinbao/eden-harbor/releases/tag/$tag",
           "tag_name": "$tag",
-          "name": "Eden Duo ${tag.removePrefix("v")}",
+          "name": "Eden Harbor ${tag.removePrefix("v").replace("-", " ")}",
           "draft": $draft,
           "prerelease": $prerelease,
-          "published_at": "2026-11-02T12:13:28Z",
+          "published_at": "2026-12-30T12:13:28Z",
           "assets": [$assets],
-          "body": "Eden Duo is updated to the latest Eden nightly ([v1793569440.7a6d055094](https://git.eden-emu.dev/eden-ci/nightly/releases/tag/v1793569440.7a6d055094), 2026-11-02).\r\n\r\nUpdate: install over your current Eden Duo.\r\n\r\n- Requires Android 13+ (arm64) and a device with a second display.\r\n- **Companions**: https://github.com/shulinbao/eden-duo-companions"
+          "body": "Eden Harbor 0.5 alpha: friend invitations work end to end.\r\n\r\nUpdate: install over your current Eden Harbor.\r\n\r\n- **Companions**: https://github.com/shulinbao/eden-duo-companions"
         }
     """.trimIndent()
 
-    private fun asset(name: String, tag: String = "v1.3.4", repo: String = "shulinbao/eden-duo") =
+    private fun asset(
+        name: String,
+        tag: String = "v0.5-alpha",
+        repo: String = "shulinbao/eden-harbor"
+    ) =
         """
         {
           "name": "$name",
           "content_type": "application/vnd.android.package-archive",
-          "size": 22911033,
+          "size": 23918410,
           "digest": "sha256:$sha",
           "browser_download_url": "https://github.com/$repo/releases/download/$tag/$name"
         }
@@ -55,6 +59,23 @@ class DuoUpdateTest {
         assertEquals(0, DuoUpdate.compare("1.3.4", "1.3.4"))
         assertEquals(0, DuoUpdate.compare("v1.3.4", "1.3.4"))
         assertEquals(0, DuoUpdate.compare("1.3.4", "1.3.4.0"))
+    }
+
+    @Test
+    fun edenHarborTagsCompareToInstalledVersionNames() {
+        // The release tag is v0.5-alpha; duo.gradle's versionName is "0.5 alpha".
+        assertEquals(0, DuoUpdate.compare("v0.5-alpha", "0.5 alpha"))
+        assertEquals(0, DuoUpdate.compare("0.5-alpha", "0.5 alpha"))
+        assertTrue(DuoUpdate.isNewer("v0.6-alpha", "0.5 alpha"))
+        assertTrue(DuoUpdate.isNewer("v0.5-alpha", "0.4 alpha"))
+        assertFalse(DuoUpdate.isNewer("v0.4-alpha", "0.5 alpha"))
+        assertFalse(DuoUpdate.isNewer("v0.5-alpha", "0.5 alpha"))
+        assertFalse(DuoUpdate.isNewer("v0.5-alpha", "0.5 alpha-relWithDebInfo"))
+        assertTrue(DuoUpdate.isNewer("v0.5-beta", "0.5 alpha"))
+        assertTrue(DuoUpdate.isNewer("v0.6-alpha", "0.5 alpha-relWithDebInfo"))
+        assertFalse(DuoUpdate.isNewer("v0.5-alpha", "0.6 alpha"))
+        // "No release yet" is never newer than the installed version.
+        assertFalse(DuoUpdate.isNewer("v0.4-alpha", "0.5 alpha-debug"))
     }
 
     @Test
@@ -104,33 +125,48 @@ class DuoUpdateTest {
     }
 
     @Test
-    fun parsesTheLatestRelease() {
+    fun parsesTheLatestEdenHarborRelease() {
         val release = DuoUpdate.parseLatest(latestJson())
         assertNotNull(release)
         release!!
-        assertEquals("1.3.4", release.version)
-        assertEquals("v1.3.4", release.tag)
-        assertEquals("EdenDuo-1.3.4.apk", release.assetName)
+        assertEquals("0.5-alpha", release.version)
+        assertEquals("v0.5-alpha", release.tag)
+        assertEquals("app-mainline-release.apk", release.assetName)
         assertEquals(
-            "https://github.com/shulinbao/eden-duo/releases/download/v1.3.4/EdenDuo-1.3.4.apk",
+            "https://github.com/shulinbao/eden-harbor/releases/download/v0.5-alpha/app-mainline-release.apk",
             release.downloadUrl
         )
-        assertEquals(22911033L, release.size)
+        assertEquals(23918410L, release.size)
         assertEquals(sha, release.sha256)
-        assertEquals("https://github.com/shulinbao/eden-duo/releases/tag/v1.3.4", release.pageUrl)
-        assertTrue(release.notes.startsWith("Eden Duo is updated"))
+        assertEquals(
+            "https://github.com/shulinbao/eden-harbor/releases/tag/v0.5-alpha",
+            release.pageUrl
+        )
+        assertTrue(release.notes.startsWith("Eden Harbor 0.5 alpha"))
+        assertEquals("shulinbao/eden-harbor", DuoUpdate.REPOSITORY)
+        assertEquals(
+            "https://api.github.com/repos/shulinbao/eden-harbor/releases/latest",
+            DuoUpdate.LATEST_URL
+        )
+        assertEquals(
+            "https://github.com/shulinbao/eden-harbor/releases",
+            DuoUpdate.RELEASES_URL
+        )
     }
 
     @Test
-    fun parsesFourPartTagsAndPrefersTheNamedAsset() {
+    fun picksTheReleaseApkAndRejectsOtherAssets() {
+        // A release may carry a dev asset too (v0.1 had app-mainline-relWithDebInfo.apk).
         val assets = listOf(
-            asset("EdenDuo-1.3.2.1.apk", "v1.3.2.2"),
-            asset("EdenDuo-1.3.2.2.apk", "v1.3.2.2"),
-            asset("1.3.2.2.zip", "v1.3.2.2")
+            asset("app-mainline-relWithDebInfo.apk"),
+            asset("app-mainline-release.apk")
         ).joinToString(",")
-        val release = DuoUpdate.parseLatest(latestJson(tag = "v1.3.2.2", assets = assets))!!
-        assertEquals("1.3.2.2", release.version)
-        assertEquals("EdenDuo-1.3.2.2.apk", release.assetName)
+        val release = DuoUpdate.parseLatest(latestJson(assets = assets))!!
+        assertEquals("0.5-alpha", release.version)
+        assertEquals("app-mainline-release.apk", release.assetName)
+        // Only the release APK is an update; the old Eden Duo asset names are not.
+        assertNull(DuoUpdate.parseLatest(latestJson(assets = asset("app-mainline-relWithDebInfo.apk"))))
+        assertNull(DuoUpdate.parseLatest(latestJson(assets = asset("EdenDuo-0.5-alpha.apk"))))
     }
 
     @Test
@@ -139,11 +175,17 @@ class DuoUpdateTest {
         assertNull(DuoUpdate.parseLatest(latestJson(draft = true)))
         assertNull(DuoUpdate.parseLatest(latestJson(tag = "nightly-2026")))
         assertNull(DuoUpdate.parseLatest(latestJson(assets = "")))
-        assertNull(DuoUpdate.parseLatest(latestJson(assets = asset("Eden-1.3.4.apk"))))
-        // An APK served from another repository is not Eden Duo's.
+        assertNull(DuoUpdate.parseLatest(latestJson(assets = asset("Eden-0.5-alpha.apk"))))
+        // An APK served from another repository is not Eden Harbor's.
         assertNull(
             DuoUpdate.parseLatest(
-                latestJson(assets = asset("EdenDuo-1.3.4.apk", repo = "someone/else"))
+                latestJson(assets = asset("app-mainline-release.apk", repo = "someone/else"))
+            )
+        )
+        // A release from the old Eden Duo repository is not an Eden Harbor update either.
+        assertNull(
+            DuoUpdate.parseLatest(
+                latestJson(assets = asset("app-mainline-release.apk", repo = "shulinbao/eden-duo"))
             )
         )
         assertNull(DuoUpdate.parseLatest("""{"message": "API rate limit exceeded"}"""))
@@ -154,47 +196,38 @@ class DuoUpdateTest {
 
     @Test
     fun missingDigestStillParses() {
-        val noDigest = asset("EdenDuo-1.3.4.apk").replace(Regex(""""digest": "[^"]*",\s*"""), "")
+        val noDigest = asset("app-mainline-release.apk")
+            .replace(Regex(""""digest": "[^"]*",\s*"""), "")
         val release = DuoUpdate.parseLatest(latestJson(assets = noDigest))!!
         assertNull(release.sha256)
     }
 
     @Test
     fun offersOnlyNewerUnskippedReleases() {
-        val r134 = DuoUpdate.parseLatest(latestJson())!!
-        val r135 = DuoUpdate.parseLatest(
-            latestJson(tag = "v1.3.5", assets = asset("EdenDuo-1.3.5.apk", "v1.3.5"))
+        val r050 = DuoUpdate.parseLatest(latestJson())!!
+        val r060 = DuoUpdate.parseLatest(
+            latestJson(tag = "v0.6-alpha", assets = asset("app-mainline-release.apk", "v0.6-alpha"))
         )!!
-        // An installed 1.3.5-beta.2 while v1.3.4 is the latest stable release: nothing.
-        assertFalse(DuoUpdate.shouldOffer(r134, "1.3.5-beta.2", null))
-        assertFalse(DuoUpdate.shouldOffer(r134, "1.3.4", null))
-        assertTrue(DuoUpdate.shouldOffer(r134, "1.3.3", null))
-        assertTrue(DuoUpdate.shouldOffer(r134, "1.3.2.2", null))
-        assertTrue(DuoUpdate.shouldOffer(r135, "1.3.5-beta.2", null))
-        assertFalse(DuoUpdate.shouldOffer(r135, "1.3.5-beta.2", "1.3.5"))
-        assertFalse(DuoUpdate.shouldOffer(r135, "1.3.5-beta.2", "v1.3.5"))
-        assertTrue(DuoUpdate.shouldOffer(r135, "1.3.4", "1.3.4.9"))
-        assertFalse(DuoUpdate.shouldOffer(null, "1.3.4", null))
-    }
-
-    @Test
-    fun checksAtMostOnceADay() {
-        val day = DuoUpdate.CHECK_INTERVAL_MS
-        assertTrue(DuoUpdate.isDue(0, 1_000))
-        assertFalse(DuoUpdate.isDue(10 * day, 10 * day + day - 1))
-        assertTrue(DuoUpdate.isDue(10 * day, 11 * day))
-        // A clock set back does not silence the check for days.
-        assertTrue(DuoUpdate.isDue(10 * day, 9 * day))
+        // Installed 0.5 alpha while v0.5-alpha is the latest release: nothing to offer.
+        assertFalse(DuoUpdate.shouldOffer(r050, "0.5 alpha", null))
+        assertTrue(DuoUpdate.shouldOffer(r050, "0.4 alpha", null))
+        assertTrue(DuoUpdate.shouldOffer(r060, "0.5 alpha", null))
+        assertTrue(DuoUpdate.shouldOffer(r060, "0.5 alpha-relWithDebInfo", null))
+        // A version the user skipped is not offered again automatically.
+        assertFalse(DuoUpdate.shouldOffer(r060, "0.5 alpha", "0.6-alpha"))
+        assertFalse(DuoUpdate.shouldOffer(r060, "0.5 alpha", "0.6 alpha"))
+        assertTrue(DuoUpdate.shouldOffer(r060, "0.5 alpha", "0.5-alpha"))
+        assertTrue(DuoUpdate.shouldOffer(r060, "0.5 alpha", "0.4 alpha"))
+        assertFalse(DuoUpdate.shouldOffer(null, "0.5 alpha", null))
     }
 
     @Test
     fun releaseNotesBecomePlainText() {
         val notes = DuoUpdate.plainNotes(DuoUpdate.parseLatest(latestJson())!!.notes)
         assertEquals(
-            "Eden Duo is updated to the latest Eden nightly (v1793569440.7a6d055094, " +
-                "2026-11-02).\n\nUpdate: install over your current Eden Duo.\n\n" +
-                "• Requires Android 13+ (arm64) and a device with a second display.\n" +
-                "• Companions: https://github.com/shulinbao/eden-duo-companions",
+            "Eden Harbor 0.5 alpha: friend invitations work end to end.\n\n" +
+                "Update: install over your current Eden Harbor.\n\n" +
+                "\u2022 Companions: https://github.com/shulinbao/eden-duo-companions",
             notes
         )
         assertEquals("Fixed\n\nA b c", DuoUpdate.plainNotes("## Fixed\n\n\n\nA `b` c"))
@@ -205,9 +238,9 @@ class DuoUpdateTest {
         val long = (1..400).joinToString(" ") { "word$it" }
         val cut = DuoUpdate.plainNotes(long, maxChars = 100)
         assertTrue(cut.length <= 101)
-        assertTrue(cut.endsWith("…"))
-        assertTrue(long.startsWith(cut.removeSuffix("…")))
-        assertFalse(cut.removeSuffix("…").endsWith(" "))
+        assertTrue(cut.endsWith("\u2026"))
+        assertTrue(long.startsWith(cut.removeSuffix("\u2026")))
+        assertFalse(cut.removeSuffix("\u2026").endsWith(" "))
         assertEquals("short", DuoUpdate.plainNotes("short", maxChars = 100))
     }
 
