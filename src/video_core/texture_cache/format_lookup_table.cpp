@@ -271,6 +271,18 @@ PixelFormat PixelFormatFromTextureInfo(TextureFormat format, ComponentType red, 
     case Hash(TextureFormat::ASTC_2D_6X5, UNORM, SRGB):
         return PixelFormat::ASTC_2D_6X5_SRGB;
     }
+    // [Eden Harbor] format 0 is not a TextureFormat (the first valid one is 0x01): a zeroed TIC
+    // entry - an unmapped descriptor read as zeros, or one the guest never filled in - decodes as
+    // format=0 with all component types 0 too. That is not an unimplemented format; fall back to
+    // plain RGBA8 (what this path already returned) and report it at info level instead of
+    // asserting Critical once per occurrence.
+    if (static_cast<u32>(format) == 0) {
+        LOG_INFO(Common, "Invalid TIC: texture format=0 (zeroed/unmapped descriptor) srgb={} "
+                  "components={{{} {} {} {}}}; using A8B8G8R8_UNORM",
+                  is_srgb, static_cast<int>(red), static_cast<int>(green), static_cast<int>(blue),
+                  static_cast<int>(alpha));
+        return PixelFormat::A8B8G8R8_UNORM;
+    }
     UNIMPLEMENTED_MSG("texture format={} srgb={} components={{{} {} {} {}}}",
                       static_cast<int>(format), is_srgb, static_cast<int>(red),
                       static_cast<int>(green), static_cast<int>(blue), static_cast<int>(alpha));
