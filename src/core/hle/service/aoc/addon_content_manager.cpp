@@ -161,8 +161,10 @@ Result IAddOnContentManager::GetAddOnContentBaseId(Out<u64> out_title_id,
 }
 
 Result IAddOnContentManager::PrepareAddOnContent(s32 addon_index, ClientProcessId process_id) {
-    LOG_WARNING(Service_AOC, "(STUBBED) called with addon_index={}, process_id={}", addon_index,
-                process_id.pid);
+    // [Eden Harbor] Harbor parity: the DLC is mounted by the file system service when the title
+    // opens its data storage; the content is already registered, so there is nothing to prepare.
+    LOG_INFO(Service_AOC, "prepare add-on content index {} for title {:016X}", addon_index,
+             GetCallerBaseTitleID(system, process_id));
 
     R_SUCCEED();
 }
