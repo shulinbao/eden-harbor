@@ -9,6 +9,7 @@
 
 #include <climits>
 #include <format>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include "common/assert.h"
@@ -236,6 +237,11 @@ bool SurfaceTargetIsLayered(SurfaceTarget target);
 bool SurfaceTargetIsArray(SurfaceTarget target);
 PixelFormat PixelFormatFromDepthFormat(Tegra::DepthFormat format);
 PixelFormat PixelFormatFromRenderTargetFormat(Tegra::RenderTargetFormat format);
+/// [Eden Harbor] The render-target format decoder with an explicit "cannot decode" result
+/// (std::nullopt, e.g. RenderTargetFormat::NONE = 0 for a surface descriptor whose format
+/// was never set). Callers that would have to guess a pixel size (Fermi2D) skip instead.
+[[nodiscard]] std::optional<PixelFormat> TryPixelFormatFromRenderTargetFormat(
+    Tegra::RenderTargetFormat format);
 PixelFormat PixelFormatFromGPUPixelFormat(Service::android::PixelFormat format);
 SurfaceType GetFormatType(PixelFormat pixel_format);
 bool HasAlpha(PixelFormat pixel_format);

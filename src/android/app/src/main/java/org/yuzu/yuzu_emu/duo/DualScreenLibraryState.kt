@@ -111,9 +111,24 @@ class DualScreenLibraryState(
     private val catalogRefreshing = AtomicBoolean(false)
     private var lastCatalogAttempt = 0L
 
+    /**
+     * Eden Harbor: the companions repository (shulinbao/eden-duo-companions) returns HTTP 404 --
+     * it no longer exists on GitHub. That is "no online companion list is published", not a
+     * failure: the bundled catalog and the cached list are used and no further requests are made
+     * this session. Any other error (offline, rate limit, server error) keeps the old warning.
+     */
+    private val catalogNotPublished = AtomicBoolean(false)
+
+    private fun isNotPublished(t: Throwable): Boolean =
+        t.message?.contains("HTTP 404") == true || t.message?.contains("HTTP 410") == true
+
+    /** True the first time: callers log once per session. */
+    private fun noteNotPublished(): Boolean = catalogNotPublished.compareAndSet(false, true)
+
     /** Show cached support immediately and refresh once per minute when the library opens. */
     fun refreshDualScreenSupport(force: Boolean = false) {
         refreshInstalledCompanions()
+        if (catalogNotPublished.get()) return
         val now = android.os.SystemClock.elapsedRealtime()
         if ((!force && lastCatalogAttempt != 0L && now - lastCatalogAttempt < 60_000L) ||
             !catalogRefreshing.compareAndSet(false, true)
@@ -126,7 +141,16 @@ class DualScreenLibraryState(
             // failed release fetch does not hold back a new companion's tile.
             withContext(Dispatchers.IO) {
                 runCatching { CompanionCatalog.refreshOnline() }.onFailure {
-                    Log.warning("[DualScreen] online catalog refresh failed: ${it.message}")
+                    if (isNotPublished(it)) {
+                        if (noteNotPublished()) {
+                            Log.info(
+                                "[DualScreen] companion catalog is not published (HTTP 404); " +
+                                    "using the bundled catalog"
+                            )
+                        }
+                    } else {
+                        Log.warning("[DualScreen] online catalog refresh failed: ${it.message}")
+                    }
                 }
             }
             try {
@@ -159,7 +183,16 @@ class DualScreenLibraryState(
                 throw e
             } catch (e: Exception) {
                 // Keep the last successful catalog when offline or GitHub is unavailable.
-                Log.warning("[DualScreen] catalog refresh failed: ${e.message}")
+                if (isNotPublished(e)) {
+                    if (noteNotPublished()) {
+                        Log.info(
+                            "[DualScreen] companion release list is not published (HTTP 404); " +
+                                "using the cached and bundled catalog"
+                        )
+                    }
+                } else {
+                    Log.warning("[DualScreen] catalog refresh failed: ${e.message}")
+                }
             } finally {
                 catalogRefreshing.set(false)
             }

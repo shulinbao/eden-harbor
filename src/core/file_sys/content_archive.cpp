@@ -38,6 +38,12 @@ NCA::NCA(VirtualFile file_, const NCA* base_nca, bool allow_missing_base)
 
     reader = std::make_shared<NcaReader>();
     if (Result rc = reader->Initialize(file, GetCryptoConfiguration(), GetNcaCompressionConfiguration()); R_FAILED(rc)) {
+        // [Eden Harbor] Say why the NCA is rejected instead of leaving only a bare
+        // ErrorBadNCAHeader: a failed header read (wrong/missing keys, unsupported sdk version or
+        // a damaged file) used to be silent until a caller asked the half-built reader for a
+        // field and hit "assert m_body_storage != nullptr".
+        LOG_WARNING(Loader, "NCA {}: could not read the header (result={:#x}); skipping", file->GetName(),
+                    rc.GetInnerValue());
         status = Loader::ResultStatus::ErrorBadNCAHeader;
         return;
     }
@@ -139,18 +145,29 @@ std::vector<VirtualDir> NCA::GetSubdirectories() const {
 }
 
 std::string NCA::GetName() const {
-    return file->GetName();
+    return file != nullptr ? file->GetName() : "";
 }
 
 VirtualDir NCA::GetParentDirectory() const {
     return file->GetContainingDirectory();
 }
 
+// [Eden Harbor] After a failed Initialize() the reader keeps no body storage (the header storage
+// is only installed at the very end of NcaReader::Initialize), and every NcaReader getter asserts
+// m_body_storage != nullptr. NCA::GetStatus() is the documented way to check an NCA; these getters
+// must be safe to call on a failed one and return "unknown" instead of tripping that assert
+// (Splatoon 3: NSP::ReadNCAs asked a failed content-meta NCA for its title id 26 times).
 NCAContentType NCA::GetType() const {
+    if (status != Loader::ResultStatus::Success || reader == nullptr) {
+        return NCAContentType::Program;
+    }
     return static_cast<NCAContentType>(reader->GetContentType());
 }
 
 u64 NCA::GetTitleId() const {
+    if (status != Loader::ResultStatus::Success || reader == nullptr) {
+        return 0;
+    }
     if (is_update) {
         return reader->GetProgramId() | 0x800;
     }
@@ -158,16 +175,24 @@ u64 NCA::GetTitleId() const {
 }
 
 RightsId NCA::GetRightsId() const {
-    RightsId result;
-    reader->GetRightsId(result.data(), result.size());
+    RightsId result{};
+    if (status == Loader::ResultStatus::Success && reader != nullptr) {
+        reader->GetRightsId(result.data(), result.size());
+    }
     return result;
 }
 
 u32 NCA::GetSDKVersion() const {
+    if (status != Loader::ResultStatus::Success || reader == nullptr) {
+        return 0;
+    }
     return reader->GetSdkAddonVersion();
 }
 
 u8 NCA::GetKeyGeneration() const {
+    if (status != Loader::ResultStatus::Success || reader == nullptr) {
+        return 0;
+    }
     return reader->GetKeyGeneration();
 }
 

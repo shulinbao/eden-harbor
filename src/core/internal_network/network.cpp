@@ -949,6 +949,25 @@ Errno Socket::Shutdown(ShutdownHow how) {
         return Errno::SUCCESS;
     }
 
+    // [Eden Harbor] POSIX shutdown() on a socket that is not connected returns ENOTCONN. Games do
+    // that while tearing down a socket that never connected (Splatoon 3: Shutdown(fd, SHUT_WR)
+    // followed by Close, 48.16s and 49.50s): the guest gets the same errno as on hardware, but
+    // the host side is a normal result, not an error worth an Error-level log.
+#ifdef _WIN32
+    const int error{WSAGetLastError()};
+#else
+    const int error{errno};
+#endif
+    if (TranslateNativeError(error) == Errno::NOTCONN) {
+        LOG_DEBUG(Network, "Socket shutdown on an unconnected socket: {}",
+                  Common::NativeErrorToString(error));
+        return Errno::NOTCONN;
+    }
+#ifdef _WIN32
+    WSASetLastError(error);
+#else
+    errno = error;
+#endif
     return GetAndLogLastError();
 }
 

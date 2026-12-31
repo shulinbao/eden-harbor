@@ -227,8 +227,16 @@ void NSP::ReadNCAs(const std::vector<VirtualFile>& files) {
         }
 
         const auto nca = std::make_shared<NCA>(outer_file);
-        if (nca->GetStatus() != Loader::ResultStatus::Success || nca->GetSubdirectories().empty()) {
-            program_status[nca->GetTitleId()] = nca->GetStatus();
+        if (nca->GetStatus() != Loader::ResultStatus::Success) {
+            // [Eden Harbor] A content-meta NCA that failed to initialize has no header to read a
+            // title id from (NcaReader::GetProgramId asserts while its body storage is null).
+            // Skip it; do not file it under title id 0, which GetProgramTitleID() would then pick
+            // as the smallest program id.
+            LOG_WARNING(Loader, "NSP: content-meta NCA {} failed to initialize (status={}); skipping it",
+                        outer_file->GetName(), static_cast<int>(nca->GetStatus()));
+            continue;
+        }
+        if (nca->GetSubdirectories().empty()) {
             continue;
         }
 
@@ -271,14 +279,21 @@ void NSP::ReadNCAs(const std::vector<VirtualFile>& files) {
 
                 auto next_nca = std::make_shared<NCA>(std::move(next_file));
 
+                // [Eden Harbor] Check the status before asking a failed NCA for its type or title
+                // id (its reader has no body storage, those getters assert). Record the failure
+                // under the metadata's program id instead, as an update NCA with a missing base.
+                if (next_nca->GetStatus() != Loader::ResultStatus::Success &&
+                    next_nca->GetStatus() != Loader::ResultStatus::ErrorMissingBKTRBaseRomFS) {
+                    if (rec.type == ContentRecordType::Program) {
+                        program_status.try_emplace(cnmt.GetTitleID() + rec.id_offset,
+                                                   next_nca->GetStatus());
+                    }
+                    continue;
+                }
+
                 if (next_nca->GetType() == NCAContentType::Program) {
                     program_status[next_nca->GetTitleId()] = next_nca->GetStatus();
                     program_ids.insert(next_nca->GetTitleId() & 0xFFFFFFFFFFFFF000);
-                }
-
-                if (next_nca->GetStatus() != Loader::ResultStatus::Success &&
-                    next_nca->GetStatus() != Loader::ResultStatus::ErrorMissingBKTRBaseRomFS) {
-                    continue;
                 }
 
                 // If the last 3 hexadecimal digits of the CNMT TitleID is 0x800 or is missing the

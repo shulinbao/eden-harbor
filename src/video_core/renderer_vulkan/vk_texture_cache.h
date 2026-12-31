@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <optional>
 #include <span>
 
 #include "video_core/texture_cache/texture_cache_base.h"
@@ -265,8 +266,23 @@ public:
         return image_ranges;
     }
 
+    /// [Eden Harbor] The attachment this framebuffer packs for a guest color slot, or nullopt when
+    /// the slot has no attachment (an unbound target). rt_map is filled with NO_ATTACHMENT for the
+    /// slots left out of the framebuffer; reading rt_map[index] directly made every unbound slot
+    /// look like attachment 0, so HasAspectColorBit() reported a colour aspect for a slot whose
+    /// regs.rt[index].format is NONE. Clear then decoded format 0 (the Splatoon 3 surface.cpp:203
+    /// asserts) and asked Vulkan to clear an attachment that does not exist.
+    [[nodiscard]] std::optional<u32> ColorAttachment(size_t index) const noexcept {
+        if (index >= rt_map.size() || rt_map[index] >= num_images) {
+            return std::nullopt;
+        }
+        return static_cast<u32>(rt_map[index]);
+    }
+
     [[nodiscard]] bool HasAspectColorBit(size_t index) const noexcept {
-        return (image_ranges.at(rt_map[index]).aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
+        const std::optional<u32> attachment = ColorAttachment(index);
+        return attachment.has_value() &&
+               (image_ranges[*attachment].aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
     }
 
     [[nodiscard]] bool HasAspectDepthBit() const noexcept {
@@ -334,6 +350,7 @@ private:
     u32 num_images = 0;
     std::array<VkImage, 9> images{};
     std::array<VkImageSubresourceRange, 9> image_ranges{};
+    static constexpr size_t NO_ATTACHMENT = ~size_t{0};
     std::array<size_t, NUM_RT> rt_map{};
     bool has_depth{};
     bool has_stencil{};

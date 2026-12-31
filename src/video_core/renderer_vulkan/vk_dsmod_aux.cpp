@@ -466,8 +466,10 @@ void DSModAuxPresenter::SetAuxWindow(Core::Frontend::EmuWindow* aux_window_) {
     std::unique_lock lock{aux_mutex};
     aux_cv.wait_for(lock, std::chrono::milliseconds{500}, [this] { return aux_window == nullptr; });
     if (aux_window != nullptr) {
-        // GPU thread is not compositing (emulation paused/stopped); tear down from here.
-        LOG_WARNING(Render_Vulkan, "DSMod aux detach: GPU thread idle, destroying from caller");
+        // GPU thread is not compositing (emulation paused/stopped, surface destroyed while the
+        // game is being left, Splatoon 3 666.89s); tear down from here. This is the expected
+        // fallback, not a warning.
+        LOG_INFO(Render_Vulkan, "DSMod aux detach: GPU thread idle, destroying from caller");
         aux_dirty.store(false);
         DestroyAuxLocked();
     }

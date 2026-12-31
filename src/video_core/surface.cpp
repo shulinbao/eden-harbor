@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: 2014 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <mutex>
+#include <set>
 #include "common/common_types.h"
 #include "common/math_util.h"
 #include "common/settings.h"
@@ -97,7 +99,7 @@ PixelFormat PixelFormatFromDepthFormat(Tegra::DepthFormat format) {
     }
 }
 
-PixelFormat PixelFormatFromRenderTargetFormat(Tegra::RenderTargetFormat format) {
+std::optional<PixelFormat> TryPixelFormatFromRenderTargetFormat(Tegra::RenderTargetFormat format) {
     switch (format) {
     case Tegra::RenderTargetFormat::R32G32B32A32_FLOAT:
     case Tegra::RenderTargetFormat::R32G32B32X32_FLOAT:
@@ -200,9 +202,32 @@ PixelFormat PixelFormatFromRenderTargetFormat(Tegra::RenderTargetFormat format) 
     case Tegra::RenderTargetFormat::R8_UINT:
         return PixelFormat::R8_UINT;
     default:
-        UNIMPLEMENTED_MSG("Unimplemented format={}", format);
-        return PixelFormat::A8B8G8R8_UNORM;
+        // The caller decides what to do with a format that cannot be decoded (Fermi2D skips the
+        // copy instead of guessing a pixel size, see Fermi2D::Blit).
+        return std::nullopt;
     }
+}
+
+PixelFormat PixelFormatFromRenderTargetFormat(Tegra::RenderTargetFormat format) {
+    if (const auto decoded = TryPixelFormatFromRenderTargetFormat(format)) {
+        return *decoded;
+    }
+    // [Eden Harbor] An unrecognised render-target format usually means a caller passed a surface
+    // descriptor whose format was never set (RenderTargetFormat::NONE = 0 for an unbound slot, a
+    // zeroed render-target config) or one this decoder does not know, not that the format itself
+    // is impossible. Fall back to plain RGBA8 (what this function has always returned for the
+    // default case) but log a bounded number of distinct values at warning level instead of a
+    // Critical assert on every call (Splatoon 3 hit the assert 132 times during play).
+    static std::mutex mutex;
+    static std::set<u32> logged;
+    {
+        const std::scoped_lock lock{mutex};
+        if (logged.size() < 8 && logged.emplace(static_cast<u32>(format)).second) {
+            LOG_WARNING(HW_GPU, "Unimplemented render target format={} ({:#x}), using A8B8G8R8_UNORM",
+                        static_cast<u32>(format), static_cast<u32>(format));
+        }
+    }
+    return PixelFormat::A8B8G8R8_UNORM;
 }
 
 PixelFormat PixelFormatFromGPUPixelFormat(Service::android::PixelFormat format) {

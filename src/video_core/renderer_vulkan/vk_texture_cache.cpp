@@ -3104,6 +3104,8 @@ static bool IsMixedSamplesTarget(std::span<ImageView*, NUM_RT> color_buffers,
 void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
                                     std::span<ImageView*, NUM_RT> color_buffers,
                                     ImageView* depth_buffer, bool is_rescaled_) {
+    // [Eden Harbor] A slot left out below must not read as attachment 0 (ColorAttachment()).
+    rt_map.fill(NO_ATTACHMENT);
     boost::container::small_vector<VkImageView, NUM_RT * 2 + 2> attachments;
     RenderPassKey renderpass_key{};
     s32 num_layers = 1;

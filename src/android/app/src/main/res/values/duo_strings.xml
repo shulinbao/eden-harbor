@@ -147,7 +147,7 @@
     <string name="companion_unowned_dialog_link">Companion list</string>
     <string name="companion_unowned_tile_description">%1$s, not in your library. Dual-screen companion available.</string>
     <string name="companion_unowned_setting">Show dual-screen games not in your library</string>
-    <string name="companion_unowned_link" translatable="false">https://github.com/shulinbao/eden-duo-companions#readme</string>
+    <string name="companion_unowned_link" translatable="false">https://github.com/shulinbao/eden-harbor</string>
     <string name="about_cover_art_credit" translatable="false">Game cover art: GameTDB (https://www.gametdb.com)</string>
     <!-- Importing saves and user data. -->
     <string name="duo_task_failed">Something went wrong</string>

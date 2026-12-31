@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <mutex>
+#include <set>
 #include "common/assert.h"
 #include "common/logging.h"
 #include "video_core/engines/fermi_2d.h"
@@ -16,6 +18,7 @@
 
 using VideoCore::Surface::BytesPerBlock;
 using VideoCore::Surface::PixelFormatFromRenderTargetFormat;
+using VideoCore::Surface::TryPixelFormatFromRenderTargetFormat;
 
 namespace Tegra::Engines {
 
@@ -71,9 +74,40 @@ void Fermi2D::Blit() {
     const auto& args = regs.pixels_from_memory;
     constexpr s64 null_derivative = 1ULL << 32;
     Surface src = regs.src;
-    const auto bytes_per_pixel = BytesPerBlock(PixelFormatFromRenderTargetFormat(src.format));
+    // [Eden Harbor] Ported from Lichii (nx2) / Eglantine PR #1253: a 2D engine blit whose surface
+    // descriptor was never filled in arrives with format NONE (0) and/or zero size. Decoding the
+    // format would assert (Splatoon 3: "surface.cpp:203 assert Unimplemented format=0"), and
+    // guessing 4 bytes per pixel makes a pitch-linear copy read past the source. Refuse such a
+    // blit instead: nothing to copy.
+    const auto src_pixel_format = TryPixelFormatFromRenderTargetFormat(src.format);
+    if (!src_pixel_format) {
+        static std::mutex mutex;
+        static std::set<u32> logged;
+        bool should_log = false;
+        {
+            const std::scoped_lock lock{mutex};
+            should_log = logged.size() < 8 && logged.emplace(static_cast<u32>(src.format)).second;
+        }
+        if (should_log) {
+            LOG_WARNING(HW_GPU,
+                        "Fermi2D: undecodable source format {:#x}, skipping the blit instead of "
+                        "guessing a pixel size",
+                        static_cast<u32>(src.format));
+        }
+        return;
+    }
+    const auto bytes_per_pixel = BytesPerBlock(*src_pixel_format);
+    const auto& dst = regs.dst;
+    if (src.height == 0 || dst.height == 0 ||
+        (src.linear == MemoryLayout::Pitch ? src.pitch < bytes_per_pixel : src.width == 0) ||
+        (dst.linear == MemoryLayout::Pitch
+             ? dst.pitch < BytesPerBlock(PixelFormatFromRenderTargetFormat(dst.format))
+             : dst.width == 0)) {
+        LOG_DEBUG(HW_GPU, "Skipping blit with an empty source or destination surface");
+        return;
+    }
     const bool delegate_to_gpu = src.width > 512 && src.height > 512 && bytes_per_pixel <= 8 &&
-                                 src.format != regs.dst.format;
+                                 src.format != dst.format;
 
     auto srcX = args.src_x0;
     auto srcY = args.src_y0;
