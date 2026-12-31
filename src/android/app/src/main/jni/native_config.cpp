@@ -93,8 +93,37 @@ void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_unloadPerGameConfig(JNIEnv* env,
     per_game_config.reset();
 }
 
+// [Eden Harbor] use_docked_mode is a SwitchableSetting<ConsoleMode>, not a bool. Going through
+// Setting<bool> let SetValue read the 1-byte bool argument as the 4-byte ConsoleMode enum (any
+// garbage clamps to 1 = Docked), so turning Docked Mode off saved Docked again and the toggle
+// never stuck in the per-game settings. Read and write it through its real type instead;
+// use_global / per-game routing still goes through SwitchableSetting.
+static bool IsDockedModeKey(JNIEnv* env, jstring jkey) {
+    return Common::Android::GetJString(env, jkey) == "use_docked_mode";
+}
+
+static bool GetDockedModeSetting(JNIEnv* env, jstring jkey, bool need_global) {
+    auto setting = getSetting<Settings::ConsoleMode>(env, jkey);
+    if (setting == nullptr) {
+        return false;
+    }
+    return setting->GetValue(need_global) == Settings::ConsoleMode::Docked;
+}
+
+static void SetDockedModeSetting(JNIEnv* env, jstring jkey, bool value) {
+    auto setting = getSetting<Settings::ConsoleMode>(env, jkey);
+    if (setting == nullptr) {
+        return;
+    }
+    setting->SetValue(value ? Settings::ConsoleMode::Docked
+                            : Settings::ConsoleMode::Handheld);
+}
+
 jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getBoolean(JNIEnv* env, jobject obj,
                                                                jstring jkey, jboolean needGlobal) {
+    if (IsDockedModeKey(env, jkey)) {
+        return GetDockedModeSetting(env, jkey, static_cast<bool>(needGlobal));
+    }
     auto setting = getSetting<bool>(env, jkey);
     if (setting == nullptr) {
         return false;
@@ -104,6 +133,10 @@ jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getBoolean(JNIEnv* env, jobj
 
 void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_setBoolean(JNIEnv* env, jobject obj, jstring jkey,
                                                            jboolean value) {
+    if (IsDockedModeKey(env, jkey)) {
+        SetDockedModeSetting(env, jkey, static_cast<bool>(value));
+        return;
+    }
     auto setting = getSetting<bool>(env, jkey);
     if (setting == nullptr) {
         return;
