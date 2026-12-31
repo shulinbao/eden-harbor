@@ -1648,7 +1648,9 @@ Errno BSD_USA::SetSockOptImpl(s32 fd, u32 level, OptName optname, std::span<cons
         remember();
         return Translate(socket->SetRcvTimeo(value));
     case OptName::NOSIGPIPE:
-        LOG_WARNING(Service, "(STUBBED) setting NOSIGPIPE to {}", value);
+        // Host sends already pass MSG_NOSIGNAL (internal_network/network.cpp), so a dead peer
+        // cannot raise SIGPIPE; accept and remember the option without changing the socket.
+        LOG_DEBUG(Service, "setting NOSIGPIPE to {}", value);
         remember();
         return Errno::SUCCESS;
     default:
@@ -2005,7 +2007,10 @@ BSD_USA::BSD_USA(Core::System& system_, const char* name, bool is_user_)
         proxy_packet_received = room_member->BindOnProxyPacketReceived(
             [this](const Network::ProxyPacket& packet) { OnProxyPacketReceived(packet); });
     } else {
-        LOG_ERROR(Service, "Network isn't initialized");
+        // [Eden Harbor] Not being in a multiplayer room is the normal state: the Android frontend
+        // only calls Network::Init() when the player opens the room UI, and plain sockets work
+        // without it. Only the room proxy binding is skipped, so this is not an error.
+        LOG_DEBUG(Service, "Not in a network room; room proxy packet binding skipped");
     }
 }
 
