@@ -93,10 +93,23 @@ void Scheduler::DispatchWork() {
     }
 }
 
-void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass renderpass,
+Scheduler::RenderTarget Scheduler::MakeRenderTarget(const Framebuffer& framebuffer) {
+    return RenderTarget{
+        .framebuffer = framebuffer.Handle(),
+        .render_area = framebuffer.RenderArea(),
+        .num_images = framebuffer.NumImages(),
+        .images = framebuffer.Images(),
+        .image_ranges = framebuffer.ImageRanges(),
+        .runtime = framebuffer.Runtime(),
+        .num_resolve_shadows = framebuffer.NumResolveShadows(),
+        .resolve_shadow_images = framebuffer.ResolveShadowImages(),
+    };
+}
+
+void Scheduler::BeginRenderPassImpl(const RenderTarget& target, VkRenderPass renderpass,
                                     const VkClearValue* clear_values, u32 clear_value_count) {
-    const VkFramebuffer framebuffer_handle = framebuffer->Handle();
-    const VkExtent2D render_area = framebuffer->RenderArea();
+    const VkFramebuffer framebuffer_handle = target.framebuffer;
+    const VkExtent2D render_area = target.render_area;
     state.renderpass = renderpass;
     state.framebuffer = framebuffer_handle;
     state.render_area = render_area;
@@ -104,7 +117,7 @@ void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass
     if (GPU::Logging::IsActive() && Settings::values.gpu_log_vulkan_calls.GetValue()) {
         const std::string render_pass_info =
             std::format("renderArea={}x{}, numImages={}", render_area.width, render_area.height,
-                        framebuffer->NumImages());
+                        target.num_images);
         GPU::Logging::GPULogger::GetInstance().LogRenderPassBegin(render_pass_info);
     }
 
@@ -129,14 +142,18 @@ void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass
         };
         cmdbuf.BeginRenderPass(renderpass_bi, VK_SUBPASS_CONTENTS_INLINE);
     });
-    num_renderpass_images = framebuffer->NumImages();
-    renderpass_images = framebuffer->Images();
-    renderpass_image_ranges = framebuffer->ImageRanges();
-    framebuffer->MarkResolveShadowsUpToDate();
+    num_renderpass_images = target.num_images;
+    renderpass_images = target.images;
+    renderpass_image_ranges = target.image_ranges;
+    if (target.runtime != nullptr) {
+        for (u32 index = 0; index < target.num_resolve_shadows; ++index) {
+            target.runtime->MarkResolveShadowUpToDate(target.resolve_shadow_images[index]);
+        }
+    }
 }
 
 void Scheduler::RealizeDeferredClear() {
-    if (deferred_clear.framebuffer == nullptr) {
+    if (deferred_clear.target.framebuffer == VK_NULL_HANDLE) {
         return;
     }
     const DeferredClear dc = deferred_clear;
@@ -144,24 +161,45 @@ void Scheduler::RealizeDeferredClear() {
 
     std::array<VkClearValue, 9> clear_values{};
     u32 count = 0;
-    const RenderPassKey& base = dc.framebuffer->RenderPassKeyBase();
     for (u32 slot = 0; slot < 8; ++slot) {
-        if (base.color_formats[slot] == VideoCore::Surface::PixelFormat::Invalid) {
-            continue;
+        if ((dc.color_attachment_mask & (1u << slot)) != 0) {
+            clear_values[count++] = dc.color_values[slot];
         }
-        clear_values[count++] = dc.color_values[slot];
     }
-    if (base.depth_format != VideoCore::Surface::PixelFormat::Invalid) {
+    if (dc.has_depth_stencil) {
         clear_values[count++] = dc.depth_stencil_value;
     }
-    const u32 color_discard_mask =
-        dc.framebuffer->DiscardsMsaaColor() ? dc.color_clear_mask : 0u;
-    const bool depth_stencil_discard =
-        dc.depth_stencil && dc.framebuffer->DiscardsMsaaDepthStencil();
-    const VkRenderPass renderpass = dc.framebuffer->RenderPassVariant(
-        dc.color_clear_mask, dc.depth_stencil, color_discard_mask, depth_stencil_discard);
     EndRenderPass();
-    BeginRenderPassImpl(dc.framebuffer, renderpass, clear_values.data(), count);
+    BeginRenderPassImpl(dc.target, dc.renderpass, clear_values.data(), count);
+}
+
+void Scheduler::PrepareDeferredClear(const Framebuffer& framebuffer) {
+    if (deferred_clear.target.framebuffer == framebuffer.Handle()) {
+        return;
+    }
+    if (deferred_clear.target.framebuffer != VK_NULL_HANDLE) {
+        RealizeDeferredClear();
+        EndRenderPass();
+    }
+    deferred_clear.target = MakeRenderTarget(framebuffer);
+    const RenderPassKey& base = framebuffer.RenderPassKeyBase();
+    for (u32 slot = 0; slot < 8; ++slot) {
+        if (base.color_formats[slot] != VideoCore::Surface::PixelFormat::Invalid) {
+            deferred_clear.color_attachment_mask |= 1u << slot;
+        }
+    }
+    deferred_clear.has_depth_stencil =
+        base.depth_format != VideoCore::Surface::PixelFormat::Invalid;
+}
+
+void Scheduler::UpdateDeferredRenderPass(const Framebuffer& framebuffer) {
+    const u32 color_discard_mask =
+        framebuffer.DiscardsMsaaColor() ? deferred_clear.color_clear_mask : 0u;
+    const bool depth_stencil_discard =
+        deferred_clear.depth_stencil && framebuffer.DiscardsMsaaDepthStencil();
+    deferred_clear.renderpass =
+        framebuffer.RenderPassVariant(deferred_clear.color_clear_mask, deferred_clear.depth_stencil,
+                                      color_discard_mask, depth_stencil_discard);
 }
 
 bool Scheduler::DeferColorClear(const Framebuffer* framebuffer, u32 rt_slot,
@@ -169,13 +207,10 @@ bool Scheduler::DeferColorClear(const Framebuffer* framebuffer, u32 rt_slot,
     if (IsRenderPassActive()) {
         return false;
     }
-    if (deferred_clear.framebuffer != nullptr && deferred_clear.framebuffer != framebuffer) {
-        RealizeDeferredClear();
-        EndRenderPass();
-    }
-    deferred_clear.framebuffer = framebuffer;
+    PrepareDeferredClear(*framebuffer);
     deferred_clear.color_clear_mask |= 1u << rt_slot;
     deferred_clear.color_values[rt_slot] = value;
+    UpdateDeferredRenderPass(*framebuffer);
     return true;
 }
 
@@ -183,18 +218,15 @@ bool Scheduler::DeferDepthStencilClear(const Framebuffer* framebuffer, const VkC
     if (IsRenderPassActive()) {
         return false;
     }
-    if (deferred_clear.framebuffer != nullptr && deferred_clear.framebuffer != framebuffer) {
-        RealizeDeferredClear();
-        EndRenderPass();
-    }
-    deferred_clear.framebuffer = framebuffer;
+    PrepareDeferredClear(*framebuffer);
     deferred_clear.depth_stencil = true;
     deferred_clear.depth_stencil_value = value;
+    UpdateDeferredRenderPass(*framebuffer);
     return true;
 }
 
 void Scheduler::FlushDeferredClear() {
-    if (deferred_clear.framebuffer == nullptr) {
+    if (deferred_clear.target.framebuffer == VK_NULL_HANDLE) {
         return;
     }
     RealizeDeferredClear();
@@ -202,7 +234,7 @@ void Scheduler::FlushDeferredClear() {
 }
 
 void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
-    if (deferred_clear.framebuffer == framebuffer) {
+    if (deferred_clear.target.framebuffer == framebuffer->Handle()) {
         RealizeDeferredClear();
         return;
     }
@@ -216,7 +248,7 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
     }
     // Ends any active pass and realizes a deferred clear
     EndRenderPass();
-    BeginRenderPassImpl(framebuffer, renderpass, nullptr, 0);
+    BeginRenderPassImpl(MakeRenderTarget(*framebuffer), renderpass, nullptr, 0);
 }
 
 void Scheduler::RequestOutsideRenderPassOperationContext() {

@@ -2453,6 +2453,12 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
         }
     }
     RemoveImageViewReferences(image_view_ids);
+    // [Eden Harbor] Harbor parity: RemoveFramebuffers also runs when the guest unmaps memory, on
+    // a thread that must not record commands (nvservices). Only flush explicitly here when the
+    // image is being deleted immediately (the GPU thread, e.g. from TickFrame).
+    if (immediate_delete) {
+        runtime.FlushDeferredClear();
+    }
     RemoveFramebuffers(image_view_ids);
 
     for (const AliasedImage& alias : image.aliased_images) {
@@ -2518,7 +2524,9 @@ void TextureCache<P>::RemoveImageViewReferences(std::span<const ImageViewId> rem
 
 template <class P>
 void TextureCache<P>::RemoveFramebuffers(std::span<const ImageViewId> removed_views) {
-    runtime.FlushDeferredClear();
+    // [Eden Harbor] Harbor parity: do NOT flush deferred clears here. This also runs when the
+    // guest unmaps memory, on a thread that must not record commands (nvservices), and the
+    // scheduler's deferred clear keeps a snapshot RenderTarget now, not a Framebuffer pointer.
     auto it = framebuffers.begin();
     while (it != framebuffers.end()) {
         if (it->first.Contains(removed_views)) {

@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <array>
 #include <condition_variable>
 #include <cstddef>
 #include <functional>
@@ -33,6 +34,7 @@ class Device;
 class Framebuffer;
 class GraphicsPipeline;
 class StateTracker;
+class TextureCacheRuntime;
 
 struct QueryCacheParams;
 
@@ -266,17 +268,44 @@ private:
         bool descriptor_buffer_bound = false;
     };
 
+    /// [Eden Harbor] Harbor parity: what a render pass needs from its framebuffer. It is a copy
+    /// because other threads can remove the framebuffer from the texture cache (nvhost_as_gpu
+    /// UnmapBuffer -> UnmapMemory -> DeleteImage runs on the nvservices thread). Holding a raw
+    /// Framebuffer* here let a deferred clear dereference a freed Framebuffer (SIGSEGV in
+    /// BeginRenderPassImpl). The Vulkan objects outlive it, they are destroyed some frames later.
+    struct RenderTarget {
+        VkFramebuffer framebuffer{};
+        VkExtent2D render_area{};
+        u32 num_images = 0;
+        std::array<VkImage, 9> images{};
+        std::array<VkImageSubresourceRange, 9> image_ranges{};
+        TextureCacheRuntime* runtime = nullptr;
+        u32 num_resolve_shadows = 0;
+        std::array<VkImage, 9> resolve_shadow_images{};
+    };
+
     struct DeferredClear {
-        const Framebuffer* framebuffer = nullptr;
+        RenderTarget target; ///< No clear is pending when it has no framebuffer.
+        VkRenderPass renderpass{};
+        u32 color_attachment_mask = 0;
+        bool has_depth_stencil = false;
         u32 color_clear_mask = 0;
         std::array<VkClearValue, 8> color_values{};
         bool depth_stencil = false;
         VkClearValue depth_stencil_value{};
     };
 
-    /// Begins a render pass for the given framebuffer, optionally with clear values.
-    void BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass renderpass,
+    /// Begins a render pass for the given target, optionally with clear values.
+    void BeginRenderPassImpl(const RenderTarget& target, VkRenderPass renderpass,
                              const VkClearValue* clear_values, u32 clear_value_count);
+
+    [[nodiscard]] static RenderTarget MakeRenderTarget(const Framebuffer& framebuffer);
+
+    /// Makes the deferred clear target the given framebuffer.
+    void PrepareDeferredClear(const Framebuffer& framebuffer);
+
+    /// Selects the render pass for the attachments that the deferred clear has so far.
+    void UpdateDeferredRenderPass(const Framebuffer& framebuffer);
 
     /// If a deferred clear is pending.
     void RealizeDeferredClear();

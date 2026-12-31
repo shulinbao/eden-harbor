@@ -293,6 +293,20 @@ public:
     /// once it ends.
     void MarkResolveShadowsUpToDate() const;
 
+    // [Eden Harbor] Harbor parity: accessors so the scheduler can snapshot a RenderTarget and
+    // never dereference the Framebuffer after the texture cache may have removed it.
+    [[nodiscard]] const std::array<VkImage, 9>& ResolveShadowImages() const noexcept {
+        return resolve_shadow_images;
+    }
+
+    [[nodiscard]] u32 NumResolveShadows() const noexcept {
+        return num_resolve_shadows;
+    }
+
+    [[nodiscard]] TextureCacheRuntime* Runtime() const noexcept {
+        return runtime_ptr;
+    }
+
 private:
     /// Builds a framebuffer for single-sampled color targets drawn with a multisampled depth
     /// buffer (target-independent rasterization). Color is rendered into multisampled scratch
