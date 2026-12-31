@@ -460,6 +460,16 @@ struct System::Impl {
         // Reset per-game flags
         Settings::values.use_squashed_iterated_blend = false;
 
+        // [Eden Harbor] Ported from Lichii PR #1450 (zortos293/Lichii). Once powered off, services
+        // stop writing their replies (service.cpp: IsPoweredOn() guard), but the kernel still
+        // completes each request with success. A guest thread whose IPC call finishes in that
+        // window reads its own request back, fails the CMIF out-header check (0x1A80A = 2010-0212)
+        // and aborts via SetTerminateResult + svcBreak: the "Userspace PANIC" seen 3 ms after the
+        // emulation begins to stop (ACNH with a pending socket call: DetachAuxWindowLocked at
+        // 251.179, PANIC at 251.182). Keep guest threads from running again before powering off;
+        // the blocking wait for running ones stays in kernel.SuspendEmulation(true) below, after
+        // the GPU's NotifyShutdown has released any thread it holds in host code.
+        kernel.RequestSuspendEmulation();
         is_powered_on = false;
         exit_locked = false;
         exit_requested = false;

@@ -276,6 +276,11 @@ public:
     /// Suspend/unsuspend emulated processes.
     void SuspendEmulation(bool suspend);
 
+    /// [Eden Harbor] Asks every emulated thread to suspend, without waiting for running ones to
+    /// stop. Called before powering off so no guest IPC can complete without its reply being
+    /// written (which a guest would turn into a 2010-0212 abort). Ported from Lichii PR #1450.
+    void RequestSuspendEmulation();
+
     /// Exceptional exit application process.
     void ExceptionalExitApplication();
 
