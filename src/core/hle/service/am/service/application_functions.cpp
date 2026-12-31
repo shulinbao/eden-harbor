@@ -340,13 +340,16 @@ Result IApplicationFunctions::EndBlockingHomeButton() {
 }
 
 Result IApplicationFunctions::NotifyRunning(Out<bool> out_became_running) {
-    LOG_WARNING(Service_AM, "(STUBBED) called");
+    // The application is running from its first call on.
+    LOG_DEBUG(Service_AM, "called");
     *out_became_running = true;
     R_SUCCEED();
 }
 
 Result IApplicationFunctions::GetPseudoDeviceId(Out<Common::UUID> out_pseudo_device_id) {
-    LOG_WARNING(Service_AM, "(stubbed)");
+    // Derived from the title's seed_for_pseudo_device_id alone (a console also mixes in a
+    // per-console secret); SHA-1 + RFC 4122 v5, as yuzu does.
+    LOG_DEBUG(Service_AM, "called (title seed hash)");
     R_UNLESS(out_pseudo_device_id != nullptr, ResultUnknown);
 
     // This should be hashed with the device specific hash
