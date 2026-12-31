@@ -11,6 +11,7 @@
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/svc.h"
 #include "core/hle/kernel/svc_types.h"
+#include "core/hle/service/ipc_ring.h"
 #include "core/memory.h"
 #include "core/reporter.h"
 
@@ -106,6 +107,16 @@ void Break(Core::System& system, BreakReason reason, u64 info1, u64 info2) {
             reason, info1, info2);
 
         handle_debug_buffer(info1, info2);
+
+        // [Eden Harbor] A guest abort such as nn::diag::detail::Abort() only tells us the result it
+        // passes as the debug buffer (SSBU/ACNH: 0x1A80A = 2010-0212, module 10 = SF/CMIF). Dump
+        // the last service requests and the reply result words they produced, so the call the game
+        // rejected (or a request with no handler at all) is visible in the log.
+        if (const auto* const thread = system.Kernel().GetCurrentEmuThread(); thread != nullptr) {
+            Service::DumpIpcRing(thread->GetId());
+        } else {
+            Service::DumpIpcRing(0);
+        }
 
         system.CurrentPhysicalCore().LogBacktrace(system.Kernel());
     }

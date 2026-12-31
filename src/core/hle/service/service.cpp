@@ -12,6 +12,7 @@
 #include "core/hle/ipc.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/ipc_ring.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/sm/sm.h"
 #include "core/reporter.h"
@@ -71,6 +72,11 @@ void ServiceFrameworkBase::ReportUnimplementedFunction(HLERequestContext& ctx,
 
     system.GetReporter().SaveUnimplementedFunctionReport(ctx, ctx.GetCommand(), function_name, service_name);
     UNIMPLEMENTED_MSG("Unknown / unimplemented {}", buf);
+    // [Eden Harbor] A request that falls through to here gets no reply at all; leave a marker in
+    // the IPC ring so a following guest abort (e.g. 2010-0212) can point at it.
+    RecordIpcCall(service_name, function_name, ctx.GetCommand(),
+                  static_cast<u32>(ctx.GetCommandType()), ResultNotImplementedMarker, ctx.GetPID(),
+                  ctx.GetThread().GetId());
     if (Settings::values.use_auto_stub) {
         LOG_WARNING(Service, "Using auto stub fallback!");
         IPC::ResponseBuilder rb{ctx, 2};
@@ -86,6 +92,14 @@ void ServiceFrameworkBase::InvokeRequest(HLERequestContext& ctx) {
 
     LOG_TRACE(Service, "{}", MakeFunctionString(info->name, GetServiceName(), ctx.CommandBuffer()));
     handler_invoker(this, info->handler_callback, ctx);
+    // [Eden Harbor] Remember the request and the reply result word the handler wrote (first data
+    // payload word of the response), for DumpIpcRing() when the game breaks.
+    const u32 offset{ctx.GetDataPayloadOffset()};
+    const u32 reply{offset != 0 && offset < IPC::COMMAND_BUFFER_LENGTH
+                        ? ctx.CommandBuffer()[offset]
+                        : 0};
+    RecordIpcCall(GetServiceName(), info->name, ctx.GetCommand(),
+                  static_cast<u32>(ctx.GetCommandType()), reply, ctx.GetPID(), ctx.GetThread().GetId());
 }
 
 void ServiceFrameworkBase::InvokeRequestTipc(HLERequestContext& ctx) {
@@ -96,6 +110,13 @@ void ServiceFrameworkBase::InvokeRequestTipc(HLERequestContext& ctx) {
 
     LOG_TRACE(Service, "{}", MakeFunctionString(info->name, GetServiceName(), ctx.CommandBuffer()));
     handler_invoker(this, info->handler_callback, ctx);
+    // [Eden Harbor] See InvokeRequest.
+    const u32 offset{ctx.GetDataPayloadOffset()};
+    const u32 reply{offset != 0 && offset < IPC::COMMAND_BUFFER_LENGTH
+                        ? ctx.CommandBuffer()[offset]
+                        : 0};
+    RecordIpcCall(GetServiceName(), info->name, ctx.GetCommand(),
+                  static_cast<u32>(ctx.GetCommandType()), reply, ctx.GetPID(), ctx.GetThread().GetId());
 }
 
 Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,

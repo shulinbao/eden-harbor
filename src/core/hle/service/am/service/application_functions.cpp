@@ -203,8 +203,11 @@ Result IApplicationFunctions::GetDesiredLanguage(Out<u64> out_language_code) {
 }
 
 Result IApplicationFunctions::SetTerminateResult(Result terminate_result) {
-    LOG_INFO(Service_AM, "(STUBBED) called, result={:#x} ({:04}-{:04})",
-             terminate_result.GetInnerValue(),
+    // [Eden Harbor] Not a stub: the result is kept in the applet and returned by
+    // IApplicationAccessor::GetTerminateResult. The label only says "called" now so a guest that
+    // sets its terminate result before aborting (ACNH: 0x1A80A / 2010-0212) is not mistaken for an
+    // unimplemented call.
+    LOG_INFO(Service_AM, "called, result={:#x} ({:04}-{:04})", terminate_result.GetInnerValue(),
              static_cast<u32>(terminate_result.GetModule()) + 2000,
              terminate_result.GetDescription());
 
