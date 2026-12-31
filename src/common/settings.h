@@ -203,8 +203,10 @@ struct Values {
     // Core
     SwitchableSetting<bool> use_multi_core{linkage, true, "use_multi_core", Category::Core};
 
-    /// Show the controller debug overlay (the real pad state plus the logic's actions)
-    SwitchableSetting<bool> console_debug_overlay{linkage, true, "console_debug_overlay",
+    /// Show the controller debug overlay (the real pad state plus the logic's actions).
+    /// [Eden Harbor] Off by default: a release build ships quiet (it can still be turned on in
+    /// Debugging).
+    SwitchableSetting<bool> console_debug_overlay{linkage, false, "console_debug_overlay",
                                                   Category::LibraryApplet,
                                                   Specialization::Default, true, true};
     /// Modern Console: each player's starting input profile, comma-separated in player order
@@ -968,7 +970,8 @@ struct Values {
     Setting<bool> gpu_log_shader_dumps{linkage, false, "gpu_log_shader_dumps", Category::Debugging};
     Setting<bool> gpu_log_memory_tracking{linkage, true, "gpu_log_memory_tracking",
                                            Category::Debugging};
-    Setting<bool> gpu_log_driver_debug{linkage, true, "gpu_log_driver_debug", Category::Debugging};
+    // [Eden Harbor] Off by default: driver debug dumps are a developer tool, not release noise.
+    Setting<bool> gpu_log_driver_debug{linkage, false, "gpu_log_driver_debug", Category::Debugging};
     Setting<s32> gpu_log_ring_buffer_size{linkage, 512, "gpu_log_ring_buffer_size",
                                            Category::Debugging};
 
@@ -983,7 +986,9 @@ struct Values {
                                            true};
 
     // Miscellaneous
-    Setting<std::string> log_filter{linkage, "*:Info", "log_filter", Category::Miscellaneous};
+    // [Eden Harbor] A release build logs only Critical by default (quiet log, less I/O); set a
+    // filter such as "*:Info" here or in Settings > App Settings > Log filter when debugging.
+    Setting<std::string> log_filter{linkage, "*:Critical", "log_filter", Category::Miscellaneous};
     Setting<bool> log_flush_line{linkage, false, "flush_line", Category::Miscellaneous, Specialization::Default, true, true};
     Setting<bool> censor_username{linkage, true, "censor_username", Category::Miscellaneous};
     Setting<bool> first_launch{linkage, true, "first_launch", Category::Miscellaneous};
