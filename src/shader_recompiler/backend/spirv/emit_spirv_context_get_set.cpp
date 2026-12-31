@@ -587,13 +587,14 @@ Id EmitIsHelperInvocation(EmitContext& ctx) {
 }
 
 Id EmitSR_WScaleFactorXY(EmitContext& ctx) {
-    LOG_WARNING(Shader, "(STUBBED) called");
-    return ctx.Const(0x00ff0000u);
+    // Viewport W-scaling (NV_clip_space_w_scaling) is never enabled by the emulated driver; a
+    // non-zero placeholder made driver-generated vertex epilogues apply bogus W-scaling. The
+    // disabled state is a scale factor of 1.0 (the epilogue multiplies w by it for its clip tests).
+    return ctx.Const(0x3f800000u);
 }
 
 Id EmitSR_WScaleFactorZ(EmitContext& ctx) {
-    LOG_WARNING(Shader, "(STUBBED) called");
-    return ctx.Const(0x00ff0000u);
+    return ctx.Const(0x3f800000u);
 }
 
 Id EmitYDirection(EmitContext& ctx) {

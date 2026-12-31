@@ -145,10 +145,11 @@ enum class SpecialRegister : u64 {
     case SpecialRegister::SR_CTAID_Z:
         return ir.WorkgroupIdZ();
     case SpecialRegister::SR_WSCALEFACTOR_XY:
-        LOG_WARNING(Shader, "(STUBBED) SR_WSCALEFACTOR_XY");
+        // [Eden Harbor] Viewport W-scaling (NV_clip_space_w_scaling) is never enabled by the
+        // emulated driver; the disabled state is a scale factor of 1.0. The driver-generated
+        // vertex epilogue multiplies these by w for its frustum outcode tests.
         return ir.SR_WScaleFactorXY();
     case SpecialRegister::SR_WSCALEFACTOR_Z:
-        LOG_WARNING(Shader, "(STUBBED) SR_WSCALEFACTOR_Z");
         return ir.SR_WScaleFactorZ();
     case SpecialRegister::SR_LANEID:
         return ir.LaneId();
