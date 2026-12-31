@@ -355,13 +355,14 @@ private:
     }
 
     Result Pending(Out<s32> out_pending_size) {
-        LOG_WARNING(Service_SSL, "(STUBBED)");
         *out_pending_size = s32(backend->Pending());
         R_SUCCEED();
     }
 
+    // [Eden Harbor] Harbor parity: websocket clients peek every few ms as a readiness check, so
+    // this must neither log per call nor answer before the handshake has completed.
     Result Peek(OutBuffer<BufferAttr_HipcMapAlias> data, Out<u32> out_size) {
-        LOG_WARNING(Service_SSL, "(STUBBED)");
+        R_UNLESS(did_handshake, ResultInternalError);
         size_t tmp{};
         auto const res = backend->Peek(&tmp, data);
         *out_size = u32(tmp);
@@ -384,7 +385,8 @@ private:
     }
 
     Result SetSessionCacheMode(u32 mode) {
-        LOG_WARNING(Service_SSL, "(STUBBED) called. value={}", mode);
+        // The host backend manages its own session cache; record the requested mode only.
+        LOG_DEBUG(Service_SSL, "called. value={}", mode);
         R_UNLESS(!did_handshake, ResultInternalError);
         R_SUCCEED();
     }
@@ -590,7 +592,7 @@ private:
     }
 
     void CreateConnection(HLERequestContext& ctx) {
-        LOG_WARNING(Service_SSL, "called");
+        LOG_DEBUG(Service_SSL, "called");
 
         std::unique_ptr<SSLConnectionBackend> backend;
         const Result res = CreateSSLConnectionBackend(&backend);
@@ -683,7 +685,7 @@ private:
         IPC::RequestParser rp{ctx};
         const auto parameters = rp.PopRaw<Parameters>();
 
-        LOG_WARNING(Service_SSL, "(STUBBED) called, api_version={}, pid_placeholder={}", parameters.ssl_version.api_version, parameters.pid_placeholder);
+        LOG_DEBUG(Service_SSL, "called, api_version={}, pid_placeholder={}", parameters.ssl_version.api_version, parameters.pid_placeholder);
 
         IPC::ResponseBuilder rb{ctx, 2, 0, 1};
         rb.Push(ResultSuccess);
